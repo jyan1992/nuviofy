@@ -1,0 +1,3 @@
+Icones do player no estilo Netflix (Casa): Material Icons do Google, licenca
+Apache 2.0 (https://github.com/google/material-design-icons). Rasterizados por
+tools/icones-netflix.sh em ../nf_<nome>.png, 128x128, branco com a forma no alfa.

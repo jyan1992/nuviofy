@@ -1,0 +1,19 @@
+{
+  "id": "casa.nuviofy.tv",
+  "version": "2.1.0",
+  "vendor": "Nuviofy",
+  "type": "native",
+  "main": "nuvio-proto",
+  "title": "Nuviofy",
+  "icon": "icon-20.png",
+  "largeIcon": "icon-large-20.png",
+  "splashBackground": "splash.png",
+  "resolution": "1920x1080",
+  "bgColor": "#0E0F12",
+  "iconColor": "#0D101E",
+  "disableBackHistoryAPI": true,
+  "requiredPermissions": [
+    "all"
+  ],
+  "nativeLifeCycleInterfaceVersion": 2
+}

@@ -1,0 +1,1533 @@
+// See teclado.h for why this modal exists and what it does NOT try to be.
+#include "teclado.h"
+#define NV_TXT_TELA
+#include "escala.h"
+#include "gfx.h"
+#include "text.h"
+#include "anim.h"
+#include "layout.h"
+#include "ajustes.h"
+#include "idioma.h"
+#include "sistexto.h"
+#include "entrada_texto.h"
+#include "ponteiro.h"
+#include "celbotao.h"
+#include "celular.h"
+#include "telefoneui.h"
+#include "rolagemtoque.h"
+#include <ctype.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+// THE SAME MEASURES AS THE SEARCH GRID (busca.c): a key of 74 with a gap of 12, and the same
+// 10% growth on focus. It is neither a coincidence nor a copy: it is the size already measured for
+// a key that can be hit with the D-pad at three metres, and two grids of the same app with keys of
+// different sizes read as two applications.
+#define TE_TECLA     74.0f
+#define TE_GAP       12.0f
+#define TE_COLS       6
+// A LONG ALPHABET GAINS COLUMNS, NOT ROWS (#88). The Xtream user/password one has 73 symbols: in 6
+// columns it asked for 13 rows, the ceiling is 7 of characters (8 with delete/clear/done = 1080 px
+// of modal, the whole screen), and everything after index 42 (from 'Q' on, ALL the digits) fell
+// outside the grid, neither drawn nor reachable. The user photographed the keyboard cut off at "P".
+//
+// 13 is half the Latin alphabet: the grid reads a-m / n-z / A-M / N-Z /
+// 0-9._- / @!#$%&*+=, each row a half of something the person already knows, and it fits in
+// 6 rows, the SAME height as the standard keyboard (994 px). Width: 13 x 74 + 12 x 12 = 1106 of
+// grid, 1194 of modal, a margin of 363 on each side at 1920. Scrolling was dropped: with everything
+// in view there is no "there is more below" for the person to guess, and each extra key of distance
+// on the D-pad costs the same as in a scrolled grid.
+//
+// It only applies above 42 (7 x 6): standard (36), portal (39) and MAC (17) stay at 6 columns,
+// pixel for pixel the layout as before.
+#define TE_COLS_LONGO 13
+// Column ceiling: an alphabet that would not fit even at 13 x 7 (91+) widens up to here,
+// 20 x 74 + 19 x 12 = 1708 + 88 = 1796 < 1920. Above 140 symbols the rest stays out,
+// as it did before: no caller gets close.
+#define TE_COLS_MAX  20
+// CEILING of the character rows + the delete/clear/done one. The STANDARD alphabet takes 6 (36
+// characters); the IPTV portal one needs a point, two points and a hyphen besides a-z0-9, and does
+// not fit in 36. Whoever opens it chooses the alphabet, and the modal adjusts itself: the real rows
+// are `nFileiras`.
+#ifdef NV_TOUCH_UI
+#define TE_FILEIRAS_MAX 16
+#else
+#define TE_FILEIRAS_MAX 8
+#endif
+#define TE_FILEIRAS_TV_MAX 8
+#define TE_FILEIRAS_PAD 7          // 6 de a-z0-9 + 1 de apagar/limpar/pronto
+#define TE_PASSO     (TE_TECLA + TE_GAP)
+
+#define TE_ESCALA     0.10f
+
+// Box of one typed character. 6 of them with a gap of 12 fit in the 504 of the 6-column grid, and the
+// box per character is what makes the code DICTATABLE by phone: separate, nobody confuses "rn" with
+// "m" or counts the wrong letter.
+#define TE_CX        76.0f
+#define TE_CY        92.0f
+#define TE_CGAP      12.0f
+// Minimum width of the per-character box: below this the glyph of TXT_TITULO2 does not fit and the
+// letters overlap. Measured on the owner's capture with maxN=24, where the arithmetic gave 9.5 px
+// per box.
+#define TE_CX_MIN    44.0f
+#define TE_CAMPO_PAD 18.0f
+
+#define TE_PAD       44.0f
+// TITLE (46) + HINT in up to two lines (2 x 28) + BOXES (92) + margins.
+//
+// IT WAS 176, FROM MEMORY, and the first capture showed the result: the boxes of what was typed
+// were born ABOVE the hint line and the two overlapped. The header height of a modal is not
+// estimated: it is the sum of what is inside it.
+#define TE_DICA_Y    (TE_PAD + 50.0f)
+#define TE_DICA_H     56.0f
+#define TE_CAIXA_Y   (TE_DICA_Y + TE_DICA_H + 10.0f)
+// 44 OF MARGIN UP TO THE GRID, not 26: the boxes of what was typed are the same width as the keys,
+// and placed right next to them the first capture read them as a SEVENTH ROW of the keyboard
+// instead of "what you have already typed".
+#define TE_CAB       (TE_CAIXA_Y + TE_CY + 44.0f)
+#define TE_RODAPE    64.0f
+#define TE_W        (gradeW() + TE_PAD * 2.0f)
+
+// DICTATE FROM THE PHONE (celbotao.h): it was a fixed panel of 440 px to the right of the modal, with
+// the QR always in view. It became the SAME button as Spotlight and Search, beside the field (after
+// Speak): one gesture across the whole app, the modal goes back to being centred and as wide as the
+// grid, and the server only starts when the person asks (OK on the button), not on every keyboard opened.
+#define TE_X        ((NV_TELA_W - TE_W) * 0.5f)
+
+
+static const char *ALFABETO = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+// row -1 = the LEFT COLUMN (the field and the modes). `coluna` says which target of it: TE_B_CAMPO the
+// text field (OK calls the TV keyboard), and the segments TE_B_FALAR, TE_B_CEL and TE_B_IME ("TV
+// keyboard"). The field and the TV keyboard segment are SEPARATE targets because they are drawn
+// separately: while both lit up together, the focus did not say where it was.
+//
+// HOW IT IS REACHED (owner, 05/10, Android TV): the column is to the LEFT of the grid, so LEFT on the
+// first column of any row enters it, and RIGHT returns to the key the focus left from (voltaF/voltaC).
+// It used to be UP from the first row, a leftover from when the field was ABOVE the grid: the person
+// pressed toward the side where they saw the field and nothing happened. Inside it the focus follows
+// the drawing: field on top, segments below, into as many rows as the segmented control broke into
+// (segFila[]).
+enum { TE_B_CAMPO = 0, TE_B_FALAR, TE_B_CEL, TE_B_IME, TE_B_N };
+static int   aberto, fileira, coluna;
+static int   voltaF, voltaC, barraAntes;
+// IME pending from the "From Android" mode: teclado_abrir_com does not open right away because the
+// caller may call teclado_tipo next and change the type; the first teclado_atualizar opens it, once
+// only (abrirImeAgora disarms it).
+static int   pendIme;
+static float animBarra[TE_B_N];
+// Character column from which the focus went down to delete/clear/done. Without it, going up from
+// "done" (column 2) on a 13-wide grid landed on 'c', ten keys away from where the person was; with it,
+// it returns to the same key.
+static int   colunaAntes;
+static float anim, focoAnim[TE_FILEIRAS_MAX][TE_COLS_MAX];
+static const char *alfabetoAtual = NULL;   // NULL = o padrao
+static int   nFileiras = TE_FILEIRAS_PAD;
+static int   nCols = TE_COLS;
+
+// LOGIN BY E-MAIL (#216, owner's decision): whoever signs in by e-mail and password is exactly the
+// person who does not have a phone to hand; if they had one, they would sign in by QR. On those
+// fields the "Dictate from phone" button disappears.
+static int semCel;
+// What exists HERE, with the test door (teclado_teste_modos): on the Mac there is no way to turn off
+// the phone server or to turn on voice alone, and the navigation changes with each combination.
+static int forcaIme = -1, forcaVoz = -1, forcaCel = -1;
+void teclado_teste_modos(int ime, int voz, int cel) { forcaIme = ime; forcaVoz = voz; forcaCel = cel; }
+static int imeOk(void) { return forcaIme >= 0 ? forcaIme : st_ime_disponivel(); }
+// In the .tpk the voice is the microphone button of the SEARCHES (Samsung keyboard, Voz.cs): the
+// modal keyboard (keys, names) goes without "Speak".
+static int vozOk(void) {
+  return forcaVoz >= 0 ? forcaVoz : st_voz_disponivel() && !texto_sistema_voz_pelo_teclado();
+}
+static int celOk(void) { return (forcaCel >= 0 ? forcaCel : celb_disponivel()) && !semCel; }
+// "Keyboard" setting (Android): 0 automatic, 1 only the app's grid, 2 the system keyboard directly.
+// Where the setting does not exist (Mac) st_teclado_modo() is 0.
+static int modoTeclado(void) { return st_teclado_modo(); }
+static int teTelefoneIme(void) { return telefoneui_ativo() && imeOk() && modoTeclado() != 1; }
+#ifdef NV_TOUCH_UI
+enum { TE_P_CAMPO=0, TE_P_FALAR, TE_P_CEL, TE_P_APAGAR, TE_P_LIMPAR,
+       TE_P_MASCARA, TE_P_PRONTO, TE_P_CANCELAR, TE_P_ATALHO=16 };
+static int tePhoneFoco;
+static float tePhoneOffset;
+static ToqueRolagem tePhoneRol;
+static void tePhoneFocar(int id,int b);
+static void tePhoneAcao(int id,int b);
+static int tePhoneEvento(const SDL_Event *e);
+static void tePhoneDesenhar(Uint32 agora);
+#endif
+
+static float gradeW(void) {
+  return (float)nCols * TE_TECLA + (float)(nCols - 1) * TE_GAP;   // 504 com 6
+}
+// The left column exists as a focus target if it has any target: one mode is enough (the field is
+// only a target where there is a TV keyboard, which is already a mode).
+static int temBarra(void) { return imeOk() || vozOk() || celOk(); }
+
+// The height of the modal depends on how many rows the alphabet asked for, so the three measures
+// that depend on it became a function. They are still the same arithmetic.
+static float gradeH(void) {
+  return (float)nFileiras * TE_TECLA + (float)(nFileiras - 1) * TE_GAP;
+}
+// GLASS UI (Settings mockup, "keyboard" frame, 03/10): the modal became a TWO-COLUMN island so that it
+// fits at 3 m without scrolling: on the left the title, the hint, the field and the modes (TV keyboard,
+// speak, phone); on the right the grid of 74 px keys and the delete / clear / done row, of 56.
+#define TE_ILHA_PX   52.0f
+#define TE_ILHA_PY   48.0f
+#define TE_COL_GAP   56.0f
+#define TE_EXTRA_H   56.0f
+static int teRetrato(void) {
+#ifdef NV_TOUCH_UI
+  return NV_TELA_H > NV_TELA_W;
+#else
+  return 0;
+#endif
+}
+static int teColsMaxTela(void) {
+  if (teRetrato()) {
+    int n = (int)((NV_TELA_W - 80.0f - 2 * TE_ILHA_PX + TE_GAP) / TE_PASSO);
+    return n < 3 ? 3 : n > TE_COLS_MAX ? TE_COLS_MAX : n;
+  }
+  return TE_COLS_MAX;
+}
+static int teFileirasMax(void) { return teRetrato() ? TE_FILEIRAS_MAX : TE_FILEIRAS_TV_MAX; }
+static int colsTelaMontada;
+static float teEsqW0(void) {
+  if (teRetrato()) return NV_TELA_W - 80.0f - 2 * TE_ILHA_PX;
+  float w = 1340.0f - 2 * TE_ILHA_PX - TE_COL_GAP - gradeW();
+  float teto = NV_TELA_W - 80.0f - 2 * TE_ILHA_PX - TE_COL_GAP - gradeW();
+  if (w > teto) w = teto;
+  if (w < fminf(420.0f, teto)) w = fminf(420.0f, teto);
+  return w;
+}
+
+// MEASURED LAYOUT OF THE LEFT COLUMN. Nothing here has a fixed width: the segmented control
+// (TV keyboard | speak | phone), the hints at the base and the upper-case label have the width of the
+// ALREADY TRANSLATED text, and the column and the modal adjust to it. The owner's capture (TCL, English,
+// Seekr key) showed "Type on your phone" coming out of the pill and into the grid, and the German hints
+// spilling out of the column.
+//   1. the column widens up to the screen's ceiling;
+//   2. if it still does not fit: smaller inner margin, then ONE step of letter size, then the
+//      segmented control breaks into rows (each one its own pill);
+//   3. the hints at the base break into rows.
+// Measured in teMedir(), on every drawn frame (the text bridge keeps the lines in cache, measuring
+// is cheap); before the first frame the numbers from before apply.
+#define TE_SEG_PAD     20.0f
+#define TE_SEG_PAD_MIN 12.0f
+#define TE_FILA_GAP     8.0f
+static int   medido, segNFilas = 1, dicasFilas = 1, segFila[3];
+static float ewMed, esqHMed, segPad = TE_SEG_PAD, qrH, qrHAnt;
+static TxtEstilo segEst = TXT_AJ_SEG;
+static float teEsqW(void) { return medido ? ewMed : teEsqW0(); }
+static float teEsqH(void) {
+  return medido ? esqHMed : 22 + 48 + 10 + 57 + 30 + 76 + 22 + 55 + 16 + 50 + 40 + 30;
+}
+static float teGradeH(void) {
+  return (float)(nFileiras - 1) * TE_PASSO - TE_GAP + 20.0f + TE_EXTRA_H;
+}
+static float teW(void) {
+  if (teRetrato()) return 2 * TE_ILHA_PX + fmaxf(teEsqW(), gradeW());
+  return 2 * TE_ILHA_PX + teEsqW() + TE_COL_GAP + gradeW();
+}
+static float teX(void) { return (NV_TELA_W - teW()) * 0.5f; }
+static float teGradeX(void) {
+  if (teRetrato()) return teX() + (teW() - gradeW()) * 0.5f;
+  return teX() + TE_ILHA_PX + teEsqW() + TE_COL_GAP;
+}
+static float teH(void) {
+  float grade = teGradeH();
+  // The left column has its own height (title, hint, field, modes and the hints at the base): with a
+  // short alphabet (hexadecimal, 3 rows) the grid alone would leave the hints on top of the text.
+  float esq = teEsqH();
+  if (teRetrato()) return 2 * TE_ILHA_PY + esq + TE_COL_GAP + grade;
+  return 2 * TE_ILHA_PY + (grade > esq ? grade : esq);
+}
+static float teY(void) { return (NV_TELA_H - teH()) * 0.5f; }
+static float teGradeY(void) {
+  return teY() + TE_ILHA_PY + (teRetrato() ? teEsqH() + TE_COL_GAP : 0.0f);
+}
+static const char *alfa(void) { return alfabetoAtual ? alfabetoAtual : ALFABETO; }
+static char  texto[TECLADO_LONGO + 1];
+static int   n, maxN, resultado;
+static int   confirmarVazio;
+static char  tituloAtual[96], dicaAtual[160];
+static int   celRecebido;
+// PASSWORD (#216): the field shows dots, never the text. The modal stays on screen and the screen
+// becomes a photo.
+static int   mascarar, tipoIme, ehSenha, aceitaUtf8, abriuComValor;
+// What was typed appears in BOXES (short code) or in a text field. Only the text field is a focus
+// target: the boxes have no drawn focus state, and a focus that cannot be seen is a lost focus.
+static int campoCaixas(void) {
+  return !mascarar && maxN > 0 && (teEsqW() - (float)(maxN - 1) * TE_CGAP) / (float)maxN >= TE_CX_MIN;
+}
+static int campoFocavel(void) { return imeOk() && !campoCaixas(); }
+// The phone's QR opened INSIDE the modal (celbotao.h, "hosted"): 0..1.
+static float animQr;
+// E-MAIL SHORTCUTS (#216): a row of keys that type the whole piece at once. With the D-pad,
+// "@gmail.com" is ten keys fewer.
+static const char *ATALHOS_EMAIL[] = { ".com", "@gmail.com", "@hotmail.com", "@outlook.com" };
+#define TE_N_ATALHOS ((int)(sizeof ATALHOS_EMAIL / sizeof ATALHOS_EMAIL[0]))
+static int   nAtalhos;
+
+// LAYERS (owner, 05/10, Real-Debrid key on Android TV): whoever needed capitals went through one long
+// alphabet, and the grid showed everything at once: a-m / n-z / A-M / N-Z / 0-9 and signs, 5 x 13 = 65
+// keys to find one. When the alphabet has BOTH CASES the grid gets layers, like every keyboard the
+// person already uses:
+//   LETTERS   0-9 / a-j / k-t / u-z + the first signs of the alphabet
+//   SIGNS     0-9 / all the signs (exists only if they did not fit in the letters one;
+//             without the 0-9 when the signs alone already fill the height)
+// in 10 columns (848 px instead of 1106) and 4 rows of 74 instead of 5 to 7.
+//
+// The digits sit in the FIRST row of both layers: addresses and IPs alternate digit and sign, and
+// switching layer at every dot would cost more than the dense grid did before. For the same reason
+// the cells left over after the "z" receive the first signs IN THE CALLER'S ORDER: address alphabets
+// start with ":/.-", account ones with "._-@", which are the ones typed most.
+//
+// THE LAYER KEYS live in a row of their own between the characters and delete/clear/done (the place of
+// the e-mail shortcuts row): capitals, signs and space, each one only if the alphabet has something for
+// it. They did not go into the delete/clear/done row because there, with the password, there are already
+// four words translated into 848 px; seven do not fit in German. On their own row, DOWN from any column
+// reaches them, and UP returns to the same key (colunaAntes).
+//
+// WHAT CAN BE TYPED DOES NOT CHANGE: each cell comes from the caller's alphabet, and the capital of a
+// letter is only typed if THAT letter is in the alphabet (teCaixa). A single-case alphabet (standard,
+// portal, MAC, e-mail) has no layer at all and stays pixel for pixel as it was.
+#define TE_COLS_CAMADA 10
+enum { TE_K_CAIXA = 0, TE_K_SINAIS, TE_K_ESPACO };
+static char celula[2][TE_FILEIRAS_MAX][TE_COLS_MAX];
+static int  nCel[2][TE_FILEIRAS_MAX];
+static int  emCamadas, camada, teclaCam[3], nTeclasCam;
+// 0 lowercase, 1 only the NEXT letter (one tap), 2 locked (two taps).
+static int  caixa;
+
+// Rows: the character ones, the middle one (e-mail shortcuts, layer keys where there are layers) and
+// the delete/clear/(show)/done one, always the last.
+static int fileirasChar(void) { return nFileiras - 1 - ((nAtalhos || emCamadas) ? 1 : 0); }
+static int ehChar(int f) { return f >= 0 && f < fileirasChar(); }
+static int ehAtalho(int f) { return nAtalhos && f == fileirasChar(); }
+static int ehCamadas(int f) { return emCamadas && f == fileirasChar(); }
+static int colunaPronto(void) { return ehSenha ? 3 : 2; }
+
+// The letter as it comes out NOW: in the requested box if the alphabet has it, otherwise in the one it
+// has. It never returns something that is not in the alphabet.
+static char teCaixa(char c) {
+  char quer;
+  if (!emCamadas || !isalpha((unsigned char)c)) return c;
+  quer = (char)(caixa ? toupper((unsigned char)c) : tolower((unsigned char)c));
+  if (strchr(alfa(), quer)) return quer;
+  return (char)(caixa ? tolower((unsigned char)c) : toupper((unsigned char)c));
+}
+
+// Fills a layer, row by row, starting from `f`; returns the next one.
+static int teEncher(int cam, int f, const char *src, int n, int teto) {
+  int i;
+  for (i = 0; i < n; i++) {
+    if (nCel[cam][f] == nCols) f++;
+    if (f >= teto) return teto;   // the rest stays out, as it always did
+    celula[cam][f][nCel[cam][f]++] = src[i];
+  }
+  return n > 0 ? f + 1 : f;
+}
+// Builds the grid from the alphabet: the cells of each layer, columns and rows. `email` = the 13-column
+// grid with the shortcuts row.
+static void teMontar(int email) {
+  const char *a = alfa(), *p;
+  int letras = (int)strlen(a), teto, f;
+  memset(celula, 0, sizeof celula);
+  memset(nCel, 0, sizeof nCel);
+  emCamadas = camada = caixa = nTeclasCam = 0;
+  nAtalhos = email ? TE_N_ATALHOS : 0;
+  colsTelaMontada = teColsMaxTela();
+  if (!email)
+    for (p = a; *p; p++)
+      if (isupper((unsigned char)*p) && strchr(a, tolower((unsigned char)*p))) { emCamadas = 1; break; }
+  if (!emCamadas) {
+    // Columns: 6, or 13 when 7 rows of 6 are not enough (see TE_COLS_LONGO), or whatever makes it fit in
+    // 7 rows, up to TE_COLS_MAX. The e-mail one is always 13 (a-m / n-z / 0-9@._ / -+) + shortcuts: 6 rows,
+    // the height of the standard one.
+    nCols = TE_COLS;
+    if (email) nCols = TE_COLS_LONGO;
+    else if (letras > (TE_FILEIRAS_TV_MAX - 1) * TE_COLS) {
+      nCols = TE_COLS_LONGO;
+      if (letras > (TE_FILEIRAS_TV_MAX - 1) * nCols)
+        nCols = (letras + TE_FILEIRAS_TV_MAX - 2) / (TE_FILEIRAS_TV_MAX - 1);
+      if (nCols > TE_COLS_MAX) nCols = TE_COLS_MAX;
+    }
+    // Character rows = how many the alphabet asks for, rounded up, plus the middle one and the
+    // delete/clear/done one. The ceiling exists because `focoAnim` is a fixed vector and a grid taller
+    // than this does not fit on the screen; the LAST character row may be partial (39 symbols in 6 columns
+    // leave three on the seventh), and nCel[] is what stops the focus from entering an empty cell.
+    if (nCols > colsTelaMontada) nCols = colsTelaMontada;
+    teto = teFileirasMax() - 1 - (email ? 1 : 0);
+    f = teEncher(0, 0, a, letras, teto);
+    if (f < 1) f = 1;
+    nFileiras = f + 1 + (email ? 1 : 0);
+    return;
+  }
+  { char let[27], dig[11], sim[64];
+    int nl = 0, nd = 0, ns = 0, espaco = 0, f0, f1, sobra, rap;
+    for (p = a; *p; p++) {
+      unsigned char c = (unsigned char)*p;
+      if (c == ' ') espaco = 1;
+      else if (isalpha(c)) {
+        char m = (char)tolower(c);
+        if (nl < 26 && !memchr(let, m, (size_t)nl)) let[nl++] = m;
+      } else if (isdigit(c)) { if (nd < 10 && !memchr(dig, c, (size_t)nd)) dig[nd++] = (char)c; }
+      else if (ns < (int)sizeof sim && !memchr(sim, c, (size_t)ns)) sim[ns++] = (char)c;
+    }
+    nCols = TE_COLS_CAMADA;
+    if (nCols > colsTelaMontada) nCols = colsTelaMontada;
+    teto = teFileirasMax() - 2;
+    f0 = teEncher(0, 0, dig, nd, teto);
+    f0 = teEncher(0, f0, let, nl, teto);
+    // The quick signs: whatever fits after the last letter.
+    sobra = f0 > 0 ? nCols - nCel[0][f0 - 1] : 0;
+    rap = ns < sobra ? ns : sobra;
+    if (rap > 0) { memcpy(celula[0][f0 - 1] + nCel[0][f0 - 1], sim, (size_t)rap); nCel[0][f0 - 1] += rap; }
+    f1 = 0;
+    if (ns > rap) {
+      // The digits repeat over the signs as long as that does not make the signs layer taller than the
+      // letters one (the account password has 32 signs: four rows of them alone). The modal does not change
+      // height when switching.
+      int soSinais = (ns + nCols - 1) / nCols, comDig = soSinais + (nd + nCols - 1) / nCols;
+      if (comDig <= f0) f1 = teEncher(1, 0, dig, nd, teto);
+      f1 = teEncher(1, f1, sim, ns, teto);
+    }
+    teclaCam[nTeclasCam++] = TE_K_CAIXA;
+    if (f1) teclaCam[nTeclasCam++] = TE_K_SINAIS;
+    if (espaco) teclaCam[nTeclasCam++] = TE_K_ESPACO;
+    nFileiras = (f0 > f1 ? f0 : f1) + 2; }
+}
+#ifdef NV_TOUCH_UI
+typedef struct { int tipo, coluna; char letra; } TeFocoAntes;
+static TeFocoAntes teGuardarFoco(int f, int c) {
+  TeFocoAntes r = { f < 0 ? -1 : ehChar(f) ? 0 : f == nFileiras - 1 ? 2 : 1, c, 0 };
+  if (r.tipo == 0 && c >= 0 && c < nCel[camada][f]) r.letra = celula[camada][f][c];
+  return r;
+}
+static void teRestaurarFoco(TeFocoAntes r, int *f, int *c) {
+  *c = r.coluna;
+  if (r.tipo < 0) { *f = -1; return; }
+  if (r.tipo == 0) {
+    for (int y = 0; y < fileirasChar(); y++) for (int x = 0; x < nCel[camada][y]; x++)
+      if (celula[camada][y][x] == r.letra) { *f = y; *c = x; return; }
+    *f = *c = 0;
+  } else *f = r.tipo == 2 ? nFileiras - 1 : fileirasChar();
+}
+static void teRefluir(void) {
+  if (colsTelaMontada == teColsMaxTela()) return;
+  TeFocoAntes foco = teGuardarFoco(fileira, coluna), volta = teGuardarFoco(voltaF, voltaC);
+  int cam = camada, cx = caixa, email = nAtalhos != 0;
+  teMontar(email);
+  camada = cam; caixa = cx;
+  teRestaurarFoco(foco, &fileira, &coluna);
+  teRestaurarFoco(volta, &voltaF, &voltaC);
+  if (colunaAntes >= nCols) colunaAntes = nCols - 1;
+  memset(focoAnim, 0, sizeof focoAnim);
+  medido = 0;
+}
+#endif
+static void abrirImeAgora(void);
+void teclado_tipo(int tipo) {
+  tipoIme = tipo == TECLADO_TIPO_EMAIL ? ST_IME_EMAIL : tipo == TECLADO_TIPO_SENHA ? ST_IME_SENHA : ST_IME_TEXTO;
+  ehSenha = tipo == TECLADO_TIPO_SENHA;
+  mascarar = ehSenha;
+  semCel = tipo == TECLADO_TIPO_EMAIL || tipo == TECLADO_TIPO_SENHA;
+  // 13 columns (a-m / n-z / 0-9@._ / -+) + shortcuts: 6 rows, the height of the standard keyboard, instead
+  // of 8 of 6 columns.
+  if (tipo == TECLADO_TIPO_EMAIL) teMontar(1);
+  // Where the system keyboard opens by itself (Android), it is already open: whoever touches the e-mail
+  // field wants the device's keyboard, not the grid.
+  if (aberto && imeOk() && (modoTeclado() == 2 || (semCel && st_abre_sozinho() && modoTeclado() == 0))) {
+    voltaF = 0; voltaC = 0;
+    fileira = -1; coluna = campoFocavel() ? TE_B_CAMPO : TE_B_IME;
+    abrirImeAgora();
+  }
+}
+void teclado_mascarar(int liga) { mascarar = liga != 0; }
+int  teclado_mascarado(void) { return mascarar; }
+
+const char *teclado_alfabeto(void) { return ALFABETO; }
+int teclado_aberto(void) { return aberto; }
+int teclado_foco_campo(void) { return fileira < 0 ? coluna + 1 : 0; }
+int teclado_camada(void) { return camada; }
+int teclado_foco_tipo(void) {
+  if (fileira < 0) return TECLADO_FOCO_ESQUERDA;
+  return ehChar(fileira) ? TECLADO_FOCO_CARACTERE : fileira == nFileiras - 1 ? TECLADO_FOCO_ACOES : TECLADO_FOCO_MEIO;
+}
+void teclado_teste_quebra(int f0, int f1, int f2) {
+  segFila[0] = f0; segFila[1] = f1; segFila[2] = f2;
+  segNFilas = (f2 > f1 ? f2 : f1 > f0 ? f1 : f0) + 1;
+}
+int teclado_caixa(void) { return caixa; }
+const char *teclado_texto(void) { return texto; }
+void teclado_esquecer(void) { volatile char *p = texto; size_t k = sizeof texto; while (k--) *p++ = 0; n = 0; }
+
+int teclado_resultado(void) {
+  int r = resultado;
+  resultado = TECLADO_NADA;
+  return r;
+}
+
+// The modal's context ("Accounts and services · Keys"), consumed by the next opening: whoever calls
+// sets it before teclado_abrir_com, and the following one is born without it. It is valid for one
+// instant: whoever set it and did not open does not contaminate the next modal.
+static char kickerPend[120], kickerAtual[120];
+static Uint32 kickerQuando;
+void teclado_contexto(const char *kicker) {
+  snprintf(kickerPend, sizeof kickerPend, "%s", kicker ? kicker : "");
+  kickerQuando = SDL_GetTicks();
+}
+#ifdef AJUSTES_TESTE
+void teclado_teste_texto(const char *t) { snprintf(texto, sizeof texto, "%s", t); n = (int)strlen(texto); }
+void teclado_teste_foco(int f, int c) { fileira = f; coluna = c; }
+// The text that arrives from the phone or the system keyboard: the SAME alphabet and ceiling filter as
+// definirDoSistema (#390).
+static void definirDoSistema(const char *t);
+void teclado_teste_sistema(const char *t) { definirDoSistema(t); }
+// Sets the layer (0 letters, 1 signs) and the box (0, 1, 2) directly; 0 if this alphabet does not have
+// what was asked for.
+int teclado_teste_camada(int cam, int cx) {
+  int i, sinais = 0;
+  for (i = 0; i < nTeclasCam; i++) if (teclaCam[i] == TE_K_SINAIS) sinais = 1;
+  if ((cx && !emCamadas) || (cam && !sinais)) return 0;
+  camada = cam; caixa = cx; fileira = 0; coluna = 0;
+  return 1;
+}
+#endif
+
+void teclado_aceitar_utf8(int liga) { aceitaUtf8 = liga != 0; }
+
+// Size of the VALID UTF-8 sequence that starts at s (2 to 4), or 0.
+static int utf8Tam(const unsigned char *s) {
+  int l = s[0] >= 0xF0 && s[0] < 0xF5 ? 4 : s[0] >= 0xE0 ? 3 : s[0] >= 0xC2 && s[0] < 0xE0 ? 2 : 0, i;
+  if (s[0] >= 0xF5) l = 0;
+  for (i = 1; i < l; i++) if ((s[i] & 0xC0) != 0x80) return 0;
+  return l;
+}
+// Longest prefix of s[0..n) that does not end in the middle of a UTF-8 character.
+static int utf8Inteiro(const char *s, int n) {
+  int k = n;
+  while (k > 0 && ((unsigned char)s[k - 1] & 0xC0) == 0x80 && n - k < 3) k--;
+  if (k > 0 && (unsigned char)s[k - 1] >= 0xC0) {
+    int l = utf8Tam((const unsigned char *)s + k - 1);
+    if (!l || k - 1 + l > n) return k - 1;   // sequencia cortada: fica de fora
+  }
+  return n;
+}
+
+void teclado_abrir(const char *titulo, const char *dica, int max) {
+  teclado_abrir_com(titulo, dica, max, NULL, NULL);
+}
+void teclado_permitir_vazio(int permitir) { confirmarVazio = aberto && permitir; }
+
+void teclado_abrir_com(const char *titulo, const char *dica, int max,
+                       const char *alfabeto, const char *inicial) {
+#ifdef NV_TOUCH_UI
+  if (teTelefoneIme()) {
+    // A new modal inherits neither the editor nor a finger from the previous entry. The next abrirImeAgora
+    // discards the old queue before opening the new value.
+    st_fechar(ST_TECLADO);
+    ponteiro_cancelar_toque();
+  }
+#endif
+  alfabetoAtual = (alfabeto && *alfabeto) ? alfabeto : NULL;
+  celb_fechar_dono(CELB_TECLADO);   // reopening on top does not inherit the QR of the previous one
+  mascarar = 0; tipoIme = ST_IME_TEXTO; ehSenha = 0; semCel = 0; pendIme = 0; aceitaUtf8 = 0;
+  teMontar(0);
+  aberto = 1;
+  fileira = 0; coluna = 0; colunaAntes = 0;
+  voltaF = voltaC = 0; barraAntes = -1;
+  medido = 0;
+  resultado = TECLADO_NADA;
+  confirmarVazio = 0;
+  maxN = max > 0 && max <= TECLADO_LONGO ? max : TECLADO_MAX;
+  // INITIAL TEXT: editing an already registered portal must not force the whole address to be retyped.
+  // Cut at maxN, never truncated in the middle of anything because the alphabet is one byte per character:
+  // the initial text in UTF-8 (the stored regex) is cut before the character that does not fit, never in
+  // the middle of it.
+  snprintf(texto, sizeof texto, "%s", inicial ? inicial : "");
+  texto[maxN] = 0;
+  n = (int)strlen(texto);
+  n = utf8Inteiro(texto, n);
+  texto[n] = 0;
+  abriuComValor = n > 0;
+  snprintf(tituloAtual, sizeof tituloAtual, "%s", titulo ? titulo : "");
+  snprintf(dicaAtual,   sizeof dicaAtual,   "%s", dica   ? dica   : "");
+  snprintf(kickerAtual, sizeof kickerAtual, "%s", SDL_GetTicks() - kickerQuando < 1000u ? kickerPend : "");
+  kickerPend[0] = 0;
+  memset(focoAnim, 0, sizeof focoAnim);
+  memset(animBarra, 0, sizeof animBarra);
+  celRecebido = 0;
+  animQr = 0.0f;
+#ifdef NV_TOUCH_UI
+  tePhoneFoco=TE_P_CAMPO;tePhoneOffset=0;tePhoneRol=(ToqueRolagem){0};
+#endif
+  // "From Android": the system keyboard opens straight away on every field. Going back closes it and
+  // leaves the app's grid, with the TV keyboard button in focus. The opening stays PENDING (pendIme):
+  // login and settings call teclado_tipo right after, and opening twice in the same frame (the first with
+  // the wrong type) makes the IME flicker on some devices.
+  if (imeOk() && modoTeclado() == 2) {
+    fileira = -1; coluna = campoFocavel() ? TE_B_CAMPO : TE_B_IME;
+    pendIme = 1;
+  }
+}
+
+// The system text goes through the modal's ALPHABET: the pairing code is a-z0-9, the MAC is 0-9a-f;
+// upper case becomes lower case when only the lower one exists, and what does not exist in it (accent,
+// emoji) is left out. With teclado_aceitar_utf8 a character outside ASCII enters WHOLE (valid UTF-8
+// sequence) if it fits.
+static void definirDoSistema(const char *t) {
+  const char *a = alfa();
+  int w = 0;
+  for (; *t && w < maxN; t++) {
+    unsigned char c = (unsigned char)*t;
+    if (c >= 0x80) {
+      int l = aceitaUtf8 ? utf8Tam((const unsigned char *)t) : 0;
+      if (l && w + l > maxN) break;          // does not fit whole: stops here
+      if (l) { memcpy(texto + w, t, (size_t)l); w += l; t += l - 1; }
+      continue;
+    }
+    if (!c) continue;
+    if (strchr(a, c)) texto[w++] = (char)c;
+    else if (isupper(c) && strchr(a, tolower(c))) texto[w++] = (char)tolower(c);
+    else if (islower(c) && strchr(a, toupper(c))) texto[w++] = (char)toupper(c);
+  }
+  texto[w] = 0;
+  n = w;
+}
+
+static void fechar(int r) {
+  aberto = 0;
+  pendIme = 0;
+  celb_fechar_dono(CELB_TECLADO);
+  resultado = r;
+  st_fechar(ST_TECLADO);
+}
+
+static void abrirImeAgora(void) { pendIme = 0; st_ime_tipo(tipoIme); st_ime_abrir(ST_TECLADO, texto, maxN); }
+static void okBarra(void) {
+  if (coluna == TE_B_CEL) {
+    // The QR opens HERE INSIDE, below the segmented control (celb_desenhar_em). OK with the code on
+    // screen does nothing (whoever presses is "confirming"); with the address expired or without network,
+    // it generates another.
+    st_fechar(ST_TECLADO);
+    if (!celb_embutido(CELB_TECLADO) || celular_estado() != CEL_ESPERANDO)
+      celb_abrir_embutido(CELB_TECLADO, tituloAtual);
+    return;
+  }
+  celb_fechar_dono(CELB_TECLADO);   // one mode at a time
+  if (coluna == TE_B_FALAR) st_voz_iniciar(ST_TECLADO);
+  else abrirImeAgora();
+}
+
+// The modes that exist now: label and focus target of each one, in the order they are drawn.
+static int teModos(const char **rot, int *col) {
+  int k = 0;
+  if (imeOk()) { rot[k] = "Teclado da TV"; col[k++] = TE_B_IME; }
+  if (vozOk()) { rot[k] = "Falar"; col[k++] = TE_B_FALAR; }
+  if (celOk()) { rot[k] = "Digitar pelo celular"; col[k++] = TE_B_CEL; }
+  return k;
+}
+// Does the target `c` of the left column exist now?
+static int barraValida(int c) {
+  const char *rot[3];
+  int col[3], k = teModos(rot, col), i;
+  if (c == TE_B_CAMPO) return campoFocavel();
+  for (i = 0; i < k; i++) if (col[i] == c) return 1;
+  return 0;
+}
+static int barraPadrao(void) {
+  const char *rot[3];
+  int col[3], k = teModos(rot, col);
+  return campoFocavel() ? TE_B_CAMPO : (k ? col[0] : TE_B_CAMPO);
+}
+// Enters the left column remembering where it came from; returns to the target the person was on
+// last time (the field, on the first).
+static void entrarBarra(int alvo) {
+  if (!temBarra()) return;
+  if (fileira >= 0) { voltaF = fileira; voltaC = coluna; }
+  if (alvo < 0 || !barraValida(alvo)) alvo = barraValida(barraAntes) ? barraAntes : barraPadrao();
+  fileira = -1; coluna = alvo;
+}
+static int colunasDe(int f);
+static void sairBarra(void) {
+  int f = voltaF, c = voltaC;
+  barraAntes = coluna;
+  if (f < 0 || f >= nFileiras || colunasDe(f) < 1) { f = 0; c = 0; }
+  if (c >= colunasDe(f)) c = colunasDe(f) - 1;
+  fileira = f; coluna = c < 0 ? 0 : c;
+}
+static void focarBarra(int c, int b) { (void)b; if (aberto) entrarBarra(c); }
+static void focarTecla(int f, int c) {
+  if (!aberto || f < 0 || f >= nFileiras) return;
+  if (fileira < 0) barraAntes = coluna;
+  else if (!ehChar(f) && ehChar(fileira)) colunaAntes = coluna;
+  fileira = f; coluna = c;
+}
+
+// How many keys the row has IN THE LAYER IN VIEW. It can be 0: the signs layer usually has fewer rows
+// than the letters one, and navigation skips the empty ones (proxFileira) instead of landing on a cell
+// that does not exist.
+static int colunasDe(int f) {
+  if (f >= nFileiras - 1) return ehSenha ? 4 : 3;   // apagar / limpar / (mostrar) / pronto
+  if (ehAtalho(f)) return nAtalhos;
+  if (ehCamadas(f)) return nTeclasCam;
+  return f >= 0 ? nCel[camada][f] : 0;
+}
+static int proxFileira(int f, int d) {
+  do f += d; while (f >= 0 && f < nFileiras && colunasDe(f) < 1);
+  return f;
+}
+// THE LAYER KEYS TAKE TWO COLUMNS EACH, from the left, and the space (always the last) goes from there
+// to the end of the grid, like the modifiers in the corner of a real keyboard, aligned with the keys
+// above. Coming from a character row, DOWN lands on the key BELOW that column.
+#define TE_CAM_COLS 2
+static int camDeColuna(int c) {
+  int i = c / TE_CAM_COLS;
+  return i < nTeclasCam ? i : nTeclasCam - 1;
+}
+
+static GfxRect retangulo(int f, int c) {
+  GfxRect r;
+  r.y = teGradeY() + (float)f * TE_PASSO;
+  r.h = TE_TECLA;
+  if (ehChar(f)) {
+    r.x = teGradeX() + (float)c * TE_PASSO;
+    r.w = TE_TECLA;
+  } else if (f == nFileiras - 1) {
+    // apagar / limpar / (mostrar) / CONCLUIR: o ultimo e 1,3 vez os outros.
+    int k = colunasDe(f), i;
+    float unid = (gradeW() - (float)(k - 1) * TE_GAP) / ((float)(k - 1) + 1.3f);
+    r.y = teGradeY() + (float)(nFileiras - 1) * TE_PASSO - TE_GAP + 20.0f;
+    r.h = TE_EXTRA_H;
+    r.x = teGradeX();
+    for (i = 0; i < c; i++) r.x += unid + TE_GAP;
+    r.w = c == k - 1 ? unid * 1.3f : unid;
+  } else if (ehCamadas(f)) {
+    r.x = teGradeX() + (float)(c * TE_CAM_COLS) * TE_PASSO;
+    r.w = teclaCam[c] == TE_K_ESPACO ? teGradeX() + gradeW() - r.x
+                                     : (float)TE_CAM_COLS * TE_PASSO - TE_GAP;
+  } else {
+    int k = colunasDe(f);
+    r.w = (gradeW() - (float)(k - 1) * TE_GAP) / (float)k;
+    r.x = teGradeX() + (float)c * (r.w + TE_GAP);
+  }
+  return r;
+}
+
+// The label of the last row. The three keys are the only point in the modal with a word instead of a
+// character, and that is why the three are in the i18n table.
+static const char *rotuloExtra(int c) {
+  if (c == 0) return "apagar";
+  if (c == 1) return "limpar";
+  if (ehSenha && c == 2) return mascarar ? "mostrar" : "ocultar";
+  return "Concluir";
+}
+
+static void aplicar(void) {
+  if (ehChar(fileira)) {
+    if (coluna >= colunasDe(fileira)) return;
+    if (n < maxN) { texto[n++] = teCaixa(celula[camada][fileira][coluna]); texto[n] = 0; }
+    if (caixa == 1) caixa = 0;   // one tap is for ONE character
+    return;
+  }
+  if (ehCamadas(fileira)) {
+    int k = teclaCam[coluna < nTeclasCam ? coluna : 0];
+    if (k == TE_K_CAIXA) caixa = (caixa + 1) % 3;
+    else if (k == TE_K_SINAIS) camada = !camada;
+    else if (n < maxN) { texto[n++] = ' '; texto[n] = 0; }
+    return;
+  }
+  if (ehAtalho(fileira)) {
+    const char *a = ATALHOS_EMAIL[coluna < nAtalhos ? coluna : 0];
+    // "@gmail.com" after an "@" already typed does not double the at sign.
+    if (a[0] == '@' && strchr(texto, '@')) a++;
+    if (n + (int)strlen(a) <= maxN) { memcpy(texto + n, a, strlen(a) + 1); n += (int)strlen(a); }
+    return;
+  }
+  // Delete removes ONE character, not one byte (the text may have UTF-8).
+  if (coluna == 0) {
+    if (n > 0) { do n--; while (n > 0 && ((unsigned char)texto[n] & 0xC0) == 0x80); texto[n] = 0; }
+    return;
+  }
+  if (coluna == 1) { n = 0; texto[0] = 0; return; }
+  if (ehSenha && coluna == 2) { mascarar = !mascarar; return; }
+  // Preserve clearing an existing field; optional fields may also explicitly
+  // confirm an empty value when they opened empty. Pairing remains nonempty.
+  if (n < 1 && !abriuComValor && !confirmarVazio) return;
+  fechar(TECLADO_PRONTO);
+}
+
+static void teclado_evento_(const SDL_Event *e) {
+  SDL_Keycode k;
+  if (aberto && st_evento(e)) return;   // teclado da TV: valor inteiro por sistexto
+  if (!aberto || e->type != SDL_KEYDOWN) return;
+  k = e->key.keysym.sym;
+  if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
+      k == SDLK_DELETE || e->key.keysym.scancode == NV_SCANCODE_BACK) {
+    fechar(TECLADO_CANCELOU);
+    return;
+  }
+#ifdef NV_TOUCH_UI
+  if (teTelefoneIme() && tePhoneEvento(e)) return;
+#endif
+  if (fileira < 0) {
+    const char *rot[3];
+    int col[3], nm = teModos(rot, col), i, ini, fim;
+    if (!barraValida(coluna)) coluna = barraPadrao();   // o modo sumiu com o foco nele
+    if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && !e->key.repeat) { okBarra(); return; }
+    if (coluna == TE_B_CAMPO) {
+      // The FIELD, on top: DOWN goes to the segmented control, RIGHT returns to the grid.
+      if (k == SDLK_DOWN && nm) coluna = col[0];
+      else if (k == SDLK_RIGHT) sairBarra();
+      return;
+    }
+    for (i = 0; i < nm && col[i] != coluna; i++) {}
+    if (i >= nm) return;
+    // The row of the segmented control where this segment fell (measured on the drawing).
+    for (ini = i; ini > 0 && segFila[ini - 1] == segFila[i]; ini--) {}
+    for (fim = i; fim + 1 < nm && segFila[fim + 1] == segFila[i]; fim++) {}
+    if (k == SDLK_LEFT) { if (i > ini) coluna = col[i - 1]; }
+    else if (k == SDLK_RIGHT) { if (i < fim) coluna = col[i + 1]; else sairBarra(); }
+    else if (k == SDLK_UP) {
+      // Row above the segmented control, in the same position; from the first, the field.
+      if (ini > 0) {
+        int pini = ini - 1, j;
+        while (pini > 0 && segFila[pini - 1] == segFila[ini - 1]) pini--;
+        j = pini + (i - ini);
+        coluna = col[j < ini ? j : ini - 1];
+      } else if (campoFocavel()) coluna = TE_B_CAMPO;
+    } else if (k == SDLK_DOWN && fim + 1 < nm) {
+      int pfim = fim + 1, j;
+      while (pfim + 1 < nm && segFila[pfim + 1] == segFila[fim + 1]) pfim++;
+      j = fim + 1 + (i - ini);
+      coluna = col[j > pfim ? pfim : j];
+    }
+    return;
+  }
+  if (k == SDLK_UP) {
+    // UP from the first row does nothing: the field's column is to the LEFT, not above.
+    int nf = proxFileira(fileira, -1);
+    if (nf < 0) return;
+    if (!ehChar(fileira) && ehChar(nf)) coluna = colunaAntes;
+    fileira = nf;
+    if (coluna >= colunasDe(fileira)) coluna = colunasDe(fileira) - 1;
+    return;
+  }
+  if (k == SDLK_DOWN) {
+    int nf = proxFileira(fileira, 1);
+    if (nf >= nFileiras) return;
+    if (ehChar(fileira) && !ehChar(nf)) colunaAntes = coluna;
+    if (ehChar(fileira) && ehCamadas(nf)) coluna = camDeColuna(coluna);
+    fileira = nf;
+    if (coluna >= colunasDe(fileira)) coluna = colunasDe(fileira) - 1;
+    return;
+  }
+  // LEFT on the first column of ANY row enters the field's column.
+  if (k == SDLK_LEFT)  { if (coluna > 0) coluna--; else entrarBarra(-1); return; }
+  if (k == SDLK_RIGHT) { if (coluna + 1 < colunasDe(fileira)) coluna++; return; }
+  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+    if (e->key.repeat) return;   // manter OK apertado nao digita a mesma letra
+    aplicar();
+    return;
+  }
+}
+
+static void teclado_atualizar_(float dt, Uint32 agora) {
+  int f, c;
+  (void)agora;
+  if (aberto) {
+    char t[TECLADO_LONGO + 1];
+    // The IME that teclado_abrir_com left pending ("From Android") opens here, one frame later:
+    // teclado_tipo has already had the chance to change the type.
+    if (pendIme) abrirImeAgora();
+    int voz = st_estado() == ST_OUVINDO || st_estado() == ST_PERMISSAO || st_estado() == ST_VOZ_SISTEMA;
+    int r;
+    if (celb_pegar(CELB_TECLADO, t, sizeof t)) {
+      // The phone's text is the WHOLE VALUE of the field, like the TV keyboard's: it goes through the same
+      // alphabet filter. It does not confirm by itself: the person sees what arrived, and the focus goes to
+      // "done": one OK saves.
+      st_fechar(ST_TECLADO);
+      definirDoSistema(t);
+      memset(t, 0, sizeof t);
+      celRecebido = 1;
+      fileira = nFileiras - 1; coluna = colunaPronto();
+#ifdef NV_TOUCH_UI
+      if (teTelefoneIme()) tePhoneFoco = TE_P_PRONTO;
+#endif
+    }
+    if (teTelefoneIme()) {
+      int valorRecebido = 0;
+      r = st_ler_valor(ST_TECLADO, t, sizeof t, &valorRecebido);
+      // X may come in the same batch as the last T, even an empty value.
+      // Closing the native editor keeps that value and the caller's modal.
+      if (valorRecebido) definirDoSistema(t);
+    } else r = st_ler(ST_TECLADO, t, sizeof t);
+    if (r == ST_PEDE_TECLADO) {
+      if (fileira < 0) coluna = campoFocavel() ? TE_B_CAMPO : TE_B_IME;
+      abrirImeAgora();
+    }
+    else if (r == ST_TEXTO || r == ST_FIM) {
+      if (!teTelefoneIme()) definirDoSistema(t);
+      // "Done" on the TV keyboard is the modal's "done"; the END of the SPEECH is not: the person checks what
+      // the recogniser understood before sending it.
+      if (r == ST_FIM && !voz && (n > 0 || confirmarVazio)) fechar(TECLADO_PRONTO);
+    }
+  }
+  { float alvo = (aberto && celb_embutido(CELB_TECLADO)) ? 1.0f : 0.0f;
+    animQr = ajustes_animacoes_reduzidas() ? alvo : anim_mola(animQr, alvo, dt, NV_MOLA_TELA); }
+  for (c = 0; c < TE_B_N; c++)
+    animBarra[c] = anim_mola(animBarra[c], (aberto && fileira < 0 && coluna == c) ? 1.0f : 0.0f,
+                             dt, NV_MOLA_FOCO);
+  if (!aberto && anim < 0.002f) { anim = 0.0f; return; }
+  anim = ajustes_animacoes_reduzidas()
+           ? (aberto ? 1.0f : 0.0f)
+           : anim_mola(anim, aberto ? 1.0f : 0.0f, dt, NV_MOLA_TELA);
+  for (f = 0; f < nFileiras; f++)
+    for (c = 0; c < nCols; c++) {
+      float alvo = (aberto && f == fileira && c == coluna) ? 1.0f : 0.0f;
+      focoAnim[f][c] = ajustes_animacoes_reduzidas()
+        ? alvo : anim_mola(focoAnim[f][c], alvo, dt, NV_MOLA_FOCO);
+    }
+}
+
+// Island material (the same as ajustes_ux_desenho.inc): glass at 86% with the corner light, solid #15161A;
+// key/chip focus = full in the accent.
+static void teNeutro(GfxRect r, float raioPx, float vid, float sr, float sg, float sb, float a) {
+  if (ajustes_vidro()) gfx_cor(r, raioPx / r.h, 1, 1, 1, vid * a);
+  else gfx_cor(r, raioPx / r.h, sr, sg, sb, a);
+}
+static void teAcento(GfxRect r, float raioPx, float k, float a) {
+  float ar, ag, ab;
+  ajustes_acento(&ar, &ag, &ab);
+  gfx_rect((GfxRect){ r.x - 12, r.y - 2, r.w + 24, r.h + 26 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, ar, ag, ab, 0.35f * k * a);
+  gfx_cor(r, raioPx / r.h, ar, ag, ab, k * a);
+}
+// Upper-case label: if the translated text goes past the column, the spacing between letters shrinks,
+// and if it still goes past, the cut stops at the edge of the column.
+static float teCaps(const char *s, float x, float y, float ew, float a) {
+  char up[200];
+  float trk = 2.1f, w;
+  idioma_maiusc_em(ajustes_idioma(), up, sizeof up, i18n(s));
+  w = txt_tracking(TXT_MINI, up, 243, 242, 239, -1, 0, 0, trk);
+  if (w > ew) { trk = 0.8f; w = txt_tracking(TXT_MINI, up, 243, 242, 239, -1, 0, 0, trk); }
+  if (w > ew) {
+    float r;
+    gfx_recorte(x, y - 4, ew, 30);
+    r = txt_tracking(TXT_MINI, up, 243, 242, 239, x, y, 0.45f * a, trk);
+    gfx_sem_recorte();
+    return r;
+  }
+  return txt_tracking(TXT_MINI, up, 243, 242, 239, x, y, 0.45f * a, trk);
+}
+static void teDica(float *x, float y, const char *k, const char *l, float a) {
+  TxtLinha tk = txt_linha(TXT_AJ_KBD, k, 243, 242, 239, 255), tl = txt_linha(TXT_ILHA_APOIO, l, 243, 242, 239, 255);
+  float kw = tk.w + 18.0f < 34.0f ? 34.0f : tk.w + 18.0f;
+  teNeutro((GfxRect){ *x, y, kw, 30 }, 15, 0.09f, 0.141f, 0.149f, 0.173f, a);
+  txt_desenhar_alpha(tk, *x + (kw - tk.w) * 0.5f, y + (30 - tk.h) * 0.5f, 0.82f * a);
+  txt_desenhar_alpha(tl, *x + kw + 9, y + (30 - tl.h) * 0.5f, 0.45f * a);
+  *x += kw + 9 + tl.w + 20;
+}
+
+static const char *TE_FRASE_CEL = "Pelo celular, o texto chega aqui para você conferir antes de concluir.";
+static float teDicaLarg(const char *k, const char *l) {
+  TxtLinha tk = txt_linha(TXT_AJ_KBD, k, 243, 242, 239, 255), tl = txt_linha(TXT_ILHA_APOIO, l, 243, 242, 239, 255);
+  float kw = tk.w + 18.0f < 34.0f ? 34.0f : tk.w + 18.0f;
+  return kw + 9 + tl.w + 20;
+}
+// Rows that n hints of width w[] take in ew (the last one does not pay the gap).
+static int teDicasFilas(const float *w, int n, float ew) {
+  int i, filas = 1;
+  float x = 0;
+  for (i = 0; i < n; i++) {
+    if (x > 0 && x + w[i] - 20.0f > ew) { filas++; x = 0; }
+    x += w[i];
+  }
+  return filas;
+}
+static float teChipsLarg(TxtEstilo e, float pad, const char **rot, int a, int b) {
+  float w = 10.0f;
+  int i;
+  for (i = a; i < b; i++) w += txt_linha(e, rot[i], 0, 0, 0, 255).w + 2 * pad + (i > a ? 4.0f : 0.0f);
+  return w;
+}
+static void teMedir(void) {
+#ifdef NV_TOUCH_UI
+  teRefluir();
+#endif
+  const char *rot[3];
+  int col[3], k = teModos(rot, col), i;
+  float base = teEsqW0(), teto = NV_TELA_W - 80.0f - 2 * TE_ILHA_PX - TE_COL_GAP - gradeW();
+  if (teRetrato()) teto = NV_TELA_W - 80.0f - 2 * TE_ILHA_PX;
+  float ew, segNeed = k ? teChipsLarg(TXT_AJ_SEG, TE_SEG_PAD, rot, 0, k) : 0.0f;
+  float wA[3], wB[3], dicaMax = 0, h;
+  const char *lc[3] = { "Digitar pelo celular", "Falar", "Teclado da TV" };
+  // Hints: the row with the focus on the bar (OK changes its label: the largest counts) and the one of
+  // the keys.
+  for (i = 0; i < 3; i++) { float w = teDicaLarg("OK", lc[i]); if (w > dicaMax) dicaMax = w; }
+  wA[0] = dicaMax; wA[1] = teDicaLarg("→", "Teclado"); wA[2] = teDicaLarg("Voltar", "Cancelar");
+  wB[0] = teDicaLarg("Setas", "Navegar"); wB[1] = teDicaLarg("OK", "Digitar"); wB[2] = wA[2];
+  if (emCamadas) { float w = teDicaLarg("OK", "Maiúsculas"); if (w > wB[1]) wB[1] = w; }
+  { float na = wA[0] + wA[1] + wA[2] - 20.0f, nb = wB[0] + wB[1] + wB[2] - 20.0f;
+    float need = segNeed > na ? segNeed : na;
+    if (nb > need) need = nb;
+    ew = need > base ? need : base;
+    if (ew > teto) ew = teto; }
+  ewMed = ew;
+  // O segmentado: folga, degrau de letra, depois fileiras.
+  segEst = TXT_AJ_SEG; segPad = TE_SEG_PAD; segNFilas = 1;
+  for (i = 0; i < 3; i++) segFila[i] = 0;
+  if (k && segNeed > ew) {
+    if (teChipsLarg(TXT_AJ_SEG, TE_SEG_PAD_MIN, rot, 0, k) <= ew) segPad = TE_SEG_PAD_MIN;
+    else if (teChipsLarg(TXT_ILHA_SEG, TE_SEG_PAD_MIN, rot, 0, k) <= ew) { segEst = TXT_ILHA_SEG; segPad = TE_SEG_PAD_MIN; }
+    else {
+      int ini = 0;
+      for (i = 1; i <= k; i++)
+        if (i == k || teChipsLarg(TXT_AJ_SEG, TE_SEG_PAD, rot, ini, i + 1) > ew) {
+          int j;
+          for (j = ini; j < i; j++) segFila[j] = segNFilas - 1;
+          if (i < k) { segNFilas++; ini = i; }
+        }
+    }
+  }
+  dicasFilas = teDicasFilas(wA, 3, ew);
+  { int fb = teDicasFilas(wB, 3, ew); if (fb > dicasFilas) dicasFilas = fb; }
+  // Height of the column, added in the order it is drawn.
+  h = 0;
+  if (kickerAtual[0]) h += 22.0f;
+  h += 48.0f;
+  if (dicaAtual[0]) h += 10.0f + txt_bloco(TXT_AJ_SUB, dicaAtual, 243, 242, 239, 0, 0, ew, 28.5f, 0.0f, 3);
+  h += 30.0f;
+  h += (!mascarar && maxN > 0 && (ew - (float)(maxN - 1) * TE_CGAP) / (float)maxN >= TE_CX_MIN) ? TE_CY : 76.0f;
+  if (k) h += 22.0f + 55.0f + (float)(segNFilas - 1) * (55.0f + TE_FILA_GAP);
+  { float base = 24.0f + 30.0f + (float)(dicasFilas - 1) * (30.0f + TE_FILA_GAP);
+    if (k && celOk()) {
+      // Below the segmented control lives the phone phrase and, with the QR open, the QR itself: the column
+      // (and the modal) grows so that it fits at its usual size, up to what the screen allows. celb chooses
+      // the arrangement that fits.
+      float frase = txt_bloco(TXT_ILHA_GENERO, TE_FRASE_CEL, 243, 242, 239, 0, 0, ew, 25.0f, 0.0f, 3);
+      float teto = NV_TELA_H - 48.0f - 2 * TE_ILHA_PY - h - 16.0f - base;
+      if (teRetrato()) teto -= teGradeH() + TE_COL_GAP;
+      qrH = celb_embutido(CELB_TECLADO) ? celb_embutido_altura(CELB_TECLADO, ew, teto) : 0.0f;
+      if (qrH > 0) qrHAnt = qrH;   // fechando, a altura encolhe a partir da ultima
+      h += 16.0f + anim_mistura(frase, qrHAnt, anim_suave(animQr));
+    }
+    h += base; }
+  esqHMed = h;
+  medido = 1;
+}
+// Draws n hints (key label, text) breaking into rows of width ew; the last row stays at `by`, the others
+// above it.
+static void teDicas(const char **ks, const char **ls, int n, float x0, float by, float ew, float a) {
+  float w[4], x;
+  int i, filas, f = 0;
+  for (i = 0; i < n; i++) w[i] = teDicaLarg(ks[i], ls[i]);
+  filas = teDicasFilas(w, n, ew);
+  x = x0;
+  for (i = 0; i < n; i++) {
+    if (x > x0 && x + w[i] - 20.0f > x0 + ew) { f++; x = x0; }
+    { float xx = x;
+      teDica(&xx, by - (float)(filas - 1 - f) * (30.0f + TE_FILA_GAP), ks[i], ls[i], a); }
+    x += w[i];
+  }
+}
+
+#ifdef NV_TOUCH_UI
+typedef struct { int id; const char *rotulo; GfxRect r; } TePhoneControle;
+typedef struct {
+  GfxRect painel, corpo, rodape, qr;
+  TePhoneControle controles[16];
+  int n, nativo;
+  float x, w, total, maximo, kickerY, tituloY, dicaY, avisoY, fraseY;
+  const char *aviso;
+} TePhoneLayout;
+
+static int tePhoneNativo(void) {
+  return st_dono() == ST_TECLADO && st_estado() == ST_DIGITANDO;
+}
+static float tePhoneTexto(TxtEstilo estilo, const char *s, float w, float passo) {
+  return s[0] ? txt_bloco(estilo, s, 243, 242, 239, 0, 0, w, passo, 0, 0) : 0;
+}
+static float tePhoneBotaoH(const char *s, float w) {
+  return fmaxf(64, tePhoneTexto(TXT_ILHA_SEG, s, w - 32, 28) + 28);
+}
+static void tePhoneAdicionar(TePhoneLayout *l, int id, const char *s, GfxRect r) {
+  l->controles[l->n++] = (TePhoneControle){ id, s, r };
+}
+static void tePhoneFileira(TePhoneLayout *l, float *y, const int *ids,
+                           const char **rotulos, int quantidade) {
+  for (int ini = 0; ini < quantidade; ini += 2) {
+    int k = quantidade - ini > 1 ? 2 : 1;
+    float w = (l->w - (k - 1) * 12) / k, h = 64;
+    for (int i = 0; i < k; i++) h = fmaxf(h, tePhoneBotaoH(rotulos[ini + i], w));
+    for (int i = 0; i < k; i++)
+      tePhoneAdicionar(l, ids[ini + i], rotulos[ini + i],
+                       (GfxRect){ l->x + i * (w + 12), *y, w, h });
+    *y += h + 12;
+  }
+}
+// The layout is also used outside the drawing, with the CONFIGURED factor: events, scrolling and targets
+// never measure a different screen from the layer that will be drawn.
+static TePhoneLayout tePhoneMedir(void) {
+  float escalaAnt = gfx_escala_entrar();
+  TePhoneLayout l = {0};
+  float escala = gfx_escala_ui(), vw = NV_LAYOUT_REAL_W / escala,
+        vh = NV_LAYOUT_REAL_H / escala;
+  float pw = fminf(900, vw - 64), y = 0, fh = 0;
+  l.nativo = tePhoneNativo();
+  l.painel.w = pw; l.painel.x = (vw - pw) * .5f;
+  l.x = l.painel.x + 24; l.w = pw - 48;
+  {
+    float bw = (l.w - 12) * .5f;
+    fh = fmaxf(tePhoneBotaoH("Concluir", bw), tePhoneBotaoH("Cancelar", bw));
+  }
+  l.kickerY = y;
+  if (kickerAtual[0]) y += tePhoneTexto(TXT_CAPTION, kickerAtual, l.w, 28) + 8;
+  l.tituloY = y;
+  y += tePhoneTexto(TXT_ILHA_TITULO, tituloAtual, l.w, 48);
+  l.dicaY = y + 10;
+  if (dicaAtual[0]) y = l.dicaY + tePhoneTexto(TXT_ILHA_CORPO, dicaAtual, l.w, 30);
+  {
+    y += 24;
+    tePhoneAdicionar(&l, TE_P_CAMPO, "", (GfxRect){ l.x, y, l.w, 104 });
+    y += 120;
+    { int ids[2], k = 0; const char *s[2];
+      if (vozOk()) { ids[k] = TE_P_FALAR; s[k++] = "Falar"; }
+      if (celOk()) { ids[k] = TE_P_CEL; s[k++] = "Digitar pelo celular"; }
+      tePhoneFileira(&l, &y, ids, s, k); }
+    { int ids[3] = { TE_P_APAGAR, TE_P_LIMPAR, TE_P_MASCARA };
+      const char *s[3] = { "apagar", "limpar", mascarar ? "mostrar" : "ocultar" };
+      tePhoneFileira(&l, &y, ids, s, ehSenha ? 3 : 2); }
+    if (nAtalhos) {
+      int ids[4]; const char *s[4];
+      for (int i = 0; i < nAtalhos; i++) { ids[i] = TE_P_ATALHO + i; s[i] = ATALHOS_EMAIL[i]; }
+      tePhoneFileira(&l, &y, ids, s, nAtalhos);
+    }
+    l.fraseY = y;
+    if (celOk()) {
+      y += tePhoneTexto(TXT_ILHA_CORPO, TE_FRASE_CEL, l.w, 30) + 12;
+      if (celb_embutido(CELB_TECLADO)) {
+        float h = celb_embutido_altura(CELB_TECLADO, l.w, vh - 64 - 48 - 20 - fh);
+        l.qr = (GfxRect){ l.x, y, l.w, h }; y += h + 12;
+      }
+    }
+    l.aviso = st_dono() == ST_TECLADO ? st_aviso() : "";
+    if (!l.aviso[0] && celRecebido) l.aviso = "Recebido do celular. Confira e aperte Concluir.";
+    l.avisoY = y;
+    y += tePhoneTexto(TXT_ILHA_CORPO, l.aviso, l.w, 30);
+  }
+  l.total = y;
+  {
+    float bw = (l.w - 12) * .5f;
+    l.painel.h = fminf(vh - 64, y + 48 + 20 + fh);
+    l.painel.y = (vh - l.painel.h) * .5f;
+    l.rodape = (GfxRect){ l.x, l.painel.y + l.painel.h - 24 - fh, l.w, fh };
+    tePhoneAdicionar(&l, TE_P_PRONTO, "Concluir", (GfxRect){ l.x, l.rodape.y, bw, fh });
+    tePhoneAdicionar(&l, TE_P_CANCELAR, "Cancelar", (GfxRect){ l.x + bw + 12, l.rodape.y, bw, fh });
+  }
+  l.corpo = (GfxRect){ l.x, l.painel.y + 24, l.w, l.rodape.y - 20 - l.painel.y - 24 };
+  l.maximo = fmaxf(0, l.total - l.corpo.h);
+  tePhoneOffset = toquerol_clamp(tePhoneOffset, 0, l.maximo);
+  gfx_escala_sair(escalaAnt);
+  return l;
+}
+static int tePhoneValido(int id) {
+  if (!aberto || !teTelefoneIme() || tePhoneNativo()) return 0;
+  if (id == TE_P_FALAR) return vozOk();
+  if (id == TE_P_CEL) return celOk();
+  if (id == TE_P_MASCARA) return ehSenha;
+  if (id >= TE_P_ATALHO) return id < TE_P_ATALHO + nAtalhos;
+  return id == TE_P_CAMPO || id == TE_P_APAGAR || id == TE_P_LIMPAR ||
+         id == TE_P_PRONTO || id == TE_P_CANCELAR;
+}
+static void tePhoneFocar(int id, int b) {
+  (void)b;
+  if (tePhoneValido(id)) tePhoneFoco = id;
+}
+static void tePhoneAcao(int id, int b) {
+  (void)b;
+  if (!tePhoneValido(id)) return;
+  tePhoneFoco = id;
+  if (id == TE_P_CANCELAR) { fechar(TECLADO_CANCELOU); return; }
+  if (id == TE_P_CAMPO || id == TE_P_FALAR || id == TE_P_CEL) {
+    int f = fileira, c = coluna;
+    if (id == TE_P_CAMPO) { tePhoneOffset = 0; toquerol_limpar(&tePhoneRol); }
+    coluna = id == TE_P_CEL ? TE_B_CEL : id == TE_P_FALAR ? TE_B_FALAR : TE_B_CAMPO;
+    okBarra(); fileira = f; coluna = c;
+    return;
+  }
+  { int f = fileira, c = coluna;
+    fileira = nFileiras - 1;
+    coluna = id == TE_P_APAGAR ? 0 : id == TE_P_LIMPAR ? 1 :
+             id == TE_P_MASCARA ? 2 : colunaPronto();
+    if (id >= TE_P_ATALHO) {
+      for (int i = 0; i < nFileiras - 1; i++) if (ehAtalho(i)) { fileira = i; break; }
+      coluna = id - TE_P_ATALHO;
+    }
+    aplicar(); fileira = f; coluna = c; }
+}
+static int tePhoneRolagem(const PonteiroRolagem *e) {
+  if (!aberto || !teTelefoneIme() || tePhoneNativo()) return 0;
+  return toquerol_evento(&tePhoneRol, e);
+}
+static int tePhoneEvento(const SDL_Event *e) {
+  SDL_Keycode k = e->key.keysym.sym;
+  // Neither an arrow nor an OK may return to the invisible grid. The Android keyboard has its own Done
+  // while the person is typing.
+  if (tePhoneNativo()) return 1;
+  TePhoneLayout l = tePhoneMedir();
+  int pos = 0;
+  while (pos < l.n && l.controles[pos].id != tePhoneFoco) pos++;
+  if (pos == l.n) pos = 0;
+  if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+    if (!e->key.repeat) tePhoneAcao(l.controles[pos].id, 0);
+  } else if (k == SDLK_UP || k == SDLK_LEFT || k == SDLK_DOWN || k == SDLK_RIGHT ||
+             k == SDLK_HOME || k == SDLK_END || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN) {
+    if (k == SDLK_HOME) pos = 0;
+    else if (k == SDLK_END) pos = l.n - 1;
+    else pos += (k == SDLK_UP || k == SDLK_LEFT || k == SDLK_PAGEUP) ? -1 : 1;
+    if (pos < 0) pos = 0;
+    if (pos >= l.n) pos = l.n - 1;
+    tePhoneFoco = l.controles[pos].id;
+    toquerol_limpar(&tePhoneRol);
+    if (tePhoneFoco != TE_P_PRONTO && tePhoneFoco != TE_P_CANCELAR) {
+      GfxRect r = l.controles[pos].r;
+      if (r.y < tePhoneOffset) tePhoneOffset = r.y;
+      else if (r.y + r.h > tePhoneOffset + l.corpo.h) tePhoneOffset = r.y + r.h - l.corpo.h;
+      tePhoneOffset = toquerol_clamp(tePhoneOffset, 0, l.maximo);
+    }
+  }
+  return 1;
+}
+static void tePhoneRecorte(GfxRect r) { gfx_recorte(r.x, r.y, r.w, r.h); }
+static void tePhoneCampo(GfxRect r, GfxRect corpo, float a, Uint32 agora) {
+  char pontos[TECLADO_LONGO * 3 + 1], q[48];
+  float ar, ag, ab;
+  ajustes_acento(&ar, &ag, &ab);
+  teNeutro(r, 20, .08f, .13f, .14f, .16f, a);
+  if (tePhoneFoco == TE_P_CAMPO) teNeutro(r, 20, .15f, .22f, .23f, .26f, a);
+  if (mascarar) {
+    for (int i = 0; i < n; i++) memcpy(pontos + i * 3, "\xE2\x80\xA2", 3);
+    pontos[n * 3] = 0;
+  }
+  TxtLinha t = txt_linha(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
+  float largura = r.w - 40, desloc = fmaxf(0, t.w - largura + 6);
+  float y0 = fmaxf(r.y + 12, corpo.y), y1 = fminf(r.y + 62, corpo.y + corpo.h);
+  if (y1 > y0) {
+    gfx_recorte(r.x + 20, y0, largura, y1 - y0);
+    txt_desenhar_alpha(t, r.x + 20 - desloc, r.y + 14, a);
+    float op = ajustes_animacoes_reduzidas() ? .95f : (agora / 500 % 2 ? .35f : .95f);
+    gfx_cor((GfxRect){ r.x + 20 + t.w - desloc + 3, r.y + 16, 2, 32 }, .5f, ar, ag, ab, op * a);
+  }
+  tePhoneRecorte(corpo);
+  snprintf(q, sizeof q, n == 1 ? i18n("%d caractere") : i18n("%d caracteres"), n);
+  TxtLinha contagem = txt_linha_corta(TXT_ILHA_APOIO, q, 243, 242, 239, 255, r.w - 40);
+  txt_desenhar_alpha(contagem, r.x + 20, r.y + 68, .5f * a);
+}
+static void tePhoneBotao(TePhoneControle c, float a) {
+  int foco = tePhoneFoco == c.id, tom = foco ? ajustes_tinta_foco() : 243;
+  float ar, ag, ab;
+  ajustes_acento(&ar, &ag, &ab);
+  if (foco) gfx_cor(c.r, 20 / c.r.h, ar, ag, ab, a);
+  else teNeutro(c.r, 20, c.id == TE_P_CEL && celb_embutido(CELB_TECLADO) ? .16f : .08f,
+                .14f, .15f, .17f, a);
+  float h = tePhoneTexto(TXT_ILHA_SEG, c.rotulo, c.r.w - 32, 28);
+  txt_bloco(TXT_ILHA_SEG, c.rotulo, tom, tom, tom, c.r.x + 16,
+            c.r.y + (c.r.h - h) * .5f, c.r.w - 32, 28,
+            (c.id == TE_P_PRONTO && !n && !confirmarVazio ? .4f : .95f) * a, 0);
+}
+static void tePhoneDesenhar(Uint32 agora) {
+  if (anim < .005f && !aberto) return;
+  float a = anim_suave(anim), base;
+  if (ponteiro_ativo()) {
+    ponteiro_camada();
+    ponteiro_alvo(0, 0, NV_VTELA_W, NV_VTELA_H, NULL, NULL, 0, 0);
+  }
+  if (anim < .01f) return;
+  gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0, 0, 0, .84f * a);
+  // The editor and the Android IME occupy areas in dp, different on each device. No field, context or
+  // C button competes with that overlap. X returns the whole card and keeps the value, with no result from the caller.
+  if (tePhoneNativo()) return;
+  TePhoneLayout l = tePhoneMedir();
+  if (ajustes_vidro()) {
+    gfx_vidro_material(l.painel, 28 / l.painel.h, GFX_VIDRO_DENS_MODAL, a);
+    gfx_luz_canto(l.painel, 28 / l.painel.h, l.painel.w * .22f, -l.painel.h * .4f,
+                  l.painel.h * .62f, 1, 1, 1, .1f * a);
+  } else gfx_cor(l.painel, 28 / l.painel.h, .082f, .086f, .102f, a);
+  if (aberto && ponteiro_ativo()) {
+    toquerol_vincular(&tePhoneRol, l.corpo, gfx_escala_ui(), 0, l.maximo, 1, &tePhoneOffset);
+    ponteiro_rolagem(tePhoneRolagem);
+  }
+  tePhoneRecorte(l.corpo);
+  base = l.corpo.y - tePhoneOffset;
+  if (kickerAtual[0]) txt_bloco(TXT_CAPTION, kickerAtual, 243, 242, 239, l.x, base + l.kickerY, l.w, 28, .5f * a, 0);
+  txt_bloco(TXT_ILHA_TITULO, tituloAtual, 243, 242, 239, l.x, base + l.tituloY, l.w, 48, a, 0);
+  if (dicaAtual[0]) txt_bloco(TXT_ILHA_CORPO, dicaAtual, 243, 242, 239, l.x, base + l.dicaY, l.w, 30, .65f * a, 0);
+  if (!l.nativo) {
+    for (int i = 0; i < l.n; i++) {
+      TePhoneControle c = l.controles[i];
+      if (c.id == TE_P_PRONTO || c.id == TE_P_CANCELAR) continue;
+      c.r.y += base;
+      if (aberto && ponteiro_ativo())
+        ponteiro_alvo_faixa(c.r.x, c.r.y, c.r.w, c.r.h, l.corpo.y, l.corpo.y + l.corpo.h,
+                            tePhoneFocar, tePhoneAcao, c.id, 0);
+      if (c.id == TE_P_CAMPO) tePhoneCampo(c.r, l.corpo, a, agora);
+      else tePhoneBotao(c, a);
+    }
+    if (celOk()) txt_bloco(TXT_ILHA_CORPO, TE_FRASE_CEL, 243, 242, 239, l.x, base + l.fraseY, l.w, 30, .5f * a, 0);
+    if (l.qr.h > 0) {
+      l.qr.y += base;
+      // The QR helper publishes its own regenerate target. We only draw it entirely inside the body, so that
+      // drawing and target have the same cut.
+      if (l.qr.y >= l.corpo.y && l.qr.y + l.qr.h <= l.corpo.y + l.corpo.h)
+        celb_desenhar_em(CELB_TECLADO, l.qr, a);
+    }
+    if (l.aviso[0]) txt_bloco(TXT_ILHA_CORPO, l.aviso, 240, 196, 140, l.x, base + l.avisoY, l.w, 30, .7f * a, 0);
+  }
+  gfx_sem_recorte();
+  for (int i = 0; i < l.n; i++) {
+    TePhoneControle c = l.controles[i];
+    if (c.id != TE_P_PRONTO && c.id != TE_P_CANCELAR) continue;
+    tePhoneBotao(c, a);
+    if (aberto && ponteiro_ativo()) ponteiro_alvo(c.r.x, c.r.y, c.r.w, c.r.h, tePhoneFocar, tePhoneAcao, c.id, 0);
+  }
+}
+#endif
+
+void teclado_evento(const SDL_Event *e) { TXT_INI(); teclado_evento_(e); TXT_FIM(); }
+void teclado_atualizar(float dt, Uint32 agora) { TXT_INI(); teclado_atualizar_(dt, agora); TXT_FIM(); }
+
+static void teDesenhar(Uint32 agora);
+// TV follows text scale; the virtual viewport keeps the modal centered.
+void teclado_desenhar(Uint32 agora) {
+#ifdef NV_TOUCH_UI
+  if (teTelefoneIme()) {
+    ESCALA_INI();
+    tePhoneDesenhar(agora);
+    ESCALA_FIM();
+    return;
+  }
+#endif
+  TXT_INI();
+  teDesenhar(agora);
+  TXT_FIM();
+}
+static void teDesenhar(Uint32 agora) {
+  float a = anim_suave(anim), dy, x, y, ew;
+  int f, c, i;
+  teMedir();
+  if (anim < 0.01f) {
+#ifdef NV_TOUCH_UI
+    if (aberto && ponteiro_ativo()) {
+      ponteiro_camada();
+      ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
+    }
+#endif
+    return;
+  }
+  dy = (1.0f - a) * 36.0f;
+  if (aberto && ponteiro_ativo()) {
+    ponteiro_camada();
+    ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, NULL, NULL, 0, 0);
+  }
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.84f * anim);
+  { GfxRect p = { teX(), teY() + dy, teW(), teH() };
+    float raio = 36.0f / p.h;
+    gfx_rect((GfxRect){ p.x - 20, p.y - 6, p.w + 40, p.h + 46 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.40f * a);
+    if (ajustes_vidro()) {
+      gfx_vidro_material(p, raio, GFX_VIDRO_DENS_MODAL, a);
+      gfx_luz_canto(p, raio, p.w * 0.22f, -p.h * 0.40f, p.h * 0.62f, 1, 1, 1, 0.10f * a);
+    } else gfx_cor(p, raio, 0.082f, 0.086f, 0.102f, a); }
+
+  // COLUNA DA ESQUERDA
+  x = teX() + TE_ILHA_PX; ew = teEsqW();
+  y = teY() + dy + TE_ILHA_PY;
+  if (kickerAtual[0]) { teCaps(kickerAtual, x, y + 2, ew, a); y += 22.0f; }
+  { TxtLinha t = txt_linha_corta(TXT_ILHA_TITULO, tituloAtual, 243, 242, 239, 255, ew);
+    txt_desenhar_alpha(t, x, y, a); y += 48.0f; }
+  if (dicaAtual[0]) {
+    y += 10.0f;
+    y += txt_bloco(TXT_AJ_SUB, dicaAtual, 243, 242, 239, x, y, ew, 28.5f, 0.58f * a, 3);
+  }
+  y += 30.0f;
+  { float ar, ag, ab;
+    ajustes_acento(&ar, &ag, &ab);
+    // WHAT WAS TYPED: boxes when each one fits the glyph (short codes), otherwise the text field with a cursor.
+    if (!mascarar && (ew - (float)(maxN - 1) * TE_CGAP) / (float)maxN >= TE_CX_MIN) {
+      float bw = (ew - (float)(maxN - 1) * TE_CGAP) / (float)maxN, bx = x;
+      if (bw > TE_CX) bw = TE_CX;
+      for (i = 0; i < maxN; i++) {
+        GfxRect b = { bx, y, bw, TE_CY };
+        teNeutro(b, 20, i < n ? 0.16f : 0.05f, i < n ? 0.20f : 0.12f, i < n ? 0.205f : 0.125f, i < n ? 0.23f : 0.145f, a);
+        if (i < n) {
+          char ch[2] = { texto[i], 0 };
+          TxtLinha t = txt_linha(TXT_TITULO2, ch, 243, 242, 239, 255);
+          txt_desenhar_alpha(t, b.x + (b.w - t.w) * 0.5f, b.y + (b.h - t.h) * 0.5f, a);
+        }
+        bx += bw + TE_CGAP;
+      }
+      y += TE_CY;
+    } else {
+      GfxRect campo = { x, y, ew, 76.0f };
+      float tx = campo.x + 24.0f, cursorX = tx, larg;
+      char q[48];
+      TxtLinha lq;
+      teNeutro(campo, 24, 0.07f, 0.125f, 0.129f, 0.153f, a);
+      // Focus on the field: the same step of brightness as before, a little higher: now it lights UP ALONE
+      // (the TV keyboard segment is another target) and has to be readable at 3 m without the pill beside it.
+      if (animBarra[TE_B_CAMPO] > 0.01f) {
+        float kf = animBarra[TE_B_CAMPO];
+        gfx_rect((GfxRect){ campo.x - 12, campo.y - 2, campo.w + 24, campo.h + 26 }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, 0, 0, 0, 0.45f * kf * a);
+        teNeutro(campo, 24, 0.07f, 0.125f, 0.129f, 0.153f, a);   // por cima da propria sombra
+        teNeutro(campo, 24, 0.17f * kf, 0.255f, 0.263f, 0.298f, kf * a);
+      }
+      if (imeOk() && ponteiro_ativo()) ponteiro_alvo(campo.x, campo.y, campo.w, campo.h, focarBarra, NULL, TE_B_CAMPO, 0);
+      snprintf(q, sizeof q, n == 1 ? i18n("%d caractere") : i18n("%d caracteres"), n);
+      lq = txt_linha(TXT_ILHA_APOIO, q, 243, 242, 239, 255);
+      txt_desenhar_alpha(lq, campo.x + campo.w - 24 - lq.w, campo.y + (campo.h - lq.h) * 0.5f, 0.4f * a);
+      larg = campo.w - 48.0f - lq.w - 20.0f;
+      if (n) {
+        char pontos[TECLADO_LONGO * 3 + 1];
+        TxtLinha t;
+        float ox;
+        if (mascarar) {
+          int i2;
+          for (i2 = 0; i2 < n && i2 < TECLADO_LONGO; i2++) memcpy(pontos + i2 * 3, "\xE2\x80\xA2", 3);
+          pontos[i2 * 3] = 0;
+        }
+        t = txt_linha(TXT_AJ_INSP, mascarar ? pontos : texto, 243, 242, 239, 255);
+        ox = t.w > larg ? t.w - larg : 0.0f;
+        gfx_recorte(tx, campo.y, larg, campo.h);
+        txt_desenhar_alpha(t, tx - ox, campo.y + (campo.h - t.h) * 0.5f, a);
+        gfx_sem_recorte();
+        cursorX = tx + (t.w - ox);
+      }
+      { float op = ajustes_animacoes_reduzidas() ? 0.95f : (((agora / 500) % 2) ? 0.35f : 0.95f);
+        gfx_cor((GfxRect){ cursorX + 3.0f, campo.y + 20.0f, 2.0f, 36.0f }, 0.5f, ar, ag, ab, op * a); }
+      y += 76.0f;
+    } }
+  // MODES: TV keyboard, speak and phone, in a segmented control (whichever exist).
+  { const char *rot[3]; int col[3], k = teModos(rot, col);
+    if (k) {
+      float h = 55.0f, ih = 45.0f;
+      int fila, ini = 0;
+      y += 22.0f;
+      for (fila = 0; fila < segNFilas; fila++) {
+        int fim = ini;
+        float sx = x, py = y + (float)fila * (h + TE_FILA_GAP);
+        while (fim < k && segFila[fim] == fila) fim++;
+        GfxRect track = { sx, py, teChipsLarg(segEst, segPad, rot, ini, fim), h };
+        if (ajustes_vidro()) gfx_vidro_folha(track, 0.5f, a);
+        else teNeutro(track, h * 0.5f, 0.06f, 0.114f, 0.118f, 0.137f, a);
+        sx += 5.0f;
+        for (i = ini; i < fim; i++) {
+          int foco = aberto && fileira < 0 && coluna == col[i];
+          int ti = foco ? ajustes_tinta_foco() : 243;
+          TxtLinha t = txt_linha(segEst, rot[i], ti, ti, ti, 255);
+          GfxRect r = { sx, py + 5.0f, t.w + 2 * segPad, ih };
+          if (aberto && ponteiro_ativo()) ponteiro_alvo(r.x, r.y, r.w, r.h, focarBarra, NULL, col[i], 0);
+          if (foco) teAcento(r, ih * 0.5f, animBarra[col[i]] > 0.5f ? 1.0f : animBarra[col[i]] * 2.0f, a);
+          else if (col[i] == TE_B_CEL && (celRecebido || celb_embutido(CELB_TECLADO)))
+            teNeutro(r, ih * 0.5f, 0.14f, 0.204f, 0.212f, 0.243f, a);   // o modo em uso fica marcado
+          txt_desenhar_alpha(t, r.x + segPad, r.y + (ih - t.h) * 0.5f, (foco ? 1.0f : 0.55f) * a);
+          sx += r.w + 4.0f;
+        }
+        ini = fim;
+      }
+      y += h + (float)(segNFilas - 1) * (h + TE_FILA_GAP);
+      if (celOk()) {
+        float t = anim_suave(animQr);
+        y += 16.0f;
+        if (t < 0.99f) txt_bloco(TXT_ILHA_GENERO, TE_FRASE_CEL, 243, 242, 239, x, y, ew, 25.0f, 0.45f * a * (1.0f - t), 3);
+        // THE PHONE'S QR, HERE: in place of the phrase, below the segment that opened it. It used to be a loose card
+        // in the corner of the screen (celb_desenhar), with no link to the modal.
+        if (qrH > 0 && celb_embutido(CELB_TECLADO))
+          celb_desenhar_em(CELB_TECLADO, (GfxRect){ x, y, ew, qrH }, a * t);
+      }
+    } }
+  // Hints at the base of the column.
+  { const char *av = st_dono() == ST_TECLADO ? st_aviso() : "";
+    float by = teRetrato() ? teY() + dy + TE_ILHA_PY + teEsqH() - 30.0f
+                          : teY() + dy + teH() - TE_ILHA_PY - 30.0f;
+    if (av[0]) {
+      TxtLinha t = txt_linha_corta(TXT_ILHA_GENERO, av, 240, 196, 140, 255, ew);
+      txt_desenhar_alpha(t, x, by + (30 - t.h) * 0.5f, a);
+    } else if (celRecebido && fileira == nFileiras - 1) {
+      TxtLinha t = txt_linha_corta(TXT_ILHA_GENERO, "Recebido do celular. Confira e aperte Concluir.", 243, 242, 239, 255, ew);
+      txt_desenhar_alpha(t, x, by + (30 - t.h) * 0.5f, 0.62f * a);
+    } else if (fileira < 0) {
+      const char *ks[3] = { "OK", "→", "Voltar" };
+      const char *ls[3] = { coluna == TE_B_CEL ? "Digitar pelo celular" : coluna == TE_B_FALAR ? "Falar" : "Teclado da TV", "Teclado", "Cancelar" };
+      teDicas(ks, ls, 3, x, by, ew, a);
+    } else {
+      const char *ks[3] = { "Setas", "OK", "Voltar" };
+      const char *ls[3] = { "Navegar", "Digitar", "Cancelar" };
+      // On the shift key OK says what it is: the key only has the arrow.
+      if (ehCamadas(fileira) && teclaCam[coluna < nTeclasCam ? coluna : 0] == TE_K_CAIXA) ls[1] = "Maiúsculas";
+      teDicas(ks, ls, 3, x, by, ew, a);
+    } }
+
+  // COLUNA DA DIREITA: a grade.
+  for (f = 0; f < nFileiras; f++) {
+    for (c = 0; c < colunasDe(f); c++) {
+      float k = focoAnim[f][c];
+      GfxRect base = retangulo(f, c);
+      int extra = f == nFileiras - 1, concluir = extra && c == colunasDe(f) - 1;
+      int cam = ehCamadas(f), kc = cam ? teclaCam[c] : -1;
+      // Capitals on (one tap or locked) and the signs layer in view: the key is RAISED, and its state is what
+      // shows, not the focus.
+      int ligada = (kc == TE_K_CAIXA && caixa) || (kc == TE_K_SINAIS && camada);
+      // The layer keys are wide: 10% of 848 px would go past the island.
+      float esc = 1.0f + (extra ? 0.0f : TE_ESCALA * k * (cam ? 0.3f : 1.0f));
+      float alfaTxt = 0.9f;
+      TxtEstilo est = TXT_AJ_TIT28;
+      GfxRect t;
+      const char *s;
+      char ch[2];
+      int tom;
+      base.y += dy;
+      if (aberto && ponteiro_ativo()) ponteiro_alvo(base.x, base.y, base.w, base.h, focarTecla, NULL, f, c);
+      t.w = base.w * esc; t.h = base.h * esc;
+      t.x = base.x - (t.w - base.w) * 0.5f;
+      t.y = base.y - (t.h - base.h) * 0.5f;
+      if (extra) teNeutro(t, t.h * 0.5f, 0.08f, 0.141f, 0.149f, 0.173f, a);
+      else if (ligada) teNeutro(t, 20.0f * esc, 0.17f, 0.235f, 0.243f, 0.275f, a);
+      else teNeutro(t, 20.0f * esc, 0.07f, 0.125f, 0.129f, 0.153f, a);
+      if (k > 0.01f) teAcento(t, extra ? t.h * 0.5f : 20.0f * esc, k, a);
+      if (ehAtalho(f)) { s = ATALHOS_EMAIL[c]; est = TXT_AJ_ESTADO; }
+      else if (cam) {
+        est = TXT_AJ_SEG;
+        if (kc == TE_K_CAIXA) {
+          // The Shift arrow, and the Caps Lock one when LOCKED (with the dot in the highlight colour); one tap only
+          // raises the key. No word: the key has two columns and "Großbuchstaben" does not fit in them; the word is
+          // in the hint at the base. On the signs layer there is no letter to change: the arrow fades.
+          s = caixa == 2 ? "\xE2\x87\xAA" : "\xE2\x87\xA7";   // U+21EA, U+21E7 (Inter)
+          est = TXT_AJ_TIT28;
+          alfaTxt = camada ? 0.4f : (caixa ? 1.0f : 0.85f);
+        } else if (kc == TE_K_SINAIS) { s = camada ? "abc" : "#+="; alfaTxt = 0.85f; }
+        else { s = i18n("espaço"); alfaTxt = 0.85f; }
+        // Label translated on a fixed-width key: one step of letter size before cutting.
+        if (txt_linha(est, s, 243, 243, 243, 255).w > t.w - 28.0f) est = TXT_AJ_ESTADO;
+      } else if (ehChar(f)) {
+        ch[0] = teCaixa(celula[camada][f][c]); ch[1] = 0;
+        s = ch;
+        if (ch[0] == ' ') { s = i18n("espaço"); est = TXT_AJ_ESTADO; }
+      } else { s = rotuloExtra(c); est = TXT_AJ_SEG; alfaTxt = 0.85f; }
+      // The text colour in STEPS (the key of the line cache in text.c).
+      tom = k >= 0.5f ? ajustes_tinta_foco() : 243;
+      { TxtLinha l = cam ? txt_linha_corta(est, s, tom, tom, tom, 255, t.w - 28.0f) : txt_linha(est, s, tom, tom, tom, 255);
+        const char *ic = extra ? (c == 0 ? "aj_delete" : concluir ? "aj_check" : NULL) : NULL;
+        int ponto = kc == TE_K_CAIXA && caixa == 2;
+        float iw = ic ? 22.0f + 10.0f : ponto ? 8.0f + 10.0f : 0.0f, lx = t.x + (t.w - l.w - iw) * 0.5f;
+        if (ic) gfx_icone((GfxRect){ lx, t.y + (t.h - 22) * 0.5f, 22, 22 }, ic, tom / 255.0f, tom / 255.0f, tom / 255.0f, (k >= 0.5f ? 1.0f : 0.85f) * a);
+        if (ponto) {
+          float ar, ag, ab;
+          ajustes_acento(&ar, &ag, &ab);
+          if (k >= 0.5f) ar = ag = ab = (float)tom / 255.0f;   // on top of the highlight, the dot goes in the ink
+          gfx_cor((GfxRect){ lx, t.y + (t.h - 8.0f) * 0.5f, 8.0f, 8.0f }, 0.5f, ar, ag, ab, a);
+        }
+        txt_desenhar_alpha(l, lx + iw, t.y + (t.h - l.h) * 0.5f, (k >= 0.5f ? 1.0f : alfaTxt) * a); }
+    }
+  }
+}
