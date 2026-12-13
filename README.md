@@ -17,6 +17,12 @@
   <img alt="Written in C with a little Kotlin" src="https://img.shields.io/badge/written%20in-C%20%2B%20a%20little%20Kotlin-555555">
 </p>
 
+<p align="center">
+  <b>Install it from the TV:</b> open the <a href="https://www.aftvnews.com/downloader/">Downloader</a> app and enter the code<br>
+</p>
+<h2 align="center"><code>8405413</code></h2>
+<p align="center">It always downloads the latest version.</p>
+
 <p align="center"><img src="docs/img/top10.gif" width="720" alt="Moving along the Top 10 row: the focused poster opens into a wide card and the background follows"></p>
 
 <p align="center">
@@ -82,10 +88,11 @@ The pictures show the Italian interface; the app follows your language.
 
 You need an Android TV or Google TV device with Android 7.0 or newer.
 
-1. Download the APK from the [latest release](https://github.com/jyan1992/nuviofy/releases/latest):
-   - `armv7` for most TV boxes and sticks. This is the tested one;
-   - `arm64` for devices with a 64-bit system. It is built the same way but has not been tested on a device yet.
-2. Open it on the TV with the **Downloader** app or a file manager, and allow installs from that app when Android asks. With a computer you can use `adb install` instead.
+**From the TV.** Open the **Downloader** app, enter the code `8405413` and allow installs from that app when Android asks. The code always gives you the latest `armv7` version, which is the tested one and is right for most TV boxes and sticks.
+
+**By hand.** Download the APK from the [latest release](https://github.com/jyan1992/nuviofy/releases/latest) and open it on the TV with a file manager, or use `adb install` from a computer:
+- `armv7` for most TV boxes and sticks;
+- `arm64` for devices with a 64-bit system. It is built the same way but has not been tested on a device yet.
 
 **Updates.** Nuviofy looks for new versions in this repository's Releases and tells you when there is one. Nothing is installed until you confirm.
 
