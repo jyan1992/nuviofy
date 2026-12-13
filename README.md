@@ -51,7 +51,7 @@ It is one take on what a TV app can be. If you like cinematic home screens and h
 
 **Discover.** Can't decide? You get one suggestion at a time, with the reason for it. Save it, skip it, or say you have already seen it: every answer shapes the next ones.
 
-<img src="docs/img/discover.gif" width="720" alt="Choosing a mood in Discover: the page changes title and the trailer starts behind the text">
+<img src="docs/img/discover.gif" width="720" alt="Discover: a title saved with the pink heart flies off to the right and the next card comes up from underneath">
 
 **Title pages and trailers.** Trailers in your language when one exists, with the black bars cropped so that the picture fills the screen. Cast, ratings, seasons and episodes are on the same page.
 
