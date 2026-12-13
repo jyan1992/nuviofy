@@ -93,7 +93,7 @@ You need an Android TV or Google TV device with Android 7.0 or newer.
 
 Nothing is bundled, so the home stays almost empty until you add something of yours.
 
-1. **Choose how to start**: sign in with a Nuvio account to bring your add-ons and progress, or go on without one.
+1. **Sign in with a Nuvio account.** Scan the code on the screen with your phone, or type your e-mail and password. Your add-ons and progress come along. For now an account is required.
 2. **Add your sources** in Settings: Stremio-compatible add-ons, or an M3U / Xtream playlist for live TV.
 3. **Add a free TMDB key** (recommended). Cast photos, logos, trailers and suggestions come from TMDB, and each person uses their own key. Create one at [themoviedb.org](https://www.themoviedb.org/settings/api), copy the *API Key* (not the *Read Access Token*), then search for "TMDB" in Settings and type it in. It stays on the TV.
 
@@ -113,7 +113,7 @@ Ideas are welcome too.
 Nuviofy has no server of its own, no analytics and no crash reporting. It talks to the services it needs for what you turn on, and each of them sees your IP address and the request:
 
 - **Metadata and artwork:** TMDB, the Nuvio catalogue, Metahub, Kitsu, Wikiquote / Wikidata, and Fanart.tv, MDBList, RatingPosterDB or Seekr if you add a key.
-- **Account and tracking, if you sign in:** Nuvio cloud, Floppy.
+- **Account and tracking:** Nuvio cloud, Floppy.
 - **Playback:** your add-ons and playlists, YouTube for some trailers, TheIntroDB / IntroDB for intro markers.
 - **Other:** GitHub to look for updates and a few missing files, Cloudflare or ipapi.co to find your country for streaming availability.
 
