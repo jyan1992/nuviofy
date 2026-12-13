@@ -182,6 +182,7 @@ object NvPlayer {
     @JvmStatic external fun nativeIniciar()
     @JvmStatic external fun nativeLimitedStatus(): Int
     @JvmStatic external fun nativeTunneling(): Boolean
+    @JvmStatic external fun nativeSemDolby(): Boolean   // Casa (2026-12-13): "Dolby Vision" off in Settings
     @JvmStatic external fun nativeEvento(tipo: Int, a: Int, b: Int)
     // flags (#287): 1 = forcada (SELECTION_FLAG_FORCED), 2 = SDH
     // (ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND); nome = Format.label.
@@ -942,7 +943,7 @@ object NvPlayer {
         seletor.init({}, banda)
         seletor.parameters = seletor.parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         r.seletorPreparo = seletor
-        val descritores = androidx.media3.exoplayer.DefaultRenderersFactory(act)
+        val descritores = FabricaRender(act, nativeSemDolby())
             .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val lista = DefaultRendererCapabilitiesList.Factory(descritores).createRendererCapabilitiesList()
@@ -1490,7 +1491,7 @@ object NvPlayer {
             r.origem = OrigemPlayer(if (preparando) origemPreparo else r.rede(token), r.carga)
             // ON: platform decoder/passthrough first, FFmpeg only as fallback.
             // F06 tap is at the sink input; F07 gain stays in its processors.
-            r.renderizadores = object : androidx.media3.exoplayer.DefaultRenderersFactory(act) {
+            r.renderizadores = object : FabricaRender(act, nativeSemDolby()) {
                 override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                                             enableAudioTrackPlaybackParams: Boolean): AudioSink =
                     // Sonic needs integer PCM; float output bypasses audio processors.

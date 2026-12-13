@@ -7911,7 +7911,13 @@ static const char *ajudaOpcaoBase(int op) {
   switch (op) {
     // --- Reproducao
     case AJ_QUALIDADE: return "Define a preferência de resolução. A disponibilidade depende das fontes do addon.";
-    case AJ_DV: case AJ_ATMOS: return "Preferência para fontes compatíveis. O formato disponível também depende do arquivo e da TV.";
+#ifdef NV_ANDROID
+    // Casa (2026-12-13): off now reaches the player too (VideoSemDolby.kt).
+    case AJ_DV: return "Desligado: fontes em Dolby Vision tocam em HDR10, com a imagem base do próprio arquivo. Serve para TVs que mostram mal o Dolby Vision. O perfil 5 não tem essa base e toca como está. Vale a partir do próximo vídeo.";
+#else
+    case AJ_DV:
+#endif
+    case AJ_ATMOS: return "Preferência para fontes compatíveis. O formato disponível também depende do arquivo e da TV.";
     case AJ_LEG_SYNC_AUTO: return "Ajusta a legenda automaticamente. Desligue para manter a escolhida. Vale só nesta TV.";
     case AJ_LEG_SYNC_AUDIO: return "Compara as falas do áudio com a legenda externa para acertar o atraso. Só onde o player entrega o áudio decodificado e sem passthrough; vale só nesta TV.";
     case AJ_LEG_FORCADA: return "Quando o áudio já está no idioma da legenda, liga só a legenda forçada desse idioma (falas em outra língua e placas), ou nenhuma se o arquivo não tiver. Desligado, liga a legenda completa como antes.";
@@ -8513,7 +8519,11 @@ static const char *beneficioProprio(int op) {
   switch (op) {
     case AJ_QUALIDADE: return "O teto de resolução das fontes que o Nuvio escolhe.";
     case AJ_FONTE_HDR: return "Se fontes com HDR ou Dolby Vision passam na frente das outras.";
+#ifdef NV_ANDROID
+    case AJ_DV: return "Desligado, o Dolby Vision toca em HDR10.";
+#else
     case AJ_DV: return "Deixa tocar fontes em Dolby Vision quando a TV aceita.";
+#endif
     case AJ_ATMOS: return "Fontes com som Dolby Atmos passam na frente.";
     case AJ_FONTE_PRIORIDADE: return "O critério da escolha automática: equilíbrio, qualidade ou começar rápido.";
     case AJ_FONTE_PRAZO: return "Quanto tempo o Nuvio espera os add-ons antes de escolher.";

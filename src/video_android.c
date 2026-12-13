@@ -713,6 +713,12 @@ JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTunneling(JNIEnv 
   return ajustes_tunneling();
 }
 
+// Casa (2026-12-13): "Dolby Vision" off = the player uses the HDR10 base layer (VideoSemDolby.kt).
+JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeSemDolby(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return !ajustes_dolby_vision();
+}
+
 JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeLimitedStatus(JNIEnv *env, jclass cls) {
   XtreamConta c;
   (void)env; (void)cls;
