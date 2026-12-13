@@ -1,4 +1,9 @@
-<h1 align="center">Nuviofy</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/nuviofy-logo-dark.png">
+    <img src="docs/img/nuviofy-logo-light.png" width="440" alt="Nuviofy">
+  </picture>
+</h1>
 
 <p align="center">
   <b>A fast, good-looking media app for Android TV, made for the remote and for the TV box you already own.</b><br>
