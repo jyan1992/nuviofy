@@ -10969,7 +10969,7 @@ static void desenhaGrupo(int item, float y, float f, float dx, float aPag) {
 // no celular. Nao precisa de QR, ao contrario dos 32 digitos hexadecimais do
 // login da conta.
 // O QR DO VINCULO. A folha so mostrava o codigo curto e o endereco — a pessoa
-// tinha de abrir o navegador do celular, digitar trakt.tv/activate e DEPOIS o
+// tinha de abrir o navegador do celular, digitar auth.trakt.tv/activate e DEPOIS o
 // codigo. Com o simbolo a camera abre a pagina direto. Mesmo cuidado da tela
 // de login (login.c): NEAREST, fundo claro com zona de silencio.
 static GLuint texQrVin;
@@ -11329,7 +11329,7 @@ static void ajDesenharTudo(Uint32 agora) {
   { TraEstado ta = traktauth_estado();
     SmkEstado sa = simklauth_estado();
 #ifdef AJUSTES_TESTE
-    if (ajVinculoTeste) desenhaVinculo("Trakt", "8F3K2QPA", "https://trakt.tv/activate", NULL, 1); else
+    if (ajVinculoTeste) desenhaVinculo("Trakt", "8F3K2QPA", "https://auth.trakt.tv/activate", NULL, 1); else
 #endif
     if (!traktauth_aguardando() && (ta == TRA_PEDINDO || ta == TRA_AGUARDANDO || ta == TRA_ERRO))
       desenhaVinculo("Trakt", traktauth_codigo(), traktauth_url(),

@@ -370,6 +370,9 @@ static int idiomaPedido(void) {
 int extras_trailer_so_idioma(void) {
 #ifdef __ANDROID__
   if (!strcmp(PREF_AUDIO(), "~")) return 0;
+  // Casa (2026-12-13): the trailers in another language come from the TMDB list. Without a key (or with
+  // TMDB trailers switched off) that list never arrives, and refusing Apple/IMDb as well left no trailer at all.
+  if (!desc_chave_tmdb() || !desc_chave_tmdb()[0] || !ajustes_tmdb_trailers()) return 0;
   return idiomaPedido();
 #else
   return 0;

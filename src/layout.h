@@ -275,6 +275,10 @@ int layout_modo_mobile(void);
 // Casa (07/12/2026): row measures of mockup D: Continue Watching cards 400x225, posters
 // 200x300, 32 px between the base of a row and the next header (second header at ~960 with
 // the default card size), row titles 28 px.
+// Casa (2026-12-13): the focused Continue watching card grows 8%: 16 px a side (24 of gap, 4 of ring)
+// and 9 px up, with the row title 15 px above. 13 rad/s settles in about a third of a second.
+#define NV_NUV_CW_ZOOM       0.08f
+#define NV_NUV_CW_ZOOM_W     13.0f
 #define NV_NUV_CW_W          400.0f
 #define NV_NUV_CW_H          225.0f
 #define NV_NUV_POSTER_W      200.0f

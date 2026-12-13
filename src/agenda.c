@@ -713,7 +713,10 @@ int agenda_lembrete(const char *imdb) {
 }
 
 int agenda_filme_elegivel(const char *lancamento, const char *digital, int fontes) {
-  return fontes == 0 || (!ehIso(lancamento) && !ehIso(digital)) ||
+  // Casa (2026-12-13): no date at all is not "not out yet". Without a TMDB key no film has dates, and
+  // the bell showed up on every one of them, even with 176 sources found. Without dates only an
+  // empty search counts.
+  return fontes == 0 ||
     (ehIso(lancamento) && strncmp(lancamento, agenda_hoje(), 10) > 0) ||
     (ehIso(digital) && strncmp(digital, agenda_hoje(), 10) > 0);
 }

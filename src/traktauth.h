@@ -9,9 +9,9 @@
 // use the web app.
 //
 // The flow is Trakt's own, the same one the web app uses:
-//   POST https://api.trakt.tv/oauth/device/code  {client_id}
+//   POST https://auth.trakt.tv/oauth/device/code  {client_id}
 //     -> {device_code, user_code, verification_url, expires_in, interval}
-//   POST /oauth/device/token  {code, client_id, client_secret}
+//   POST /oauth/device/token  {code, client_id, client_secret (optional)}
 //     -> 200 with the token; 400 not authorized yet; 409 already used;
 //        410 expired; 418 denied; 429 slow down.
 //

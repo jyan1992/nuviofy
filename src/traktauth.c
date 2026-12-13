@@ -37,7 +37,11 @@
 // How many profiles the logout sweeps. Same ceiling as fontepref/buscasrec (twice CONTA_PERFIL_MAX): dados_apagar on a
 // file that does not exist costs nothing.
 #define TRA_PERFIS 16
-#define TRA_BASE "https://api.trakt.tv"
+// Casa (2026-12-13): Trakt moved every /oauth/ path to its own host (developer.trakt.tv, authentication guide).
+#define TRA_BASE "https://auth.trakt.tv"
+// Casa (2026-12-13): the redirect URI registered in the Trakt application. The device flow never opens it, but the renewal
+// has to send the registered one; the old "urn:ietf:wg:oauth:2.0:oob" is not what our application has.
+#define TRA_REDIRECT "http://localhost"
 // When Trakt does not send `interval`, 5 s is what its documentation suggests.
 #define TRA_POLL_PADRAO 5000u
 
@@ -358,7 +362,8 @@ static void *fioPedir(void *u) {
   unsigned novoPoll = 0, novoLimite = 600000u;
   (void)u;
 
-  if (!nuvem_trakt_cliente()[0] || !nuvem_trakt_segredo()[0]) {
+  // Casa (2026-12-13): the client id is enough. Trakt made client_secret optional, and a public APK must not carry one.
+  if (!nuvem_trakt_cliente()[0]) {
     // A COMPILE-TIME case, not the user's: the package went out without the application keys. Saying so stops the person from trying
     // again forever.
     pthread_mutex_lock(&trava);
@@ -415,7 +420,7 @@ static void *fioPedir(void *u) {
       estado = TRA_ERRO;
     }
   } else {
-    if (!url[0]) snprintf(url, sizeof url, "https://trakt.tv/activate");
+    if (!url[0]) snprintf(url, sizeof url, "https://auth.trakt.tv/activate");
     expiraEm = (long)time(NULL) + (long)(limiteMs / 1000u);
     gravarFluxo();
     estado = TRA_AGUARDANDO;
@@ -436,7 +441,7 @@ static void *fioPoll(void *u) {
   jsw_obj_ini(&w);
   jsw_cs(&w, "code", deviceCodeFio);
   jsw_cs(&w, "client_id", nuvem_trakt_cliente());
-  jsw_cs(&w, "client_secret", nuvem_trakt_segredo());
+  if (nuvem_trakt_segredo()[0]) jsw_cs(&w, "client_secret", nuvem_trakt_segredo());
   jsw_obj_fim(&w);
   r = postar("/oauth/device/token", jsw_texto_final(&w), &st, &retry);
   jsw_livre(&w);
@@ -555,8 +560,8 @@ static void *fioRenovar(void *u) {
   jsw_obj_ini(&w);
   jsw_cs(&w, "refresh_token", refreshFio);
   jsw_cs(&w, "client_id", nuvem_trakt_cliente());
-  jsw_cs(&w, "client_secret", nuvem_trakt_segredo());
-  jsw_cs(&w, "redirect_uri", "urn:ietf:wg:oauth:2.0:oob");
+  if (nuvem_trakt_segredo()[0]) jsw_cs(&w, "client_secret", nuvem_trakt_segredo());
+  jsw_cs(&w, "redirect_uri", TRA_REDIRECT);
   jsw_cs(&w, "grant_type", "refresh_token");
   jsw_obj_fim(&w);
   r = postar("/oauth/token", jsw_texto_final(&w), &st, &retry);

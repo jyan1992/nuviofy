@@ -40,7 +40,10 @@ void trakt_sessao_morta(void) { nMorta++; }
 void trakt_esquecer(void) { ativoFake = 0; }
 
 const char *nuvem_trakt_cliente(void) { return "cliente-teste"; }
-const char *nuvem_trakt_segredo(void) { return "segredo-teste"; }
+// Casa (2026-12-13): the public APK has no secret; the renewal has to work without one.
+static const char *segredoFake = "";
+static char ultimaUrl[200], ultimoCorpo[1024];
+const char *nuvem_trakt_segredo(void) { return segredoFake; }
 
 char *dados_ler(const char *nome) {
   // O vinculo e por perfil (trakt-p<N>.txt); o carregar le o do perfil 1.
@@ -53,6 +56,8 @@ int dados_apagar(const char *n)                { (void)n; return 1; }
 char *rede_postar_st(const char *url, int segundos, const char *const *cab,
                      const char *corpo, int *status) {
   (void)segundos; (void)cab;
+  snprintf(ultimaUrl, sizeof ultimaUrl, "%s", url);
+  snprintf(ultimoCorpo, sizeof ultimoCorpo, "%s", corpo ? corpo : "");
   nPostar++;
   if (strstr(url, "/oauth/token") && corpo && strstr(corpo, "refresh_token")) {
     char *r = malloc(512);
@@ -117,6 +122,10 @@ int main(void) {
   assert(nDefinir == 0);                       // dead token does not go to the network
   rodaAte(renovou, 3000);
   assert(nPostar == 1);                        // refresh saiu sem esperar o 401
+  assert(!strcmp(ultimaUrl, "https://auth.trakt.tv/oauth/token"));
+  assert(!strstr(ultimoCorpo, "client_secret"));   // no secret: the field is left out, not sent empty
+  assert(strstr(ultimoCorpo, "cliente-teste"));
+  segredoFake = "segredo-teste";               // the following cases keep covering a package that has one
   rodaAte(definiu, 3000);
   assert(nDefinir == 1 && !strcmp(definidoToken, "NOVO"));
   assert(nRepetir == 1);                       // home remontada com Trakt vivo

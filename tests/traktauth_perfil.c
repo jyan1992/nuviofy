@@ -91,7 +91,7 @@ int  trakt_recusada(void) { return 0; }
 void trakt_sessao_morta(void) {}
 
 const char *nuvem_trakt_cliente(void) { return "cliente-teste"; }
-const char *nuvem_trakt_segredo(void) { return "segredo-teste"; }
+const char *nuvem_trakt_segredo(void) { return ""; }
 int  sessao_logada(void)  { return 0; }
 SyncEstado sync_estado(void) { return SYNC_PRONTO; }
 int  sync_empurrar_credencial(const char *p, const char *j) { (void)p; (void)j; return 0; }
@@ -112,7 +112,7 @@ char *rede_postar_st(const char *url, int segundos, const char *const *cab,
   while (segurar) usleep(1000);
   if (strstr(url, "/oauth/device/code")) {
     snprintf(r, 512, "{\"device_code\":\"DC-FALSO\",\"user_code\":\"ABCD1234\","
-                     "\"verification_url\":\"https://trakt.tv/activate\","
+                     "\"verification_url\":\"https://auth.trakt.tv/activate\","
                      "\"expires_in\":600,\"interval\":1}");
     *status = 200;
   } else if (strstr(url, "/oauth/device/token")) {

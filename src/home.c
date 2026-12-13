@@ -368,6 +368,9 @@ static void publicarItemFoco(void) {
   temItemFoco = 1;
 }
 static float animFoco[MAX_FIL][MAX_CARDS];
+// Casa (2026-12-13): the zoom of the Continue watching card under the focus (0..1) and its velocity.
+// Its own spring, softer than the ring's: the ring answers the key at once, the card swells after it.
+static float cwZoom[MAX_FIL][MAX_CARDS], cwZoomV[MAX_FIL][MAX_CARDS];
 // The ROW TITLE lights up (white) when the row is the focused one, and goes back
 // to the secondary grey when it is not (owner, 14/10: "when the row is not
 // focused, leave the row title in grey"). It is the same spring as the card focus.
@@ -1987,6 +1990,17 @@ static float larguraFil(int r) {
   // screen width is not a size, it is a cut.
   if (fileiras[r].tipo == FILEIRA_HEROI || fileiras[r].tipo == FILEIRA_HEROI_DIVIDIDO) return w;
   return w * escalaFil(r) * alargaPosterG(r);
+}
+// Casa (2026-12-13): on the Nuviofy home the focused Continue watching card swells as ONE block (art,
+// logo, capsule, bar and ring together, through gfx_transformar), so nothing inside it slides or
+// changes proportion. The row and the neighbours stay where they are: the growth, ring included, has
+// to fit in the gap, so a tighter "space between titles" also makes the zoom smaller.
+static float cwEscala(int r, int c) {
+  float k, lw;
+  if (!ajustes_home_nuviofy() || fileiras[r].tipo != FILEIRA_CONTINUE) return 1.0f;
+  lw = larguraFil(r);
+  k = 2.0f * (gapDe(FILEIRA_CONTINUE) - NV_ANEL_FOCO - 2.0f) / fmaxf(lw, 1.0f);
+  return 1.0f + anim_clamp(k, 0.0f, NV_NUV_CW_ZOOM) * cwZoom[r][c];
 }
 static float alturaFil(int r) {
   float h = alturaDe(fileiras[r].tipo);
@@ -3633,6 +3647,7 @@ static void sincronizarFileiras(void) {
   filsAplicadas = nCat;
   prefsAplicadas = assin;
   memset(animFoco, 0, sizeof animFoco);
+  // Casa (2026-12-13): cwZoom stays: cleared here, the card would shrink and swell again at each refresh.
   memset(animFocoFil, 0, sizeof animFocoFil);
   memset(revArte, 0, sizeof revArte);
   memset(velX, 0, sizeof velX);
@@ -4077,6 +4092,9 @@ static void home_atualizar_(float dt, Uint32 agora) {
                      ? alvo
                      : anim_mola(animFoco[r][c], alvo, dt,
                                  alvo > animFoco[r][c] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
+      if (fileiras[r].tipo == FILEIRA_CONTINUE)
+        cwZoom[r][c] = anim_mola2_reduzida(&cwZoomV[r][c], cwZoom[r][c], alvo, dt,
+                                           NV_NUV_CW_ZOOM_W, motionReduzido);
     }
     { float alvoFil = (!focoHero && foco.fileira == r) ? 1.0f : 0.0f;
       animFocoFil[r] = motionReduzido ? alvoFil
@@ -7105,6 +7123,7 @@ typedef struct {
   // Home: the PORTRAIT art beneath while the landscape one enters above (mix 0..1). tBase 0 = no dissolve (only `t`).
   const char *caminhoBase; GLuint tBase; float mistura;
   int cobrir;      // Casa (2026-12-12): the frame is between 2:3 and 16:9, crop instead of grey bands
+  float zoom;      // Casa (2026-12-13): group scale around the centre (cwEscala), 1 = none
 } CartaoFoco;
 static CartaoFoco cartaoFoco; static float cartaoFocoRaio; static int temCartaoFoco;
 // The art's path lives in a buffer that the next card overwrites: its own copy.
@@ -7372,7 +7391,7 @@ static float cinemaInfoCard(const CatItem *ci, float px, float py, float w, floa
   return ch + gap + (hs > 0.0f ? hs + gap : 0.0f);
 }
 
-static void pintarCartao(const CartaoFoco *k, float raio) {
+static void pintarCartaoCorpo(const CartaoFoco *k, float raio) {
   const int r = k->r, c = k->c; const TipoFileira tipo = k->tipo; const CatItem *cItem = k->cItem;
   const char *caminho = k->caminho; const GLuint t = k->t; const float aArte = k->aArte;
   const int deitado = k->deitado, rotuloFora = k->rotuloFora;
@@ -7520,6 +7539,13 @@ static void pintarCartao(const CartaoFoco *k, float raio) {
   if (editorial(tipo)) desenhaEditorialCard(cItem, tipo, px, py, w, h, raio);
   gfx_opacidade_grupo = ogCartao;
   gfx_veu_card_limpar();
+}
+
+static void pintarCartao(const CartaoFoco *k, float raio) {
+  const int z = k->zoom != 1.0f;
+  if (z) gfx_transformar(k->px + k->w * 0.5f, k->py + k->h * 0.5f, k->zoom, 0.0f, 0.0f);
+  pintarCartaoCorpo(k, raio);
+  if (z) gfx_sem_transformar();
 }
 
 // Called by the poster menu, AFTER the veil: it repaints the whole focused card (ring, art, veils, label, logo) where the home painted it in this frame. 0 if the focused card was not painted (highlight, folder, stack).
@@ -7910,6 +7936,13 @@ static void home_desenhar_(Uint32 agora) {
           float f = animFoco[r][c];
           if (passe == 0 && f < 0.01f) continue;
           float esc = 1.0f + escalaDe(tipo) * f;
+          // Casa (2026-12-13): Continue watching on the Nuviofy home keeps its box and swells as a block.
+          const int emBloco = ajustes_home_nuviofy() && tipo == FILEIRA_CONTINUE;
+          float zoom = cwEscala(r, c);
+          if (emBloco) {
+            esc = 1.0f;
+            if (r == foco.fileira && c == foco.coluna) zoom *= okDip;
+          } else
           if (r == foco.fileira && c == foco.coluna) esc *= okDip;
           float w = lw * esc, h = artH * esc;
           // RESTING EXPANSION. `abre` is only non-zero on the focused card of this row; the ones AFTER it are pushed by the same measure.
@@ -7963,6 +7996,10 @@ static void home_desenhar_(Uint32 agora) {
             (void)f;
             continue;
           }
+          // Where the card really is on the screen (the menu and the opening start from here).
+          const GfxRect naTv = { cx - w * zoom * 0.5f, cy - h * zoom * 0.5f, w * zoom, h * zoom };
+          if (emBloco) alvoCard(naTv.x, naTv.y, naTv.w, naTv.h, r, c);
+          else
           alvoCard(px, py, w, h, r, c);
 
           const int idxCat = fileiraItemIndice(&fileiras[r], c);
@@ -8087,7 +8124,7 @@ static void home_desenhar_(Uint32 agora) {
           //
           // Effect reported by the owner: "the hero always selects the first film, no matter which one shows". It was literal: OK always opened the first card of the first row, because it was the last to write itemFoco before app.c read it.
           if (!focoHero && focus_indice(&foco, r, c)) {
-            GfxRect aqui = { px, py, w, h };
+            GfxRect aqui = emBloco ? naTv : (GfxRect){ px, py, w, h };
             itemFoco.indice = idxCat;
             itemFoco.rect   = aqui;
             itemFoco.arte   = caminho;
@@ -8125,7 +8162,7 @@ static void home_desenhar_(Uint32 agora) {
           }
           CartaoFoco ck = { r, c, tipo, cItem, caminho, t, aArte, deitado, rotuloFora, abre, esc, f,
                             px, py, w, h, (!focoHero && focus_indice(&foco, r, c)) ? varreFoco : 0.0f,
-                            trailerCard, caminhoBase, tBase, mistura, abre > 0.0f };
+                            trailerCard, caminhoBase, tBase, mistura, abre > 0.0f, zoom };
           pintarCartao(&ck, raio);
           // "FIRST ROW PAINTED" MARKER (#7 of the performance handoff, 05/10). "first row of the network ready" and "network catalogue published" (descoberta.c) measure when the DATA is ready; nothing measured when it reached the PIXELS. Without this milestone the window the person feels at start-up cannot be measured between publishing and painting ("hero without art on time" is the biggest field pain measured in D1). Here, on the first NORMAL card of a real row that was PAINTED (pintarCartao above): once per session, on the first card. Painting a whole row just to mark it would delay the number the marker exists to measure. Hero/social/top10 do not count: they do not represent the home's common row.
           if (tPrimeiraFileiraPintada < 0 && tipo != FILEIRA_SOCIAL &&
@@ -8146,7 +8183,8 @@ static void home_desenhar_(Uint32 agora) {
             // Casa (2026-12-13): on Continue watching the foot of the card is taken (logo, season and
             // episode, time left, bar), and the hint was written over it. There it goes on top, on
             // its own dark band.
-            const int noAlto = ajustes_home_nuviofy() && tipo == FILEIRA_CONTINUE;
+            const int noAlto = emBloco;
+            if (zoom != 1.0f) gfx_transformar(cx, cy, zoom, 0.0f, 0.0f);
             float bx = px + NV_HOME_TEXT_GUTTER;
             float bw = w - NV_HOME_TEXT_GUTTER * 2.0f;
             GfxRect trilho = { bx, noAlto ? py + 50.0f : py + h - 12.0f, bw, 4.0f };
@@ -8162,6 +8200,7 @@ static void home_desenhar_(Uint32 agora) {
                                                      : "Segure para opções",
                                       225, 228, 235, 255);
             txt_desenhar_alpha(dica, bx, trilho.y - 26.0f, 0.92f);
+            if (zoom != 1.0f) gfx_sem_transformar();
           }
         }
       }
@@ -8470,6 +8509,7 @@ void home_abrir_sessao(void) {
   memset(fileiras, 0, sizeof fileiras);
   filsAplicadas = prefsAplicadas = -1;
   memset(animFoco, 0, sizeof animFoco);
+  memset(cwZoom, 0, sizeof cwZoom); memset(cwZoomV, 0, sizeof cwZoomV);
   memset(revArte, 0, sizeof revArte); revVarre = (RevelaVarre){ -1, 0, 0 };
   memset(filEntraEm, 0, sizeof filEntraEm); memset(filNAntes, 0, sizeof filNAntes);
   memset(bordaFil, 0, sizeof bordaFil); memset(&bordaPag, 0, sizeof bordaPag);

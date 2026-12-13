@@ -26,7 +26,9 @@ int main(void) {
   agenda_iniciar();
   agenda_definir_hoje("2026-10-19");
   assert(agenda_filme_elegivel("2027-07-17", "", -1));
-  assert(agenda_filme_elegivel("", "", -1));
+  assert(!agenda_filme_elegivel("", "", -1));   // Casa (2026-12-13): no dates is not "not out yet"
+  assert(!agenda_filme_elegivel("", "", 3));
+  assert(agenda_filme_elegivel("", "", 0));
   assert(agenda_filme_elegivel("2026-07-17", "2026-11-01", 2));
   assert(agenda_filme_elegivel("2025-01-01", "", 0));
   assert(!agenda_filme_elegivel("2025-01-01", "", 2));

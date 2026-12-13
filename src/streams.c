@@ -1567,11 +1567,19 @@ int stream_filme_consultar(const AddonsConsulta *consulta, const char *id,
   return addons_consulta_filme(consulta, id, cancelado, ctx);
 }
 int stream_filme_fontes(const char *id) {
-  if (!id || !*id || strcmp(id, alvoLista) || addons_ocupado()) return -1;
+  // Casa (2026-12-13): the film page asks this several times PER FRAME (the "tell me when it is out"
+  // button decides the whole action row). With 176 sources the count alone took the page from 60 to
+  // 29 fps, for as long as it stayed open. The answer is kept for half a second. Main thread only.
+  static char doId[64]; static Uint32 em; static int valor, tem;
+  Uint32 agora = SDL_GetTicks();
+  if (!id || !*id || strcmp(id, alvoLista) || addons_ocupado()) { tem = 0; return -1; }
+  if (tem && agora - em < 500u && !strcmp(doId, id)) return valor;
   int qtd = 0;
   pthread_mutex_lock(&verTrava);
   for (int i = 0; i < n; i++) if (stream_fonte_disponivel(&lista[i])) qtd++;
   pthread_mutex_unlock(&verTrava);
+  snprintf(doId, sizeof doId, "%s", id);
+  em = agora; valor = qtd; tem = 1;
   return qtd;
 }
 
