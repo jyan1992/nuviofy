@@ -30,7 +30,7 @@
 #include "gfx.h"
 #include "ponteiro.h"
 
-enum { CELB_NENHUM = 0, CELB_SPOT, CELB_BUSCA, CELB_TECLADO, CELB_AMIGO, CELB_N };
+enum { CELB_NENHUM = 0, CELB_SPOT, CELB_BUSCA, CELB_TECLADO, CELB_AMIGO, CELB_XTREAM, CELB_WETRAKR, CELB_N };
 
 int  celb_disponivel(void);
 // Draws the button in `r` (square) and registers the pointer target: hovering calls focar(a, b) of the owner;
@@ -40,6 +40,13 @@ void celb_botao(int dono, GfxRect r, int focado, PonteiroFn focar, int a, int b,
 // OK on the button: brings up the server and shows the card. `titulo` goes to the phone page (it goes through
 // i18n). 1 = card open.
 int  celb_abrir(int dono, const char *titulo);
+// Casa (2026-12-14): the same card, but the phone page has `n` one-line fields (celular_campos)
+// and celb_pegar delivers them joined by '\n'. `rotulos` must be literals.
+int  celb_abrir_campos(int dono, const char *titulo, const char *const *rotulos, int n);
+// Casa (2026-12-14): the same, and the phone page also carries a link to `url` labelled
+// `rotuloLink` (celular_ligacao): a sign-in made on another site that ends with a code to paste.
+int  celb_abrir_ligacao(int dono, const char *titulo, const char *const *rotulos, int n,
+                        const char *url, const char *rotuloLink);
 void celb_fechar(void);
 // Closes only if the card belongs to this owner (their screen closed).
 void celb_fechar_dono(int dono);

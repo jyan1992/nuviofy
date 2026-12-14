@@ -64,6 +64,41 @@ int main(void) {
     n = busca_apagar_ultimo(s, n); n = busca_apagar_ultimo(s, n);
     assert(n == 0 && s[0] == 0); }
   puts("ok  contagem por caractere e apagar tira um caractere inteiro");
+  // Casa (2026-12-14): the score that picks the best result.
+  assert(busca_pontuar("dune", "dune") == 5);
+  assert(busca_pontuar("the diplomat", "diplomat") == 5);
+  assert(busca_pontuar("il padrino", "padrino ") == 5);
+  assert(busca_pontuar("dune: part two", "dune") == 4);
+  assert(busca_pontuar("dunkirk", "dun") == 3);
+  assert(busca_pontuar("children of dune", "dune") == 2);
+  assert(busca_pontuar("children of dune", "dun") == 2);
+  assert(busca_pontuar("undune", "dune") == 1);
+  assert(busca_pontuar("arrival", "dune") == 0);
+  assert(busca_pontuar("dune", "") == 0 && busca_pontuar(NULL, "x") == 0);
+  assert(busca_pontuar("a", "a") == 5 && busca_pontuar("the", "the") == 5);
+  puts("ok  pontuacao: igual, comeco, palavra, dentro, fora");
+  // Casa (2026-12-14): the same work published by two addons, for the unified grid.
+  assert(busca_ano("2021 \xc2\xb7 2h 35m") == 2021 && busca_ano("2023-2025") == 2023);
+  assert(busca_ano("") == 0 && busca_ano(NULL) == 0 && busca_ano("12345") == 0 && busca_ano("S1 E2 1984") == 1984);
+  assert(busca_ano("0007") == 0 && busca_ano("3 temporadas") == 0);
+  #define MO(ia, ta, ma, na, aa, ib, tb, mb, nb, ab) busca_mesma_obra(ia, ta, ma, na, aa, ib, tb, mb, nb, ab)
+  assert( MO("tt1160419", "movie", 0, "dune", 2021, "tt1160419", "movie", 0, "dune", 2021));     /* same id */
+  assert( MO("tt1160419", "movie", 0, "dune", 2021, "tmdb:438631", "movie", 0, "dune", 2021));   /* two addons */
+  assert( MO("tmdb:438631", "movie", 0, "dune", 2021, "tt1160419", "movie", 0, "dune", 2021));   /* either order */
+  assert(!MO("tt1160419", "movie", 0, "dune", 2021, "tt0087182", "movie", 0, "dune", 1984));     /* 2021 and 1984 */
+  assert(!MO("tmdb:438631", "movie", 0, "dune", 2021, "tmdb:841", "movie", 0, "dune", 1984));
+  assert(!MO("tt1160419", "movie", 0, "dune", 2021, "tmdb:1", "series", 0, "dune", 2021));       /* film and series */
+  assert(!MO("tt1", "movie", 0, "dune", 2021, "tt2", "movie", 0, "dune", 2021));                 /* two IMDb ids */
+  assert(!MO("tt1160419", "movie", 0, "dune", 2021, "tmdb:438631", "movie", 0, "dune", 0));      /* year unknown */
+  assert(!MO("tmdb:1", "movie", 0, "dune", 0, "tmdb:2", "movie", 0, "dune", 0));
+  assert(!MO("tt1160419", "movie", 0, "dune", 2021, "tmdb:693134", "movie", 0, "dune: part two", 2021));
+  assert( MO("tt1", "movie", 438631, "dune", 2021, "tmdb:438631", "movie", 438631, "duna", 0));  /* same TMDB number */
+  assert(!MO("tt1", "movie", 438631, "dune", 2021, "x:1", "movie", 841, "dune", 2021));          /* TMDB differs */
+  assert( MO("kitsu:1", "anime", 0, "naruto", 2002, "tt0409591", "series", 0, "naruto", 2002));  /* anime = series */
+  assert( MO("cs:channel:a", "channel", 0, "rai 1", 0, "cs:channel:a", "channel", 0, "rai 1", 0));
+  assert(!MO("cs:channel:a", "channel", 0, "rai 1", 2020, "cs:channel:b", "channel", 0, "rai 1", 2020));
+  assert(!MO("", "movie", 0, "", 2021, "", "movie", 0, "", 2021) && !MO(NULL, NULL, 0, NULL, 0, NULL, NULL, 0, NULL, 0));
+  puts("ok  mesma obra: junta so com certeza (id, TMDB, ou titulo + ano + tipo)");
   puts("buscanorm: tudo ok");
   return 0;
 }

@@ -145,6 +145,7 @@ object NvPlayer {
     private var cabAtual = ""
     private var abriuEm = 0L
     private var retentou = false
+    private var perguntou = false   // Casa (2026-12-14): the link was already asked what it is (TipoMidia)
     private var recuperacaoLive: LiveWindowRecovery? = null
     private var pronto = false
     private var duracaoEnviada = -1
@@ -182,6 +183,7 @@ object NvPlayer {
     @JvmStatic external fun nativeIniciar()
     @JvmStatic external fun nativeLimitedStatus(): Int
     @JvmStatic external fun nativeTunneling(): Boolean
+    @JvmStatic external fun nativeTaxaFilme(): Boolean   // Casa (2026-12-14)
     @JvmStatic external fun nativeSemDolby(): Boolean   // Casa (2026-12-13): "Dolby Vision" off in Settings
     @JvmStatic external fun nativeEvento(tipo: Int, a: Int, b: Int)
     // flags (#287): 1 = forcada (SELECTION_FLAG_FORCED), 2 = SDH
@@ -190,6 +192,9 @@ object NvPlayer {
     @JvmStatic external fun nativeFaixa(tipo: Int, idx: Int, lingua: String, flags: Int, nome: String, mime: String, canais: Int)
     @JvmStatic external fun nativeFaixasFim(selAudio: Int, selLeg: Int)
     @JvmStatic external fun nativeLegenda(texto: String, durMs: Int)
+    // Casa (2026-12-14): picture subtitles (PGS, VobSub, DVB). Premultiplied RGBA of w x h at
+    // (x, y) on a plane of planoW x planoH; null = clear.
+    @JvmStatic external fun nativeLegendaImagem(px: ByteArray?, w: Int, h: Int, x: Int, y: Int, planoW: Int, planoH: Int)
     @JvmStatic external fun nativePos(ms: Long, bufferFimMs: Long, live: Boolean,
                                       sampleBytes: Int, geracao: Int)
     @JvmStatic external fun nativeDecoder4k(hevc: Int, avc: Int, vp9: Int, av1: Int)
@@ -1148,6 +1153,8 @@ object NvPlayer {
         val aindaAtual = pedidoAtivo == pedidos.get()
         val pedido = pedidos.incrementAndGet()
         if (aindaAtual) pedidoAtivo = pedido
+        // Casa (2026-12-14): the hold for the display mode must not release the film behind the Home.
+        cancelarEsperaModo(false)
         try { player?.pause() } catch (e: Exception) { Log.w(TAG, "pausarPeloSistema: $e") }
     }
 
@@ -1192,7 +1199,13 @@ object NvPlayer {
     }
     private var pausaPedida = false
     @JvmStatic fun pausar(p: Int) {
-        principal.post { pausaPedida = p != 0; player?.playWhenReady = !pausaPedida }
+        principal.post {
+            pausaPedida = p != 0
+            // Casa (2026-12-14): held for the display mode, playWhenReady is already false and Media3 reports
+            // nothing: the C side is told here, or it would show "playing" over a still picture.
+            if (esperaModo && pausaPedida) ev(EV_PAUSADO)
+            player?.playWhenReady = querTocar()
+        }
     }
     // Episode handoff arms this token before the old visible session closes.
     // Stop only that session; the exact selected preload keeps its queues.
@@ -1261,11 +1274,11 @@ object NvPlayer {
         principal.post {
             retidaUi = on != 0 && player != null
             principal.removeCallbacks(voltarTaxa)
-            if (retidaUi) principal.postDelayed(voltarTaxa, 1200L)   // after the flight to the corner
-            else if (player != null) taxaDaInterface(trailerPedido)
+            if (retidaUi) { soltarTaxaDoFilme(); principal.postDelayed(voltarTaxa, 1200L) }   // after the flight to the corner
+            else if (player != null) { taxaDaInterface(trailerPedido); modoTentado = false; pedirTaxaDoFilme() }
         }
     }
-    private val voltarTaxa = Runnable { if (telaDaInterface()) taxaDaInterface(true) }
+    private val voltarTaxa = Runnable { if (telaDaInterface()) { soltarTaxaDoFilme(); taxaDaInterface(true) } }
     private fun taxaInterface(): Float? {
         val d = activity?.windowManager?.defaultDisplay ?: return null
         if (d.mode.refreshRate >= 49f) { if (taxaBoa == 0f) taxaBoa = d.mode.refreshRate; return taxaBoa }
@@ -1280,6 +1293,107 @@ object NvPlayer {
             else s.setFrameRate(hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             true
         } catch (e: Exception) { Log.w(TAG, "votarTaxa: $e"); false }
+    }
+    // Casa (2026-12-14): asked on Reddit, "the TV does not switch to the film's rate". Media3 only asks for
+    // switches that keep the picture (ONLY_IF_SEAMLESS), and over HDMI 60 to 24 never does. With the setting on
+    // "always" we do what NuvioTV, Nuvio-KE (both GPL-3.0) and Just Player do, because those are the ones people
+    // already use on many TVs: the WINDOW asks for the matching display mode by id (preferredDisplayModeId, no
+    // Surface vote), as soon as the selected video track says its rate and BEFORE the film starts. Playback is
+    // held (playWhenReady false) until the display reports the new mode on two readings 60 ms apart, or 4 s
+    // pass, plus a pause for the TV to lock on the new HDMI signal; then it starts. The first version asked at
+    // the first rendered frame, so the HDMI handshake ate the opening seconds. The mode is given back when the
+    // player closes or hides behind the Home.
+    private var taxaFilmeSempre = false
+    private var modoFilme = 0
+    private var modoTentado = false      // one request per opening: never a second switch with the film running
+    @Volatile private var esperaModo = false   // playback held while the TV changes mode
+    private var esperaModoDesde = 0L
+    private var esperaModoBons = 0
+    private const val MODO_SONDA_MS = 60L
+    private const val MODO_PRAZO_MS = 4000L
+    private const val MODO_ASSENTA_MS = 2000L
+    private const val MODO_FPS_MIN = 20f       // below it the container's number is not a film rate
+    private fun querTocar() = !pausaPedida && !esperaModo
+    private fun modoParaFps(d: android.view.Display, fps: Float): android.view.Display.Mode? {
+        val agora = d.mode
+        val iguais = d.supportedModes.filter { it.physicalWidth == agora.physicalWidth && it.physicalHeight == agora.physicalHeight }
+        if (iguais.size <= 1) return null
+        // The double first (25 -> 50, 29.97 -> 59.94): the menus over the film stay fluid. Then the rate itself,
+        // then the whole multiples a 100/120 Hz panel offers. Exact before near, so that 23.976 does not land on
+        // 24.000 when both exist; "near" is the larger of 0.08 Hz and 0.3 %, as in the apps above.
+        val alvos = if (fps >= 49f) floatArrayOf(fps, fps * 2f) else floatArrayOf(fps * 2f, fps, fps * 3f, fps * 4f, fps * 5f)
+        for (passo in 0..1) for (a in alvos) {
+            val tol = if (passo == 0) 0.012f else Math.max(0.08f, a * 0.003f)
+            iguais.minByOrNull { Math.abs(it.refreshRate - a) }?.let { if (Math.abs(it.refreshRate - a) <= tol) return it }
+        }
+        return null
+    }
+    private val sondarModo = object : Runnable {
+        override fun run() {
+            if (!esperaModo) return
+            val atual = try { activity?.windowManager?.defaultDisplay?.mode?.modeId ?: 0 } catch (e: Exception) { 0 }
+            val passou = SystemClock.elapsedRealtime() - esperaModoDesde
+            if (atual == modoFilme && modoFilme != 0) esperaModoBons++ else esperaModoBons = 0
+            if (esperaModoBons >= 2) {
+                Log.i(TAG, "[quadro] a tela entrou no modo $modoFilme em ${passou}ms; espera ${MODO_ASSENTA_MS}ms o sinal firmar")
+                principal.postDelayed(fimEsperaModo, MODO_ASSENTA_MS)
+            } else if (passou >= MODO_PRAZO_MS) {
+                Log.w(TAG, "[quadro] a tela nao confirmou o modo $modoFilme em ${passou}ms (esta em $atual): o filme comeca assim mesmo")
+                fimEsperaModo.run()
+            } else principal.postDelayed(this, MODO_SONDA_MS)
+        }
+    }
+    private val fimEsperaModo = Runnable {
+        if (esperaModo) {
+            esperaModo = false
+            player?.playWhenReady = querTocar()
+            Log.i(TAG, "[quadro] filme liberado para tocar (pausa pedida=$pausaPedida)")
+        }
+    }
+    // A new opening, a close, the film hidden behind the Home: nothing may stay held.
+    private fun cancelarEsperaModo(retoma: Boolean) {
+        principal.removeCallbacks(sondarModo); principal.removeCallbacks(fimEsperaModo)
+        if (!esperaModo) return
+        esperaModo = false
+        if (retoma) player?.playWhenReady = querTocar()
+    }
+    // `fps` of the selected video track (onTracksChanged), or the player's own format when the film comes back
+    // from behind the Home. `antes` = the film has not shown a frame yet, so it can be held.
+    private fun pedirTaxaDoFilme(fpsDado: Float = -1f, antes: Boolean = false) {
+        if (!taxaFilmeSempre || telaDaInterface() || modoTentado) return
+        val fps = if (fpsDado >= MODO_FPS_MIN) fpsDado else player?.videoFormat?.frameRate ?: -1f
+        if (fps < MODO_FPS_MIN) { Log.i(TAG, "[quadro] o arquivo nao informa a taxa (${fps}): a tela fica como esta"); return }
+        val act = activity ?: return
+        modoTentado = true
+        try {
+            val d = act.windowManager.defaultDisplay
+            val m = modoParaFps(d, fps)
+            if (m == null) { Log.i(TAG, "[quadro] nenhum modo da tela serve para ${fps}fps"); return }
+            if (m.modeId == d.mode.modeId) { Log.i(TAG, "[quadro] filme ${fps}fps: a tela ja esta em ${m.refreshRate} Hz"); return }
+            val lp = act.window.attributes
+            lp.preferredDisplayModeId = m.modeId
+            act.window.attributes = lp
+            modoFilme = m.modeId
+            Log.i(TAG, "[quadro] filme ${fps}fps: janela pede o modo ${m.modeId}@${m.refreshRate}, antes de tocar=$antes")
+            if (antes) {
+                esperaModo = true; esperaModoDesde = SystemClock.elapsedRealtime(); esperaModoBons = 0
+                player?.playWhenReady = false
+                principal.removeCallbacks(sondarModo); principal.removeCallbacks(fimEsperaModo)
+                principal.postDelayed(sondarModo, MODO_SONDA_MS)
+            }
+        } catch (e: Exception) { Log.w(TAG, "pedirTaxaDoFilme: $e") }
+    }
+    private fun soltarTaxaDoFilme() {
+        cancelarEsperaModo(true)
+        if (modoFilme == 0) return
+        modoFilme = 0
+        try {
+            val act = activity ?: return
+            val lp = act.window.attributes
+            lp.preferredDisplayModeId = 0
+            act.window.attributes = lp
+            Log.i(TAG, "[quadro] janela devolve o modo da tela")
+        } catch (e: Exception) { Log.w(TAG, "soltarTaxaDoFilme: $e") }
     }
     private fun taxaDaInterface(segura: Boolean) {
         principal.removeCallbacks(voltarTaxa)
@@ -1394,11 +1508,8 @@ object NvPlayer {
     // --- abrir / liberar ------------------------------------------------------
 
     private fun itemMidia(url: String): MediaItem {
-        val baixa = url.lowercase()
-        val item = MediaItem.Builder().setUri(url)
-        if (baixa.contains(".m3u8") || baixa.contains("m3u8?")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-        else if (baixa.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
-        return item.build()
+        // Casa (2026-12-14): TipoMidia also remembers the links that only turned out to be HLS/DASH when asked.
+        return MediaItem.Builder().setUri(url).setMimeType(TipoMidia.de(url)).build()
     }
 
     private fun decoderDolby(nome: String): Boolean {
@@ -1450,6 +1561,8 @@ object NvPlayer {
                 if (nome.equals("User-Agent", ignoreCase = true)) { http.setUserAgent(valor); ua = valor }
                 else props[nome] = valor
             }
+            // Casa (2026-12-14): a server that refused Android's own name (see TipoMidia).
+            if (ua == null && TipoMidia.querNavegador(url)) { ua = TipoMidia.NAVEGADOR; http.setUserAgent(ua) }
             http.setDefaultRequestProperties(props)
             val limited = !preparando && limitedNext
             // Check only once per player. HLS segments share the same connection gate.
@@ -1457,8 +1570,7 @@ object NvPlayer {
             val serialHttp: DataSource.Factory = if (limited) LimitedDataSource.Factory(http, { r.carga.cancelada }) {
                 if (checked.compareAndSet(false, true)) nativeLimitedStatus() else 0
             } else http
-            val baixa = url.lowercase()
-            val adaptativo = baixa.contains(".m3u8") || baixa.contains("m3u8?") || baixa.contains(".mpd")
+            val adaptativo = TipoMidia.de(url) != null
             // Cache off or not applicable for a VOD: whatever was kept is stale.
             if (pedidoCache <= 0 || limited) { r.cacheEstado = CacheSessao.DESLIGADO; if (titulo.isNotEmpty()) CacheMidia.descartar("setting off") }
             else if (adaptativo || !ParaleloDataSource.serve(Uri.parse(url))) {
@@ -1483,7 +1595,7 @@ object NvPlayer {
             }
             r.rede = { token ->
                 val rede: DataSource.Factory = if (limited) serialHttp
-                    else ParaleloDataSource.Factory(ua, props, http, medidor, token)
+                    else ParaleloDataSource.Factory(ua, props, http, medidor, token, adaptativo)
                 r.cache?.fabrica(rede) ?: rede
             }
             val origemPreparo = r.cache?.fabrica(serialHttp) ?: serialHttp
@@ -1593,6 +1705,9 @@ object NvPlayer {
         val minha = sessao
         urlAtual = url
         cabAtual = cabecalhos
+        // Casa (2026-12-14): by the session on screen, never by the next episode being prepared.
+        CookiesVideo.ligado = cabecalhos.split('\n').none { it.substringBefore(':').trim().equals("Cookie", true) }
+        java.net.CookieHandler.setDefault(CookiesVideo)
         inicioAtualMs = inicioMs
         geracaoNative = geracao
         fracaoAtual = if (inicioMs > 0) 0 else fracao
@@ -1600,7 +1715,7 @@ object NvPlayer {
         retomarNoQuadroChave = preparada == null && !reabrindo && !trailerPedido && (inicioMs > 0 || fracao > 0) &&
             ParaleloDataSource.serve(android.net.Uri.parse(url))
         abriuEm = SystemClock.elapsedRealtime()
-        if (!reabrindo) retentou = false
+        if (!reabrindo) { retentou = false; perguntou = false }
         try {
             ParaleloDataSource.Estat.zerar()
             quadrosPerdidos = 0L; statsTiques = 0
@@ -1617,7 +1732,11 @@ object NvPlayer {
             val p = r.p
             retidaUi = false
             taxaDaInterface(trailerPedido)
-            p.setVideoChangeFrameRateStrategy(if (trailerPedido) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            // Casa (2026-12-14): with "always" the vote is ours (pedirTaxaDoFilme); Media3's own would overwrite it.
+            taxaFilmeSempre = !trailerPedido && nativeTaxaFilme()
+            cancelarEsperaModo(false); modoTentado = false
+            if (!taxaFilmeSempre) soltarTaxaDoFilme()
+            p.setVideoChangeFrameRateStrategy(if (trailerPedido || taxaFilmeSempre) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                                               else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             recursosAtuais = r
             player = p
@@ -1667,7 +1786,7 @@ object NvPlayer {
                 } else p.setMediaItem(mediaItem)
                 if (inicioMs <= 0 && fracaoAtual > 0) fracaoPendente = fracaoAtual
                 else confirmarRetomada(geracao, inicioAceito)
-                p.playWhenReady = !pausaPedida
+                p.playWhenReady = querTocar()
                 // false -> false does not generate a callback when the pause arrived without a player.
                 if (pausaPedida) ev(EV_PAUSADO)
                 p.prepare()
@@ -1678,7 +1797,7 @@ object NvPlayer {
                 fracaoPendente = preparada.fracaoPendente
                 p.setMediaSource(r.fontePrecarregada!!, preparada.posicaoFonteMs)
                 if (fracaoPendente <= 0) confirmarRetomada(geracao, inicioMs > 0 || preparada.inicioAceito)
-                p.playWhenReady = true
+                p.playWhenReady = !esperaModo   // Casa (2026-12-14): held while the TV changes mode
                 p.prepare()
                 Log.i(TAG, "[preparo] proximo adotado token=${preparada.token} pos=${preparada.posicaoFonteMs}")
             } else {
@@ -1690,7 +1809,7 @@ object NvPlayer {
                 ouv.onTracksChanged(p.currentTracks)
                 ouv.onVideoSizeChanged(p.videoSize)
                 ouv.onPlaybackStateChanged(p.playbackState)
-                p.playWhenReady = true
+                p.playWhenReady = !esperaModo   // Casa (2026-12-14): held while the TV changes mode
                 Log.i(TAG, "[preparo] adotado token=${preparada.token} estado=${p.playbackState}")
             }
             principal.postDelayed(tique(minha), TIQUE_MS)
@@ -1706,6 +1825,7 @@ object NvPlayer {
     // dies at the number check.
     private fun liberar() {
         retidaUi = false
+        cancelarEsperaModo(false)
         // A reopening (next episode, recovery) comes right after: only a real exit gives the rate back.
         principal.removeCallbacks(voltarTaxa); principal.postDelayed(voltarTaxa, 1200L)
         recuperacaoLive?.cancel()
@@ -1796,7 +1916,7 @@ object NvPlayer {
         }
     }
     private val depoisDoMedia3 = object : SurfaceHolder.Callback {
-        override fun surfaceCreated(h: SurfaceHolder) { segurarTaxa(h) }
+        override fun surfaceCreated(h: SurfaceHolder) { segurarTaxa(h) }   // Casa (2026-12-14): the film's mode belongs to the window now, a new Surface keeps it
         override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, a: Int) {}
         override fun surfaceDestroyed(h: SurfaceHolder) {
             Log.i(TAG, "[player] superficie destruida: Media3 segurou o fio principal por ${SystemClock.elapsedRealtime() - destruirIni} ms")
@@ -2202,7 +2322,8 @@ object NvPlayer {
             if (!atual(minha)) return
             val p = player ?: return
             relatarAudio(minha, "playWhenReady=$playWhenReady reason=$reason")
-            if (!playWhenReady && !p.isPlaying && p.playbackState != Player.STATE_ENDED) ev(EV_PAUSADO)
+            // Casa (2026-12-14): held for the display mode switch is not a pause of the person's.
+            if (!playWhenReady && !esperaModo && !p.isPlaying && p.playbackState != Player.STATE_ENDED) ev(EV_PAUSADO)
             medirEstado(p)
         }
 
@@ -2219,7 +2340,7 @@ object NvPlayer {
             val p = player ?: return
             if (isPlaying) { if (pronto) ev(EV_TOCANDO) }
             // Stopping playback because of buffering is not a pause (event 7 already said so).
-            else if (!p.playWhenReady && p.playbackState != Player.STATE_ENDED) ev(EV_PAUSADO)
+            else if (!p.playWhenReady && !esperaModo && p.playbackState != Player.STATE_ENDED) ev(EV_PAUSADO)
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -2256,6 +2377,10 @@ object NvPlayer {
             ev(EV_PRIMEIRO_QUADRO)
             quadroVisto = true
             logTaxaDeQuadros()
+            // Casa (2026-12-14): the request is made from onTracksChanged, before the film runs. Only a file whose
+            // track declared no rate (some HLS/TS) gets here untried: the decoder knows it now, and the film is
+            // held on this first frame the same way, so the display still never switches under a running film.
+            if (taxaFilmeSempre && !modoTentado) pedirTaxaDoFilme(-1f, true)
             hdrNaSuperficie()
             avaliarEstavel()
         }
@@ -2272,6 +2397,10 @@ object NvPlayer {
         override fun onTracksChanged(tracks: Tracks) {
             if (!atual(minha)) return
             if (!tracks.isEmpty) player?.let { aoQuadroChave(it) }
+            // Casa (2026-12-14): the selected video track's rate, before the first frame (see pedirTaxaDoFilme).
+            if (taxaFilmeSempre && !modoTentado && !quadroVisto)
+                for (g in tracks.groups) if (g.type == C.TRACK_TYPE_VIDEO)
+                    for (i in 0 until g.length) if (g.isTrackSelected(i)) pedirTaxaDoFilme(g.getTrackFormat(i).frameRate, true)
             publicarFaixas(tracks)
             for (g in tracks.groups) if (g.type == C.TRACK_TYPE_AUDIO) {
                 for (i in 0 until g.length) if (g.isTrackSelected(i)) {
@@ -2282,6 +2411,8 @@ object NvPlayer {
             publicarHdr(tracks)
         }
 
+        private var temLegImagem = false
+
         override fun onCues(cueGroup: CueGroup) {
             if (!atual(minha)) return
             val texto = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }
@@ -2289,8 +2420,16 @@ object NvPlayer {
             // Media3 does not say when a cue ends: estimated by size, and the
             // next group (including the empty one) replaces it before that.
             val dur = if (texto.isEmpty()) 0 else (800 + texto.length * 60).coerceIn(2000, 7000)
+            val img = LegendaImagem.montar(cueGroup.cues)
+            // "Clear" only crosses to C when a picture was up: text subtitles never pay for it.
+            val enviarImg = img != null || temLegImagem
+            temLegImagem = img != null
             val entregar = Runnable {
-                if (atual(minha)) try { nativeLegenda(texto, dur) } catch (e: UnsatisfiedLinkError) { }
+                if (atual(minha)) try {
+                    nativeLegenda(texto, dur)
+                    if (enviarImg) nativeLegendaImagem(img?.px, img?.w ?: 0, img?.h ?: 0,
+                        img?.x ?: 0, img?.y ?: 0, img?.planoW ?: 0, img?.planoH ?: 0)
+                } catch (e: UnsatisfiedLinkError) { }
             }
             if (atrasoMs > 0) principal.postDelayed(entregar, atrasoMs.toLong()) else entregar.run()
         }
@@ -2333,6 +2472,47 @@ object NvPlayer {
                 }
                 return
             }
+            if (exo?.type == ExoPlaybackException.TYPE_SOURCE && perguntarTipo(minha, error, status)) return
+            relatarErro(error, exo, p)
+        }
+
+        // Casa (2026-12-14): before giving up on a link that never showed a picture, ask it what it is
+        // (TipoMidia) and reopen once. Only for the two failures that a wrong guess produces: a container
+        // that is not a video file, or a refusal. If nothing new is learned the original error goes on.
+        private fun perguntarTipo(minha: Int, error: PlaybackException, status: Int?): Boolean {
+            val u = urlAtual
+            if (perguntou || quadroVisto || limitedSession || !u.startsWith("http", true)) return false
+            val formato = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            if (!formato && status !in listOf(400, 401, 403, 406, 416, 428)) return false
+            // An expired film link: the next source must not wait for a question with a known answer.
+            if (!formato && TipoMidia.ficheiro(u)) return false
+            perguntou = true
+            val c = cabAtual
+            val props = HashMap<String, String>()
+            var ua: String? = null
+            for (linha in c.split('\n')) {
+                val i = linha.indexOf(':')
+                if (i <= 0) continue
+                val nome = linha.substring(0, i).trim()
+                if (nome.equals("User-Agent", true)) ua = linha.substring(i + 1).trim()
+                else if (nome.isNotEmpty()) props[nome] = linha.substring(i + 1).trim()
+            }
+            val exo = error as? ExoPlaybackException
+            Thread({
+                val r = try { TipoMidia.perguntar(u, ua, props) } catch (_: Exception) { null }
+                principal.post {
+                    if (!atual(minha)) return@post
+                    if (r == null) { relatarErro(error, exo, player); return@post }
+                    TipoMidia.lembrar(u, r)
+                    Log.i(TAG, "[player] link reconhecido tipo=${r.mime ?: "arquivo"} navegador=${r.navegador}; reabrindo sessao=$minha")
+                    abrirMain(u, c, true, inicioAtualMs, geracaoNative, pedidoAtivo, if (inicioAtualMs > 0) 0 else fracaoAtual)
+                }
+            }, "nv-tipo-midia").start()
+            return true
+        }
+
+        private fun relatarErro(error: PlaybackException, exo: ExoPlaybackException?, p: ExoPlayer?) {
             val tipo = if (exo?.type == ExoPlaybackException.TYPE_RENDERER && p != null &&
                 exo.rendererIndex in 0 until p.rendererCount) p.getRendererType(exo.rendererIndex)
                 else C.TRACK_TYPE_UNKNOWN
@@ -2523,7 +2703,7 @@ object NvPlayer {
                 val f = par.first.getTrackFormat(par.second)
                 val flags = (if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) 1 else 0) or
                     (if (f.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) 2 else 0)
-                nativeFaixa(1, n, f.language ?: "", flags, f.label ?: "", "", 0)
+                nativeFaixa(1, n, f.language ?: "", flags, f.label ?: "", LegendaImagem.codec(f.codecs ?: f.sampleMimeType), 0)
             }
             nativeFaixasFim(sel, -1)
         } catch (e: UnsatisfiedLinkError) { Log.w(TAG, "faixas sem lib: $e") }

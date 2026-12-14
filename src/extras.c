@@ -80,8 +80,23 @@ int extras_fonte_percentual(int fonte) {
          fonte != EX_MAL && fonte != EX_EBERT;
 }
 
+// Casa (2026-12-14): a key typed on this TV (ajustes.c, mdblist-chave.txt). It wins over the account's and
+// the package's: the public build ships none, and a Nuvio account is not required to have one.
+static char mdbChaveTv[80];
+// The account's key of this session, remembered so that erasing the TV's key falls back to it at once (the
+// account does not send it a second time).
+static char mdbChaveConta[80];
+void extras_chave_tv(const char *chave) {
+  snprintf(mdbChaveTv, sizeof mdbChaveTv, "%s", chave ? chave : "");
+  snprintf(mdbChave, sizeof mdbChave, "%s", mdbChaveTv[0] ? mdbChaveTv : mdbChaveConta[0] ? mdbChaveConta : mdbChavePacote);
+}
+int extras_mdblist_chave_da_tv(void) { return mdbChaveTv[0] != 0; }
+void extras_mdblist_chave_copiar(char *dst, size_t n) { if (dst && n) snprintf(dst, n, "%s", mdbChave); }
+
 void extras_definir_chave(const char *chave) {
   if (!chave || !*chave) return;
+  snprintf(mdbChaveConta, sizeof mdbChaveConta, "%s", chave);
+  if (mdbChaveTv[0]) return;   // Casa (2026-12-14): the TV's own key stays
   snprintf(mdbChave, sizeof mdbChave, "%s", chave);
   printf("[extras] mdblist: chave da conta\n");
   fflush(stdout);
@@ -102,6 +117,7 @@ void extras_carregar(const char *dirArte) {
   }
   fclose(f);
   snprintf(mdbChavePacote, sizeof mdbChavePacote, "%s", mdbChave);
+  if (mdbChaveTv[0]) snprintf(mdbChave, sizeof mdbChave, "%s", mdbChaveTv);   // Casa (2026-12-14)
   printf("[extras] mdblist %s\n", mdbChave[0] ? "ok" : "vazio"); fflush(stdout);
 }
 
@@ -2608,7 +2624,8 @@ void extras_teste_progresso(const char *id, int nVistos, int exibidos, int pt, i
 }
 
 void extras_abrir_sessao(void) {
-  snprintf(mdbChave, sizeof mdbChave, "%s", mdbChavePacote);
+  mdbChaveConta[0] = 0;   // Casa (2026-12-14): another profile, another account key
+  snprintf(mdbChave, sizeof mdbChave, "%s", mdbChaveTv[0] ? mdbChaveTv : mdbChavePacote);   // Casa (2026-12-14): TV key first
   pthread_mutex_lock(&trava);
   idPedido[0] = idEmCurso[0] = 0;
   sessaoPedido = nv_perfil_sessao_ler();

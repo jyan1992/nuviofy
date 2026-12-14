@@ -47,6 +47,8 @@ void trailer_no_cartao(int sim);
 void trailer_recorte(int vw, int vh, float z, float dw, float dh,
                      int *sx, int *sy, int *sw, int *sh);
 void trailer_fechar(void);
+// Casa (2026-12-14): fades the black foot of a slid-up trailer into the page background (no-op otherwise).
+void trailer_base_desenhar(GfxRect r, float alfa);
 // Music page owns the shared media backend, including between previews.
 void trailer_bloquear_musica(int sim);
 int  trailer_aberto(void);

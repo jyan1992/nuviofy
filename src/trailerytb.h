@@ -23,5 +23,7 @@ int         trailerytb_removido(const char *yt);
 // Casa (2026-12-12): zoom that removes exactly the black bars drawn inside the video, for the
 // file:// given by trailerytb_url: 1 = no bars, 0 = not measured.
 float       trailerytb_zoom(const char *fonte);
+// Casa (2026-12-14): height of ONE black bar as a fraction of the frame (0 = none or not measured).
+float       trailerytb_tarja(const char *fonte);
 
 #endif

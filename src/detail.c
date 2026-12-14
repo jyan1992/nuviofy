@@ -1498,6 +1498,7 @@ static void desenhaArteDetalhe(GfxRect alvo, GLuint tex, const char *arte,
       // In cinema mode the text block leaves: the veil leaves with it (it stays at 15%, so the small logo in
       // the corner does not float over a bright scene).
       gfx_rect(alvo, 0, GFX_DETALHE, veu * (1.0f - 0.85f * trailercinema_t(&trailerCinema)), 1.0f, 0, 0.0f, 0, 0, 0, alpha * trailerFade);
+      trailer_base_desenhar(alvo, alpha * trailerFade);
     } else {
       GfxRect holes[N_ITENS * 2];
       int n = epFuros(holes);
@@ -3580,7 +3581,10 @@ static void detail_atualizar_(float dt, Uint32 agora) {
     // trailer_mostra_video: on the .tpk the art stays until the zoom crop settles (#178); on the LG and in the .wgt it is always 1.
     { float alvo = (trailer_aberto() && trailer_tocando() && trailer_mostra_video()) ? 1.0f : 0.0f;
       // On the card the text block stays: cinema mode is for full screen.
-      int toca = alvo > 0.5f && !trailer_cheia() && !(carro && cartao > 0.01f);
+      // Casa (2026-12-14): owner, "the trailer should stay behind the details, not open full screen;
+      // for full screen I press Trailer". In Nuviofy the text block and the buttons stay over the
+      // automatic trailer (as on the home since 2026-12-11); the other layouts keep the cinema mode.
+      int toca = alvo > 0.5f && !trailer_cheia() && !(carro && cartao > 0.01f) && !ajustes_home_nuviofy();
       trailerFade = anim_mola(trailerFade, alvo, dt, NV_MOLA_SCROLL);
       trailercinema_passo(&trailerCinema, toca, dt, ajustes_animacoes_reduzidas()); }
   }
@@ -5241,7 +5245,9 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
       total += larg[i];
     }
     float copyBottom = r.y + epCardH() - (epNaoExibido(ep) ? 30.0f : 0.0f);
-    if (epData || total > 0) copyBottom -= 40.0f;
+    // Casa (2026-12-14): the ratings' line is kept free even before they arrive, or the synopsis lost a line on screen.
+    if (epData || total > 0 || ajustes_nota_episodio(EX_IMDB) || ajustes_nota_episodio(EX_TRAKT) ||
+        ajustes_nota_episodio(EX_TMDB)) copyBottom -= 40.0f;
     int lines = (int)floorf((copyBottom-y)/29.0f);
     if (lines > epSinLinhas()) lines = epSinLinhas();
     if (epSin && lines > 0) y += sinopse_bloco_corta(TXT_CAPTION, epSin,171,177,185,

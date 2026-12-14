@@ -23,6 +23,16 @@ unsigned imgsub_dono_atual(void);
 // The frame that should be on screen at `t`, or NULL. Whoever receives it returns it with soltar.
 ImgsubQuadro *imgsub_pegar(double t);
 void imgsub_soltar(ImgsubQuadro *);
+// Casa (14/12/2026): the LIVE picture, for players that demux the subtitle themselves and
+// hand over the picture due right now (Media3 on Android: PGS, VobSub, DVB). It has no
+// time: it stays until the next one or until cleared. Takes the bitmaps like imgsub_por.
+void imgsub_vivo_por(PgsQuadro *q);
+void imgsub_vivo_limpar(void);
+ImgsubQuadro *imgsub_vivo_pegar(void);
+// Where the subtitle plane goes over the video rectangle (in place). Discs author the
+// plane at 16:9 while the film is usually cropped, so the plane keeps its own shape.
+void imgsub_vivo_area(int planoW, int planoH, float telaW, float telaH,
+                      float *x, float *y, float *w, float *h);
 // How long a frame of unknown duration stays on screen without another to replace it.
 #define IMGSUB_DUR_PADRAO 5.0
 // Draws the frame for `t` in the video rectangle (x,y,w,h); 1 if it drew. Only shows

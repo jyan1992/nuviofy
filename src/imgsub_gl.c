@@ -3,6 +3,7 @@
 #include "imgsub.h"
 #include "legenda.h"
 #include "gfx.h"
+#include "layout.h" // Casa (2026-12-14): NV_TELA_W/H, the same screen space player.c measures the video area in
 #include <string.h>
 
 static unsigned id;
@@ -21,6 +22,9 @@ int imgsub_desenhar(double t, float x, float y, float w, float h, float alpha) {
   int i, ok = 0;
   if (!legenda_ligada_em(imgsub_dono_atual())) f = NULL;
   else f = imgsub_pegar(t);
+  // Casa (14/12/2026): nothing from the app's own decoder: the picture the player handed over.
+  if (!f && (f = imgsub_vivo_pegar()) != NULL)
+    imgsub_vivo_area(f->tela_w, f->tela_h, NV_TELA_W, NV_TELA_H, &x, &y, &w, &h);
   if (!f || f->n < 1) {
     imgsub_soltar(f);
     imgsub_gl_limpar();

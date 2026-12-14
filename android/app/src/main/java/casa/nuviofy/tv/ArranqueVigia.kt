@@ -49,7 +49,7 @@ class ArranqueVigia(private val act: NuvioActivity) {
     private fun t(it: String, pt: String, en: String) = when (lang) {
         "it" -> it
         "pt" -> pt
-        else -> en
+        else -> TextosArranque.de(en)
     }
 
     private val tique = object : Runnable {
@@ -120,8 +120,8 @@ class ArranqueVigia(private val act: NuvioActivity) {
         }
         texto = corpo
         val d = AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(if (motivo == "laco-parado") t("Nuviofy ha smesso di rispondere", "O Nuvio parou de responder", "Nuvio stopped responding")
-                      else t("Nuviofy non ha finito di aprirsi", "O Nuvio não terminou de abrir", "Nuvio didn't finish opening"))
+            .setTitle(if (motivo == "laco-parado") t("Nuviofy ha smesso di rispondere", "O Nuviofy parou de responder", "Nuviofy stopped responding")
+                      else t("Nuviofy non ha finito di aprirsi", "O Nuviofy não terminou de abrir", "Nuviofy didn't finish opening"))
             .setView(corpo)
             .setPositiveButton(t("Invia registro", "Enviar registro", "Send log"), null)
             .setNeutralButton(t("Attendi", "Esperar", "Wait"), null)

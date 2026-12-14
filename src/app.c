@@ -52,6 +52,8 @@
 #include "simklauth.h"
 #include "simkl.h"
 #include "floppy.h"
+#include "mdbscrobble.h"   // Casa (2026-12-14)
+#include "wetrakr.h"       // Casa (2026-12-14)
 #include "listas.h"
 #include "text.h"
 #include "tex_cache.h"
@@ -462,6 +464,14 @@ static Uint32 canalFonteDesde;            // quando a fonte atual foi pedida
 static int    fonteVODAutomatica;
 static int    fonteVODTentativas;
 static int    fonteVODRetentou;
+// Casa (2026-12-14): from Nuvio Legacy PR 1073 (GPL-3.0). A debrid add-on may hand over the link before
+// the file is ready, and the first open answers HTTP 404. One wait per candidate, then the SAME link is
+// opened again, without spending another slot of the failover policy.
+#define VOD_PREPARO_MS 6000u
+static enum { PREPARO_LIVRE, PREPARO_ESPERANDO, PREPARO_REABERTO } vodPreparo;
+static Uint32 vodPreparoDesde;
+static int vodPreparoIndice;
+static unsigned vodPreparoLista;
 // Retomar pela fonte guardada em curso (tocarFonteGuardada); 0 = caminho normal.
 static int    voltaAtiva;
 static Stream voltaFonte;  // fonte aberta fora da lista; vive alem da conferencia
@@ -518,6 +528,7 @@ static void marcarFonteMorta(int indice) {
 // A fonte que vai para o player e outra candidata: a prova recomeca.
 static void definirFonteVOD(const char *url) {
   fonteVODRetentou = 0;
+  vodPreparo = PREPARO_LIVRE;
   vodRenovou = 0;
   provaZerar(); player_definir_fonte(url);
 }
@@ -734,6 +745,7 @@ static void limparFonteVOD(void) {
   buscaNextAlvo[0] = 0;
   fonteVODTentativas = 0;
   fonteVODRetentou = 0;
+  vodPreparo = PREPARO_LIVRE;
   provaZerar();
   fonteVODDesde = 0;
   fonteManualDesde = 0;
@@ -1611,6 +1623,10 @@ static int resolverCanalM3u(void) {
 static void motivoCanalXtream(char *t, size_t nt, char *d, size_t nd) {
   XtreamConta c;
   const char *err = video_erro_texto();
+  // Casa (2026-12-14): "2002 player error: stalled download" is ours and in English. On the card only
+  // the number, which is what the provider understands; without a number, the generic card.
+  char cod[12];
+  snprintf(cod, sizeof cod, "%.*s", (int)(err ? strspn(err, "0123456789") < sizeof cod ? strspn(err, "0123456789") : 0 : 0), err ? err : "");
   int aviso = xtream_conta_canal(player_id_canal(), &c) ? xtream_conta_aviso(&c, (long long)time(NULL)) : XA_NADA;
   // SO UM FORMATO TENTADO (#158, registro 13776): a conta declara
   // allowed_output_formats=["ts"], a lista do canal tem uma fonte so, e o
@@ -1630,10 +1646,10 @@ static void motivoCanalXtream(char *t, size_t nt, char *d, size_t nd) {
   } else if (aviso == XA_TELAS_CHEIAS) {
     snprintf(t, nt, i18n("Todas as telas da conta Xtream estão em uso (%d de %d)."), c.conexoes, c.maxConexoes);
     snprintf(d, nd, "%s", i18n("Feche o Xtream em outro aparelho e tente de novo."));
-  } else if (err && err[0]) {
+  } else if (cod[0]) {
     snprintf(t, nt, "%s", i18n("O provedor não entregou este canal."));
-    if (umFormato) snprintf(d, nd, i18n("Resposta do servidor: %s. A conta só permite %s."), err, umFormato);
-    else snprintf(d, nd, i18n("Resposta do servidor: %s. HLS e TS foram tentados."), err);
+    if (umFormato) snprintf(d, nd, i18n("Resposta do servidor: %s. A conta só permite %s."), cod, umFormato);
+    else snprintf(d, nd, i18n("Resposta do servidor: %s. HLS e TS foram tentados."), cod);
   } else {
     if (umFormato) snprintf(t, nt, i18n("O canal não abriu em %s."), umFormato);
     else snprintf(t, nt, "%s", i18n("O canal não abriu em HLS nem em TS."));
@@ -3491,6 +3507,39 @@ static void abrirFonteManualDireta(const Stream *s) {
   fonteManualDesde = SDL_GetTicks();
   if (!fonteManualDesde) fonteManualDesde = 1;
 }
+// Casa (2026-12-14): Legacy PR 1073, see vodPreparo above.
+static int iniciarPreparoVOD(int atual, const char *erro) {
+  int http;
+  if (atual < 0 || atual == fonteFalhaManual || vodPreparo != PREPARO_LIVRE ||
+      fonteVODRetentou || video_fonte_tocou()) return 0;
+#ifdef NV_ANDROID
+  if (video_quadro_visto()) return 0;
+#endif
+  if (fontesonda_causa(erro, &http) != FS_CAUSA_HTTP || http != 404) return 0;
+  const Stream *s = stream_item(atual);
+  if (!s || !s->url[0] || !(s->debridServico > 0 || s->emCache || s->cacheNativo)) return 0;
+  vodPreparo = PREPARO_ESPERANDO;
+  vodPreparoDesde = SDL_GetTicks();
+  vodPreparoIndice = atual;
+  vodPreparoLista = stream_lista_geracao();
+  player_voltar_a_esperar();
+  player_toast(i18n("O debrid ainda está preparando o arquivo: tentando de novo em alguns segundos"), 5000);
+  printf("[fonte] debrid 404 antes de tocar: espera %u ms e reabre a mesma fonte %d\n", VOD_PREPARO_MS, atual);
+  return 1;
+}
+static int aguardarPreparoVOD(void) {
+  if (vodPreparo != PREPARO_ESPERANDO) return 0;
+  Uint32 agora = SDL_GetTicks();
+  if (agora - vodPreparoDesde < VOD_PREPARO_MS) return 1;
+  vodPreparo = PREPARO_REABERTO;
+  if (vodPreparoIndice != stream_atual() || vodPreparoLista != stream_lista_geracao()) return 0;
+  const Stream *s = stream_item(vodPreparoIndice);
+  if (!s || !s->url[0]) return 0;
+  // The same candidate: definirFonteVOD would reset the one-attempt limit.
+  player_definir_fonte(s->url);
+  fonteVODDesde = agora ? agora : 1;
+  return 1;
+}
 static void tentarProximaFonteVOD(void) {
   Uint32 desde;
   int atual, motivo = 0;
@@ -3516,6 +3565,7 @@ static void tentarProximaFonteVOD(void) {
   // (video_reconexao.h). So vira troca de fonte quando ela desistir (falhou).
   if (video_reconectando()) return;
   desde = SDL_GetTicks() - fonteVODDesde;
+  if (aguardarPreparoVOD()) return;
   const char *err = video_erro_texto();
   if (xtream_url_limitada(video_url_atual()) && err &&
       (strstr(err, "403") || strstr(err, "458") || strstr(err, "509"))) {
@@ -3567,6 +3617,7 @@ static void tentarProximaFonteVOD(void) {
   }
 
   atual = stream_atual();
+  if (motivo == 1 && iniciarPreparoVOD(atual, err)) return;
   if (fonteFalha) {
 #ifdef NV_ANDROID
     if (atual >= 0 && motivo == 1)
@@ -3870,6 +3921,20 @@ static void perfilEncerrarSessao(void) {
   ilha_abrir_sessao();
 }
 
+// Casa (2026-12-14): a Reddit user had every synopsis in English: the public build ships no TMDB key, and
+// nothing said so. Once, after 20 s on the Home (the account's key has arrived by then, if there is one), a
+// notice explains where the person's own free key goes. Dismissed, it never returns (avisodisp).
+static float avisoTmdbHomeS;
+static void avisoTmdbPasso(float dt) {
+  if (avisoTmdbHomeS < 0 || !app_home_recebe_teclas()) return;
+  avisoTmdbHomeS += dt;
+  if (avisoTmdbHomeS < 20.0f) return;
+  avisoTmdbHomeS = -1;
+  if (desc_chave_tmdb_reserva()[0]) return;
+  avisos_modo_seguro("tmdb-sem-chave", i18n("Chave do TMDB"),
+                     i18n("Sem a sua chave do TMDB as sinopses ficam em inglês e faltam elenco e trailers. Ela é gratuita: procure Chave do TMDB nos Ajustes."));
+}
+
 static void perfilAbrirSessao(int antes) {
   uint64_t sessao = perfis_sessao_geracao();
   // All hooks reset live state or reload profile-owned files. They neither
@@ -3880,6 +3945,7 @@ static void perfilAbrirSessao(int antes) {
   traktauth_trocar_perfil(perfis_ativo());
   simklauth_trocar_perfil(perfis_ativo());
   floppy_trocar_perfil(perfis_ativo());
+  wetrakr_trocar_perfil(perfis_ativo());   // Casa (2026-12-14)
   col_esquecer_perfil();
   // #488: a troca espera o ciclo da conta antes de montar a Home nova.
   if (antes > 0 && antes != perfis_ativo()) desc_esperar_conta();
@@ -3896,10 +3962,16 @@ static void perfilAbrirSessao(int antes) {
   biblioteca_abrir_sessao();
   guia_abrir_sessao();
   avisos_abrir_sessao();
+  avisoTmdbHomeS = 0;   // Casa (2026-12-14)
   home_abrir_sessao();
   menu_definir_destino(MENU_INICIO);
   saiuPorEsquerda = 0;
   ilhasinais_perfil_trocado();
+  // Casa (2026-12-14): Nuviofy greets the profile in the clock bubble, with a playful loading line.
+  if (ajustes_home_nuviofy()) {
+    const ContaPerfil *pf = perfis_item_ativo();
+    if (pf && pf->nome[0]) ilha_saudar(pf->avatarUrl, pf->nome, player_frase_carga());
+  }
   enquete_perfil_trocado();
   perfilSessaoAplicada = sessao;
 }
@@ -3999,6 +4071,7 @@ int app_iniciar(const char *dirArte) {
   // O envio da atividade segue o nivel de privacidade (alcance) do Social: a
   // funcao e chamada agora e a cada mudanca; "nao perguntado" chega como 0.
   recomenda_ao_mudar_alcance(atividade_definir_permitido);
+  perfis_lembrar_ultimo_configurar(ajustes_lembrar_perfil());   // Casa (2026-12-14)
   // Sem conta, o app abre no login. Com sessao gravada ele nem passa por ela —
   // pedir o codigo de novo a cada arranque seria o mesmo que nao ter gravado.
 #ifdef NV_LINUX_DESKTOP
@@ -4927,6 +5000,7 @@ void app_atualizar(float dt, Uint32 agora) {
   // mao (o titulo inteiro, 180 dias) e a do automatico.
   fontepref_configurar(ajustes_fonte_grupo(), 0, ajustes_fonte_grupo(), ajustes_fonte_grupo_sessoes());
   // Pagina de registro na rede local (logrede.h): Ajustes > Sobre e ajuda > Registro.
+  perfis_lembrar_ultimo_configurar(ajustes_lembrar_perfil());   // Casa (2026-12-14)
   logrede_configurar(ajustes_log_rede(), registro_arquivo());
   fontevolta_configurar(ajustes_link_reusar(), ajustes_link_prazo_s());
   // Pausa entre quadros medida uma vez, antes de qualquer tela perguntar se o
@@ -7051,6 +7125,7 @@ void app_atualizar(float dt, Uint32 agora) {
   recintro_atualizar(dt, agora);
   atualizacao_atualizar(dt, agora);
   agendaviso_atualizar(dt, agora);
+  avisoTmdbPasso(dt);   // Casa (2026-12-14)
   avisos_atualizar(dt, agora);
   // Lembretes de programa: so com alguem dentro do app (nao no login nem na
   // escolha de perfil), uma conferencia por segundo no maximo.
@@ -7581,8 +7656,20 @@ void app_desenhar(Uint32 agora) {
     if (load.ativo && load.ms > HOME_CARGA_AVISO_MAX_MS) load.ativo = 0;
     if (load.ativo) { homeCarregando = 1; homeConcluida = 0; }
     else if (homeCarregando) { homeCarregando = 0; homeConcluida = agora; }
-    int concluida = homeConcluida && agora - homeConcluida < 1000u;
-    if (load.ativo || concluida || ilha_modal_aberto()) {
+    // Casa (2026-12-14): Nuviofy has no "Home loaded" flash: the bubble closing on the hour says it.
+    int concluida = homeConcluida && agora - homeConcluida < 1000u && !ajustes_home_nuviofy();
+    // Casa (2026-12-14): in Nuviofy the load is told by the clock bubble (face, ring, one playful line) for as long
+    // as the greeting may stay open; only a load that outlives it falls back to the banner.
+    if (ajustes_home_nuviofy() && load.ativo && !ilha_modal_aberto()) {
+      if (!ilha_saudando() && load.ms < 2000u) {
+        const ContaPerfil *pf = perfis_item_ativo();
+        if (pf && pf->nome[0]) ilha_saudar(pf->avatarUrl, pf->nome, player_frase_carga());
+      }
+      if (ilha_saudando())
+        ilha_saudar_carga(load.addonsTotal > 0 ? (float)load.addonsProntos / (float)load.addonsTotal : -1.0f);
+    }
+    if (ajustes_home_nuviofy() && ilha_saudando() && !ilha_modal_aberto()) ilha_atividade_detalhes(NULL, NULL);
+    else if (load.ativo || concluida || ilha_modal_aberto()) {
       const char *stage = !load.ativo ? i18n("Home carregada") :
         load.fase == 2 ? i18n("Carregando fileiras…") : i18n("Sincronizando a Home…");
       IlhaAtvCarga carga = { NULL, load.ms, load.addonsProntos, load.addonsTotal, load.fileiras, load.falhas, load.ativo };
@@ -7708,6 +7795,8 @@ void app_encerrar(void) {
   player_encerrar();
   simkl_scrobble_drenar(3000);   // stop sem resposta fica em disco para retry
   floppy_drenar(2000);
+  mdb_scrobble_drenar(2000);   // Casa (2026-12-14)
+  wetrakr_scrobble_drenar(2000);   // Casa (2026-12-14)
   legsync_destruir();   // F05: join dos fios do AutoSync, depois do player
   discord_encerrar();   // a atividade some na hora, sem esperar o Discord notar a queda
   video_encerrar();    // solta o nome LS2 antes do processo sumir (deploy mata sem aviso)

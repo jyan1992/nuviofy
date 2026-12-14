@@ -373,6 +373,33 @@ void plrui_tempo(char *b, size_t n, double seg) {
   else snprintf(b, n, "%d:%02d", m, s);
 }
 
+// Casa (2026-12-12): a running time drawn digit by digit, every digit in a cell as wide as
+// the widest one. With proportional digits the pill grew and shrank each second and pushed
+// the whole row next to it. Returns the width; draws only when alpha > 0.
+float plrui_tempo_fixo(TxtEstilo est, const char *s, float x, float y, int cr, int cg, int cb, float alpha) {
+  float cel = 0.0f, w = 0.0f;
+  char g[8];
+  int i;
+  for (i = 0; i < 10; i++) {
+    TxtLinha t;
+    g[0] = (char)('0' + i); g[1] = 0;
+    t = txt_linha(est, g, cr, cg, cb, 255);
+    if ((float)t.w > cel) cel = (float)t.w;
+  }
+  while (*s) {
+    int n = 1, dig = *s >= '0' && *s <= '9';
+    TxtLinha t;
+    float c;
+    while (((unsigned char)s[n] & 0xC0) == 0x80 && n < (int)sizeof g - 1) n++;   // whole UTF-8 sign
+    memcpy(g, s, (size_t)n); g[n] = 0; s += n;
+    t = txt_linha(est, g, cr, cg, cb, 255);
+    c = dig ? cel : (float)t.w;
+    if (alpha > 0.0f) txt_desenhar_alpha(t, x + w + (c - (float)t.w) * 0.5f, y, alpha);
+    w += c;
+  }
+  return w;
+}
+
 void plrui_limpar_sep(char *s) {
   static const char PONTO[] = "\xc2\xb7";
   char *r, *w, *p;

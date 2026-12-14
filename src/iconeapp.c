@@ -30,6 +30,13 @@ static int  apoiadorLido = -1;
 int apoiador_ativo(void) {
   const char *e;
   char *s;
+#ifdef NV_NUVIOFY
+  // Casa (2026-12-14): Nuviofy ships only the original icon (the nine alternative launcher
+  // aliases and their art were removed from the package), so the supporter gate stays closed:
+  // no gallery in Settings, iconeapp_atual() is always 0 and the launcher is never asked for
+  // an alias that does not exist, whatever NUVIO_APOIADOR or apoiador.txt say.
+  return 0;
+#endif
   if (apoiadorLido >= 0) return apoiadorLido;
   // The REAL GATE (Patreon, account) comes in HERE and only here. Today: nobody, unless the
   // owner forces it to see the gallery.

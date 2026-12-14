@@ -252,6 +252,7 @@ static float focoAnim[CTX_MAX];
 static int holdObservador;
 enum { OP_LISTA = 1, OP_ASSISTIDO, OP_TIRAR_CONTINUAR, OP_RECOMENDAR, OP_DISPENSAR,
        OP_ESTILO, OP_CATEGORIA, OP_DETALHES, OP_L_ABRIR, OP_L_FIXAR, OP_L_HOME,
+       OP_OCULTAR_CONTINUAR,   // Casa (2026-12-14)
        OP_EXTRA = 100 };   // OP_EXTRA + k = extras[k] (modo social)
 // "Mover para categoria" pedido no modo painel: o IMDb do titulo, consumido
 // uma vez pelo painel (ctx_pediu_categoria), que abre a escolha dele.
@@ -520,6 +521,10 @@ static void montar(void) {
   if (!doPainel && (retomadaOk || ci->progresso > 0 || itemASeguir(ci)) && ci->imdb[0]) {
     // Casa (2026-12-13): on the row the short label; the long one was cut with "..." in most
     // languages. The confirmation that follows names the row.
+    // Casa (2026-12-14): "Hide" takes the card out of the row and KEEPS the progress, here and on the
+    // accounts (Gianluca: "remove makes me lose the progress too"). It is the hidden list that already
+    // exists (prog_ocultar_continuar): the title comes back by itself when it is watched again.
+    if (retomadaOk) juntar("Ocultar da fileira", OP_OCULTAR_CONTINUAR);
     juntar(retomadaOk ? "Tirar da fileira" : "Tirar de Continuar assistindo", OP_TIRAR_CONTINUAR);
   }
   // SO EXISTE SE O PACOTE TEM O SERVICO. Sem NUVIO_REC_URL compilada,
@@ -1064,6 +1069,24 @@ static void aplicar(void) {
       aberto = 0;
       pagina = 0;
       break;
+    case OP_OCULTAR_CONTINUAR: {
+      // Casa (2026-12-14): copies first, cat_tirar_continuar shifts the block `ci` points into.
+      char imdb[sizeof ci->imdb], tit[sizeof ci->titulo];
+      snprintf(imdb, sizeof imdb, "%s", ci->imdb);
+      snprintf(tit, sizeof tit, "%s", ci->titulo);
+      prog_ocultar_continuar(imdb);   // on disk, this profile; no record and no account is touched
+      cat_tirar_continuar(imdb);      // the card leaves in this frame
+      printf("[cw] oculto da fileira, progresso mantido: %s\n", imdb);
+      { IlhaAcao a;
+        memset(&a, 0, sizeof a);
+        a.icone = "aj_eye-off"; a.frase = i18n("Oculto da fileira. Volta quando você assistir de novo.");
+        a.titulo = tit;
+        a.tipo = ILHA_INFO;
+        ilhaacao_feita(&a); }
+      aberto = 0;
+      pagina = 0;
+      break;
+    }
     case OP_TIRAR_CONTINUAR: {
       // COPIA ANTES: `ci` aponta para dentro do bloco do catalogo, e
       // desc_tirar_continuar desloca esse bloco (o item seguinte ocupa o
@@ -2091,7 +2114,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     if (grande && hAlvo < cartazRect.h * 1.22f) hAlvo = cartazRect.h * 1.22f;
     if (hAlvo < cartazRect.h) hAlvo = cartazRect.h;   // do tamanho do conteudo
     if (infoH < 1.0f || ajustes_animacoes_reduzidas()) infoH = hAlvo;
-    else infoH += (hAlvo - infoH) * 0.22f;
+    else { static unsigned ult; infoH = anim_mola(infoH, hAlvo, anim_dt(&ult, SDL_GetTicks()), 15.0f); }
     ctxinfo_cartao_geo_w(&cartazRect, wCart, infoH, CTX_W, &cg);
     x = cg.menuX; y = cg.cartao.y; grupoH = cg.cartao.h;
   } else
@@ -2104,7 +2127,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
       if (hAlvo < alt) hAlvo = alt;          // nunca mais baixa que o menu
       // A altura anda com o que chega (notas, sinopse), sem pular.
       if (infoH < 1.0f || ajustes_animacoes_reduzidas()) infoH = hAlvo;
-      else infoH += (hAlvo - infoH) * 0.22f;
+      else { static unsigned ult; infoH = anim_mola(infoH, hAlvo, anim_dt(&ult, SDL_GetTicks()), 15.0f); }
       if (infoH > grupoH) grupoH = infoH;
       if (!(temCartaz && !doPainel)) y = (NV_TELA_H - grupoH) * 0.5f;
     }
@@ -2237,6 +2260,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
       case OP_ASSISTIDO: icone = historicoDe(ci) == 1
                                  ? "aj_eye-off" : "aj_eye"; break;
       case OP_TIRAR_CONTINUAR: icone = "aj_x"; break;
+      case OP_OCULTAR_CONTINUAR: icone = "aj_minus"; break;
       case OP_DISPENSAR:  icone = "aj_x"; break;
       case OP_RECOMENDAR: icone = "aj_users"; break;
       case OP_DETALHES:   icone = "aj_info"; break;

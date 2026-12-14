@@ -126,6 +126,11 @@ int  cwo_conta_a_seguir(const char *id);
 void cwo_ajustados_definir(const char *const *ids, int n);
 // A season rollover of the decoration (S3E10 does not exist, becomes S4E1) changes the id.
 void cwo_conta_trocar(const char *velho, const char *novo);
+// Casa (2026-12-13): the guide ANSWERED and this series (id without episode) has no next episode.
+// Told apart from a lookup that failed on the network, so that only a real answer is remembered.
+// cwo_conta_definir clears it.
+void cwo_conta_fim_marcar(const char *serie);
+int  cwo_conta_fim(const char *serie);
 
 // An "a seguir" that ROLLED OVER TO A NEW SEASON only gets in when the release has already
 // passed or is within 7 days; without a date it does not get in. shouldShowNextUpEpisodeForContinue

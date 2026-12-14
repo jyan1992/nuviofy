@@ -460,7 +460,7 @@ int main(void) {
   assert(gpun_fosco_vetado());
   assert(definirValorDireto(AJ_VIDRO_FOSCO, 2));
   assert(!gpun_fosco_vetado());
-  // Player format: factory default, what the OSD always was (marks in the top corner); local (the web does not have it).
+  // Player format: hidden by factory default (Casa, 2026-12-13); local (the web does not have it).
   assert(AJ_PLR_FORMATO > AJ_LOG_REDE && AJ_PAUSA_COMENTARIOS == AJ_PLR_FORMATO + 1 && AJ_PLR_FORMATO_POS == AJ_PAUSA_ELENCO + 1 && AJ_N > AJ_PLR_FORMATO_POS);
   assert(valor[AJ_PLR_FORMATO_POS] == PLR_POS_CANTO && ajustes_plr_formato_pos() == PLR_POS_CANTO);
   assert(!strcmp(CHAVE[AJ_PLR_FORMATO_POS], "plrFormatoPosLocal") && somenteDesteAparelho(AJ_PLR_FORMATO_POS));
@@ -468,8 +468,8 @@ int main(void) {
   valor[AJ_PLR_FORMATO] = PLR_FMT_OFF; assert(inativa(AJ_PLR_FORMATO_POS));
   valor[AJ_PLR_FORMATO] = PLR_FMT_MARCAS; assert(!inativa(AJ_PLR_FORMATO_POS));
   valor[AJ_PLR_FORMATO_POS] = PLR_POS_CANTO;
-  assert(valor[AJ_PLR_FORMATO] == PLR_FMT_MARCAS && ajustes_plr_formato() == PLR_FMT_MARCAS);
-  assert(!strcmp(CHAVE[AJ_PLR_FORMATO], "plrFormatoLocal") && somenteDesteAparelho(AJ_PLR_FORMATO));
+  assert(valorPadrao[AJ_PLR_FORMATO] == PLR_FMT_OFF && ajustes_plr_formato() == PLR_FMT_MARCAS);
+  assert(!strcmp(CHAVE[AJ_PLR_FORMATO], "plrFormatoEstiloLocal") && somenteDesteAparelho(AJ_PLR_FORMATO));
   valor[AJ_PLR_FORMATO] = 99; assert(ajustes_plr_formato() == PLR_FMT_MARCAS);   // valor fora da lista: as marcas
   valor[AJ_PLR_FORMATO] = PLR_FMT_MARCAS;
   // The audio codec appears by factory default; the line disappears with the row turned off.

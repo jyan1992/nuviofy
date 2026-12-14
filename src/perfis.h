@@ -101,6 +101,8 @@ void perfis_carregar_ativo(void);
 // dismissing with Back, it returns 0 for the rest of the run, so going back to the home never
 // reopens the question.
 int  perfis_precisa_escolher(void);
+// Casa (2026-12-14): opt-in of this TV. Never confirms a PIN and never closes an explicit "Switch profile".
+void perfis_lembrar_ultimo_configurar(int ligado);
 
 // The SAME condition, WITHOUT the session flag: 1 when the current list offers no choice at all
 // (zero profiles, or only one that is unlocked).

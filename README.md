@@ -23,11 +23,6 @@
 <h2 align="center"><code>8405413</code></h2>
 <p align="center">It always downloads the latest version.</p>
 
-<p align="center">
-  <a href="https://ko-fi.com/nuviofy"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Nuviofy on Ko-fi" height="36"></a><br>
-  <sub>Nuviofy is free and always will be. A donation is never required: it is just extra help, if you can and feel like it.</sub>
-</p>
-
 <p align="center"><img src="docs/img/top10.gif" width="720" alt="Moving along the Top 10 row: the focused poster opens into a wide card and the background follows"></p>
 
 <p align="center">
@@ -141,10 +136,6 @@ NUVIO_APK_LITE=1 NUVIO_RUST_MKVCORE=0 tools/android.sh --debug-only   # APKs in 
 This gives you a debug build, which installs next to the released app and does not update itself. For a release build, sign it with your own keystore: set `NUVIO_KEYSTORE`, `NUVIO_KEYSTORE_PASS`, `NUVIO_KEY_ALIAS` and `NUVIO_KEY_PASS`, then use `--release-only`.
 
 Keys are read from a local properties file and are not in the repository. Without a key, the feature that needs it is not available: Trakt and Simkl sign-in, for example, need your own client ids. Never commit that file. The sources for other TV platforms are still here, but Nuviofy is built and tested only for Android.
-
-## Support the project
-
-Nuviofy is free and will stay free: no paid features, and nobody will ever ask you for a mandatory payment. If you enjoy it and want to help with the development costs, you can leave a donation on [Ko-fi](https://ko-fi.com/nuviofy). It is only extra help, if you have the chance.
 
 ## Credits
 

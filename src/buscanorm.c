@@ -110,3 +110,77 @@ size_t busca_apagar_ultimo(char *s, size_t n) {
   s[n] = 0;
   return n;
 }
+
+// Casa (2026-12-14): see buscanorm.h.
+static int bnLetra(unsigned char c) {
+  return c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z');
+}
+int busca_pontuar(const char *titulo, const char *alvo) {
+  static const char *const ARTIGO[] = { "the ", "a ", "an ", "il ", "lo ", "la ", "le ", "gli ", "i ",
+    "el ", "los ", "las ", "les ", "un ", "une ", "o ", "os ", "as ", "der ", "die ", "das ", NULL };
+  size_t n, i;
+  const char *p;
+  int a;
+  if (!titulo || !alvo || !alvo[0]) return 0;
+  while (*titulo == ' ') titulo++;
+  while (*alvo == ' ') alvo++;
+  n = strlen(alvo);
+  while (n > 0 && alvo[n - 1] == ' ') n--;
+  if (!n) return 0;
+  for (a = -1; a < 0 || ARTIGO[a]; a++) {
+    const char *t = titulo;
+    size_t tn;
+    if (a >= 0) {
+      size_t an = strlen(ARTIGO[a]);
+      if (strncmp(titulo, ARTIGO[a], an)) continue;
+      t = titulo + an;
+    }
+    tn = strlen(t);
+    while (tn > 0 && t[tn - 1] == ' ') tn--;
+    if (tn == n && !strncmp(t, alvo, n)) return 5;
+  }
+  if (!strncmp(titulo, alvo, n)) return bnLetra((unsigned char)titulo[n]) ? 3 : 4;
+  for (p = titulo, i = 0; p[i]; i++)
+    if (!strncmp(p + i, alvo, n)) {
+      if (i > 0 && !bnLetra((unsigned char)p[i - 1])) return 2;
+    }
+  return strstr(titulo, alvo) ? 1 : 0;
+}
+
+// Casa (2026-12-14): see buscanorm.h.
+int busca_ano(const char *meta) {
+  const char *p = meta;
+  if (!p) return 0;
+  while (*p) {
+    if (*p >= '0' && *p <= '9') {
+      int n = 0, v = 0;
+      while (p[n] >= '0' && p[n] <= '9') { if (n < 5) v = v * 10 + (p[n] - '0'); n++; }
+      if (n == 4 && v >= 1880 && v <= 2100) return v;
+      p += n;
+    } else p++;
+  }
+  return 0;
+}
+
+// 1 = film, 2 = series or anime, 0 = anything else (unknown, channel...).
+static int bnClasse(const char *tipo) {
+  if (!tipo) return 0;
+  if (!strcmp(tipo, "movie")) return 1;
+  if (!strcmp(tipo, "series") || !strcmp(tipo, "anime")) return 2;
+  return 0;
+}
+
+int busca_mesma_obra(const char *idA, const char *tipoA, long tmdbA, const char *tituloA, int anoA,
+                     const char *idB, const char *tipoB, long tmdbB, const char *tituloB, int anoB) {
+  int ca = bnClasse(tipoA), cb = bnClasse(tipoB);
+  if (!idA) idA = "";
+  if (!idB) idB = "";
+  if (ca != cb) return 0;
+  if (idA[0] && !strcmp(idA, idB)) return 1;
+  if (!ca) return 0;
+  if (tmdbA > 0 && tmdbB > 0) return tmdbA == tmdbB;
+  if (idA[0] == 't' && idA[1] == 't' && idB[0] == 't' && idB[1] == 't') return 0;
+  if (anoA <= 0 || anoA != anoB) return 0;
+  if (!tituloA || !tituloB || !tituloA[0]) return 0;
+  return !strcmp(tituloA, tituloB);
+}

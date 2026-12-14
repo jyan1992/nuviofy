@@ -23,6 +23,8 @@ void player_abrir(int indiceCatalogo, const char *url);
 void player_morph_de(GfxRect logo, GfxRect play);
 void player_definir_episodio(int temporada, int episodio);
 void player_do_inicio(void);
+// Casa (2026-12-14): one playful loading line, translated, never the same twice in a row.
+const char *player_frase_carga(void);
 // 1 after player_do_inicio in this opening ("From the start"): no saved point.
 int  player_sem_retomada(void);
 // The file playing is much shorter than the title (the duration warning saw it):

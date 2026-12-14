@@ -1572,6 +1572,9 @@ void atualizacao_desenhar(Uint32 agora) {
   if (ajustes_vidro()) {
     gfx_rect((GfxRect){ R.x - 20.0f, R.y - 6.0f, R.w + 40.0f, R.h + 40.0f }, 0, GFX_SOMBRA,
              1.0f, 0, 0, 0.5f, 0, 0, 0, 0.36f * a);
+    // Casa (2026-12-13): a dark base under the glass, as in the island: release notes are long text and
+    // the rows behind showed through them.
+    gfx_cor(R, raio, 0.055f, 0.057f, 0.068f, 0.96f * tr * a);
     gfx_vidro_material(R, raio, GFX_VIDRO_DENS + 0.10f * tr, a);   // + gfx_vidro_luz
   } else {
     gfx_rect((GfxRect){ R.x - 16.0f, R.y - 4.0f, R.w + 32.0f, R.h + 30.0f }, 0, GFX_SOMBRA,
@@ -1618,7 +1621,7 @@ void atualizacao_desenhar(Uint32 agora) {
 
   // TITLE 64/800, "Voce esta na" 26 at 60%, and the summary 24 at 72%.
   y = C.y + AT_PADY + 44.0f + 18.0f;
-  snprintf(buf, sizeof buf, i18n("Nuvio %s"), tagNova);
+  snprintf(buf, sizeof buf, "Nuviofy %s", tagNova);   // Casa (2026-12-13): a brand, nothing to translate
   { TxtLinha l = txt_linha(TXT_AJ_NUM64, buf, AT_TX, 255);
     txt_desenhar_alpha(l, x - 1.0f, y + (77.0f - (float)l.h) * 0.5f, ca); y += 77.0f; }
   // THE VARIANT ON THE CARD. Without this the person reads "Você está na 1.1.2" and goes to a page
@@ -1641,10 +1644,16 @@ void atualizacao_desenhar(Uint32 agora) {
   // FIXED FOOTER, from the bottom up: the height comes from the state (mockup).
   { float rodH, rodY, notTopo = y, vista;
     int notasOff = est == AT_PRONTO || est == AT_FALHOU;
+    float avisoH = 0.0f;
+#ifdef NV_ANDROID
+    if (apkPerm) avisoH = 52.0f;
+#endif
     if (est == AT_PRONTO) rodH = 26.0f + 30.0f + 22.0f + 72.0f + 40.0f;
     else if (est == AT_FALHOU) rodH = 26.0f + 30.0f + 22.0f + 67.0f + 40.0f;
     else if (est == AT_INSTALANDO) rodH = 26.0f + 30.0f + 22.0f + 36.0f + 14.0f + 36.0f + 40.0f;
-    else if (podeAgir()) rodH = 26.0f + 72.0f + 40.0f;
+    // Casa (2026-12-13): the "allow installing" line has its own slot in the footer; it used to be
+    // drawn over the notes. The buttons stay where they are, only the notes window is shorter.
+    else if (podeAgir()) rodH = 26.0f + avisoH + 72.0f + 40.0f;
     else rodH = 26.0f + 162.0f + 40.0f;
     rodY = C.y + C.h - rodH;
     vista = rodY - notTopo;
@@ -1727,7 +1736,7 @@ void atualizacao_desenhar(Uint32 agora) {
       yc = y + 30.0f + 22.0f + 36.0f;
       gfx_cor((GfxRect){ x, yc - 26.0f, 52.0f, 52.0f }, 0.5f, 0.298f, 0.765f, 0.541f, 0.18f * ca);
       gfx_icone((GfxRect){ x + 12.0f, yc - 14.0f, 28.0f, 28.0f }, "aj_check", 0.298f, 0.765f, 0.541f, ca);
-      { TxtLinha l = txt_linha(TXT_G30B, soEncenada ? i18n("Pronto. Reinicie o Nuvio para usar a versão nova.")
+      { TxtLinha l = txt_linha(TXT_G30B, soEncenada ? i18n("Pronto. Reinicie o Nuviofy para usar a versão nova.")
                                                      : i18n("Atualizado. Feche e abra o app para usar."), AT_TX, 255);
         txt_desenhar_alpha(l, x + 52.0f + 22.0f, yc - (float)l.h * 0.5f, ca); }
       if (soEncenada) {
@@ -1780,11 +1789,11 @@ void atualizacao_desenhar(Uint32 agora) {
         if (mais) dicas(xd, yc, k2, r2, 2, ca); else dicas(xd, yc, k2 + 1, r2 + 1, 1, ca); }
     } else if (podeAgir()) {
       // DISPONIVEL: "Atualizar agora" (primario, 72) e "Depois" (64).
-      float yc = y + 36.0f, bx = x;
+      float yc = y + avisoH + 36.0f, bx = x;
 #ifdef NV_ANDROID
       if (apkPerm) {
-        TxtLinha l = txt_linha(TXT_DET_SIN, i18n("Permita instalar apps do Nuvio e tente de novo"), AT_TX, 255);
-        txt_desenhar_alpha(l, x, rodY - 12.0f - (float)l.h, ca * 0.80f);
+        TxtLinha l = txt_linha(TXT_DET_SIN, i18n("Permita instalar apps do Nuviofy e tente de novo"), AT_TX, 255);
+        txt_desenhar_alpha(l, x, y + (32.0f - (float)l.h) * 0.5f, ca * 0.80f);
       }
 #endif
       // Only once settled: shape in place (the spring goes past 1) and the whole text.

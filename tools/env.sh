@@ -55,6 +55,9 @@ REC=$(valor NUVIO_REC_URL)
 # "indisponivel" e nada fala com o Discord. E so o client id: o app do Discord
 # e Public Client, sem segredo no binario.
 DSC=$(valor DISCORD_CLIENT_ID)
+# Casa (2026-12-14): WeTrakr (wetrakr.c). Only the client id: the app signs in with PKCE, no secret in the binary.
+# Empty = the line in Settings says "unavailable" and nothing talks to WeTrakr. Android only (--env-file).
+WTK=$(valor WETRAKR_CLIENT_ID)
 # A versao do app sai do appinfo.json — FONTE UNICA. Ela ja vivia em tres
 # lugares (appinfo.json, tizen-config.xml e um #define em ajustes.c) e o
 # terceiro ficou parado em 1.0.44 por nove releases: a tela de Ajustes mentia
@@ -117,6 +120,7 @@ if [ "$1" = "--env-file" ]; then
     printf 'NV_SEEKR_API_KEY=%s\n' "$SKR"
     printf 'NV_REC_URL=%s\n' "$REC"
     printf 'NV_DISCORD_CLIENT_ID=%s\n' "$DSC"
+    printf 'NV_WETRAKR_CLIENT_ID=%s\n' "$WTK"
     printf 'NV_VERSAO=%s\n' "$VER"
   } > "$2"
   chmod 600 "$2"

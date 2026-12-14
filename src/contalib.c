@@ -548,6 +548,20 @@ int contalib_sementes_de(const ContaVisto *v, int n, ContaSemente *saida, int ma
   return nS;
 }
 
+int contalib_visto_supera(const char *id, int temporada, int episodio, long long ms, int doMaisAlto) {
+  int i, sim = 0;
+  if (!id || !id[0]) return 0;
+  pthread_mutex_lock(&vistosTrava);
+  for (i = 0; vistos && i < nVistos && !sim; i++) {
+    const ContaVisto *v = &vistos[i];
+    if (v->temporada <= 0 || v->episodio <= 0 || v->vistoMs <= ms || strcmp(v->id, id)) continue;
+    sim = !doMaisAlto || v->temporada > temporada ||
+          (v->temporada == temporada && v->episodio >= episodio);
+  }
+  pthread_mutex_unlock(&vistosTrava);
+  return sim;
+}
+
 int contalib_sementes_a_seguir(ContaSemente *saida, int max, int doMaisAlto) {
   int n;
   pthread_mutex_lock(&vistosTrava);

@@ -26,6 +26,14 @@ static inline float anim_mola(float atual, float alvo, float dt, float rigidez) 
   if (anim_politica_reduzida) return alvo;
   return atual + (alvo - atual) * (1.0f - expf(-rigidez * dt));
 }
+// Casa (2026-12-14): the dt for a spring that lives in a draw function, which receives none.
+// Steps of "x += d * 0.2f" per frame ran at half speed when the TV fell to 30 fps. After a
+// pause (the panel was closed) it counts as one ordinary frame.
+static inline float anim_dt(unsigned *ultimo, unsigned agora) {
+  unsigned d = agora - *ultimo;
+  *ultimo = agora;
+  return d > 100u ? 1.0f / 60.0f : (float)d / 1000.0f;
+}
 static inline float anim_clamp(float v, float lo, float hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }

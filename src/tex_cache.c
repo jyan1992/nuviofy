@@ -2753,6 +2753,42 @@ static SDL_Surface *gifFotoArquivo(const char *caminho, int limite, int *ow, int
 }
 #endif
 
+// Casa (2026-12-14): BLACK BARS BAKED INTO A 16:9 STILL ARE CUT OFF HERE (owner: the Minerva card "looks smaller"
+// than its neighbours in Continue watching). Some episode stills are a cinema frame saved inside a 16:9 image; the
+// card then shows two black bands and the art reads as a different format. With the bands gone the texture simply
+// is wider, and every screen that draws it (card, episode list, hero) fills its frame through the normal cover
+// crop. Only when it is unmistakable: a 16:9 image, a band of near-black rows at the top AND at the bottom, of the
+// same height, each between 3% and 20% of the image. A dark scene has no reason to be symmetric to the row.
+static int linhaPreta(const SDL_Surface *s, int y) {
+  const Uint8 *p = (const Uint8 *)s->pixels + (size_t)y * (size_t)s->pitch;
+  int passo = s->w / 96 > 0 ? s->w / 96 : 1, x;
+  for (x = 0; x < s->w; x += passo) {
+    const Uint8 *q = p + (size_t)x * 4u;
+    if (q[0] > 22 || q[1] > 22 || q[2] > 22 || q[3] < 250) return 0;   // a transparent margin (logo) is not a bar
+  }
+  return 1;
+}
+static SDL_Surface *apararTarjas(SDL_Surface *s) {
+  int topo = 0, base = 0, teto, folga, y, nh;
+  SDL_Surface *n;
+  if (!s || !s->format || s->format->format != SDL_PIXELFORMAT_ABGR8888 || !s->pixels) return s;
+  if (s->w < 160 || s->h < 90 || s->w * 100 < s->h * 165 || s->w * 100 > s->h * 190) return s;
+  teto = s->h / 5;
+  while (topo <= teto && linhaPreta(s, topo)) topo++;
+  while (base <= teto && linhaPreta(s, s->h - 1 - base)) base++;
+  folga = s->h * 3 / 200 > 2 ? s->h * 3 / 200 : 2;
+  if (topo > teto || base > teto || topo * 100 < s->h * 3 || base * 100 < s->h * 3 || abs(topo - base) > folga) return s;
+  topo++; base++;                 // the soft edge of each band
+  nh = s->h - topo - base;
+  n = SDL_CreateRGBSurfaceWithFormat(0, s->w, nh, 32, SDL_PIXELFORMAT_ABGR8888);
+  if (!n) return s;
+  for (y = 0; y < nh; y++)
+    memcpy((Uint8 *)n->pixels + (size_t)y * (size_t)n->pitch,
+           (const Uint8 *)s->pixels + (size_t)(y + topo) * (size_t)s->pitch, (size_t)s->w * 4u);
+  SDL_FreeSurface(s);
+  return n;
+}
+
 /* Android fallbacks allocate the full source before resizing. Only allow
  * sources within the codec's pixel ceiling; unknown bounds fail closed.
  * Both paths run under threadDecode's existing 48 MiB reservation. */
@@ -2947,6 +2983,7 @@ static int threadDecode(void *arg) {
       }
       if (!conv && bruta) conv = SDL_ConvertSurfaceFormat(bruta, SDL_PIXELFORMAT_ABGR8888, 0);
       if (bruta) SDL_FreeSurface(bruta);
+      conv = apararTarjas(conv);   // Casa (2026-12-14): see apararTarjas
     }
 #ifdef __EMSCRIPTEN__
     // THE DISK CACHE FILE DIES HERE, on the Tizen target and only there.

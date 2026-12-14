@@ -264,6 +264,16 @@ static void cnPlayerExterno(int op) {   // where the video opens
   else ajc_icone(lado ? "aj_unlink" : "aj_cloud", 530, 238, 26, 0.85f);   // outside, the progress is not synced
   cnTextoC(textoValor(op), 13, 1, 530, 264, 0.9f);
 }
+// Casa (2026-12-14): a ball crossing the TV. Off, it advances in the uneven 3:2 steps of a 24 fps film on a
+// 60 Hz screen; on, it glides.
+static void cnTaxaFilme(int op) {
+  float k = ajcLig(op), f = ajc_fase(3.2f), t = f * 6, fr = t - (int)t;
+  float q = ((int)t + (fr < 0.6f ? 0 : 0.6f)) / 6;
+  float x = 90 + 460 * (q + (f - q) * k);
+  ajc_neutro(50, 110, 540, 120, 18, 1);
+  ajc_icone("aj_tv-minimal-play", 96, 170, 40, 0.5f);
+  ajc_bolinha(x, 170, 13, 1, 1, 1, 0.95f);
+}
 static void cnTunel(int op) {   // audio and video straight to the hardware, without stopping in the app
   float k = ajcLig(op), f = ajc_fase(2.6f);
   static const char *const I[3] = { "aj_download", "aj_play", "aj_tv-minimal-play" };
@@ -435,6 +445,7 @@ static int ajcNovaCasa(int op) {
     case AJ_PERFIL_INFANTIL: cnInfantil(op); return 1;
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: cnPlayerExterno(op); return 1;
     case AJ_TUNNELING: cnTunel(op); return 1;
+    case AJ_TAXA_FILME: cnTaxaFilme(op); return 1;
     case AJ_AMPLIACAO_ALGO: case AJ_AMPLIACAO_NITIDEZ: case AJ_AMPLIAR_UI: cnAmpliar(op); return 1;
     case AJ_SUAVIZAR_DEGRADES: cnBandas(op); return 1;
     case AJ_ARTE_TOM: cnTom(op); return 1;

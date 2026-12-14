@@ -143,9 +143,10 @@ int cwo_data_curta(long long estreiaMs, long long agoraMs, int idioma, int maius
 }
 
 // --- Account "up next" -------------------------------------------------------------
-// PROX_MAX_BUSCAS (24) is the cap of seeds per round; 32 leaves room.
-#define CWO_CONTA_MAX 32
+// CONTA_SEMENTES (64, descoberta.c) is the cap of seeds per round; 72 leaves room.
+#define CWO_CONTA_MAX 72
 static char conta[CWO_CONTA_MAX][40];
+static unsigned char contaFim[CWO_CONTA_MAX];
 static int nConta;
 static pthread_mutex_t contaTrava = PTHREAD_MUTEX_INITIALIZER;
 
@@ -153,6 +154,7 @@ void cwo_conta_definir(const char *const *ids, int n) {
   int i;
   pthread_mutex_lock(&contaTrava);
   nConta = 0;
+  memset(contaFim, 0, sizeof contaFim);
   for (i = 0; ids && i < n && nConta < CWO_CONTA_MAX; i++)
     if (ids[i] && ids[i][0]) snprintf(conta[nConta++], sizeof conta[0], "%s", ids[i]);
   pthread_mutex_unlock(&contaTrava);
@@ -190,6 +192,28 @@ void cwo_conta_trocar(const char *velho, const char *novo) {
   for (i = 0; i < nConta; i++)
     if (!strcmp(conta[i], velho)) { snprintf(conta[i], sizeof conta[0], "%s", novo); break; }
   pthread_mutex_unlock(&contaTrava);
+}
+
+static int contaDaSerie(const char *serie) {   // with contaTrava
+  size_t L = serie ? strlen(serie) : 0;
+  int i;
+  for (i = 0; L && i < nConta; i++)
+    if (!strncmp(conta[i], serie, L) && (conta[i][L] == ':' || !conta[i][L])) return i;
+  return -1;
+}
+void cwo_conta_fim_marcar(const char *serie) {
+  int i;
+  pthread_mutex_lock(&contaTrava);
+  if ((i = contaDaSerie(serie)) >= 0) contaFim[i] = 1;
+  pthread_mutex_unlock(&contaTrava);
+}
+int cwo_conta_fim(const char *serie) {
+  int i, fim;
+  pthread_mutex_lock(&contaTrava);
+  i = contaDaSerie(serie);
+  fim = i >= 0 && contaFim[i];
+  pthread_mutex_unlock(&contaTrava);
+  return fim;
 }
 
 int cwo_virada_aceita(long long estreiaMs, long long agoraMs) {

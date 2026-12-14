@@ -86,6 +86,7 @@
 #include "traktauth.h"
 #include "simklauth.h"
 #include "floppy.h"
+#include "wetrakr.h"   // Casa (2026-12-14)
 #include "app.h"
 #include "registro.h"
 #include "desempenho.h"
@@ -1715,6 +1716,7 @@ int main(int argc, char **argv) {
   traktauth_carregar_perfil(perfis_ativo());
   simklauth_carregar_perfil(perfis_ativo());
   floppy_carregar_perfil(perfis_ativo());
+  wetrakr_carregar_perfil(perfis_ativo());   // Casa (2026-12-14)
   NV_ETAPA("app_iniciar");
   arranque_etapa("app_iniciar");
   if (!app_iniciar(dirArte)) return 1;

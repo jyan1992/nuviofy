@@ -82,6 +82,8 @@ static void avisarCascaAberto(int v) { (void)v; tex_pressao_reproducao(v); }
 #include "trakt.h"
 #include "simkl.h"
 #include "floppy.h"
+#include "mdbscrobble.h"   // Casa (2026-12-14)
+#include "wetrakr.h"       // Casa (2026-12-14)
 #include "traktscrobble.h"
 #include "perfisessao.h"
 extern int cat_episodios_finais(int, const char *) NV_PERFIL_OPCIONAL;
@@ -2855,6 +2857,10 @@ static void fecharSessao(int manter, int trocaFonte) {
       // and completes by percentage, so it skips a contradicted duration like Trakt.
       int floppyScr = trocaFonte || duracaoContradita ? SCR_NADA
                     : floppy_scrobble(SCR_EV_SAIU, id, ci->tmdb, ci->titulo, pos, durG, assistidoSeg, assistiu);
+      // Casa (2026-12-14): MDBList, same exit and same guards as Floppy.
+      if (!trocaFonte && !duracaoContradita) mdb_scrobble(SCR_EV_SAIU, id, pos, durG, assistidoSeg);
+      // Casa (2026-12-14): WeTrakr, same exit and same guards.
+      if (!trocaFonte && !duracaoContradita) wetrakr_scrobble(SCR_EV_SAIU, id, pos, durG, assistidoSeg);
       // "ASSISTIU" para os amigos, so quando CONCLUIU e so se ela ligou a
       // atividade (ou os "vistos recentemente" do perfil). Largar aos 8% nao
       // assistiu nada — e nao chega a lugar nenhum.
@@ -3064,6 +3070,8 @@ static void gravarProgressoParcial(int conta, const char *porque) {
     scrobbleTrakt(SCR_EV_PONTO, ci, sp, sd, assistidoSeg, 0);
     simkl_scrobble(SCR_EV_PONTO, id, sp, sd, assistidoSeg, 0);
     floppy_scrobble(SCR_EV_PONTO, id, ci->tmdb, ci->titulo, sp, sd, assistidoSeg, 0);
+    mdb_scrobble(SCR_EV_PONTO, id, sp, sd, assistidoSeg);   // Casa (2026-12-14)
+    wetrakr_scrobble(SCR_EV_PONTO, id, sp, sd, assistidoSeg);   // Casa (2026-12-14)
     parcialConta = 0;
   }
   parcialPos = posSeg;
@@ -4298,7 +4306,7 @@ static void vooPasso(Uint32 agora) {
       printf("[seek] failed: TV refused the seek to %.1f %d times, staying at %.1f\n", vooAlvo,
              NV_SEEK_MAX + 1, video_pos());
       fflush(stdout);
-      player_toast_ex("Seek failed", 3500u, "pl_triangle-alert", 1);
+      player_toast_ex(i18n("Não foi possível mudar de posição"), 3500u, "pl_triangle-alert", 1);
       vooAtivo = 0; vooRetryEm = 0;
       return;
     }
@@ -4315,7 +4323,7 @@ static void vooPasso(Uint32 agora) {
     if (vooDecorrido(agora, vooDesde) > VOO_PRAZO_MS) {
       printf("[seek] gave up waiting: no confirmation in %u ms, staying at %.1f\n", VOO_PRAZO_MS, video_pos());
       fflush(stdout);
-      player_toast_ex("Seek failed", 3500u, "pl_triangle-alert", 1);
+      player_toast_ex(i18n("Não foi possível mudar de posição"), 3500u, "pl_triangle-alert", 1);
       vooAtivo = 0;
     }
     return;
@@ -5238,7 +5246,9 @@ void player_atualizar(float dt, Uint32 agora) {
           partesVirt(&sp, &sd, NULL);
           scrobbleTrakt(SCR_EV_TOCANDO, cs, sp, sd, assistidoSeg, 0);
           simkl_scrobble(SCR_EV_TOCANDO, id, sp, sd, assistidoSeg, 0);
-          floppy_scrobble(SCR_EV_TOCANDO, id, cs->tmdb, cs->titulo, sp, sd, assistidoSeg, 0); }
+          floppy_scrobble(SCR_EV_TOCANDO, id, cs->tmdb, cs->titulo, sp, sd, assistidoSeg, 0);
+          mdb_scrobble(SCR_EV_TOCANDO, id, sp, sd, assistidoSeg);   // Casa (2026-12-14)
+          wetrakr_scrobble(SCR_EV_TOCANDO, id, sp, sd, assistidoSeg); }   // Casa (2026-12-14)
         wsTocando();
       }
       parcialRelogio += dt;
@@ -5261,7 +5271,9 @@ void player_atualizar(float dt, Uint32 agora) {
           partesVirt(&sp, &sd, NULL);
           scrobbleTrakt(SCR_EV_PAUSOU, cs, sp, sd, assistidoSeg, 0);
           simkl_scrobble(SCR_EV_PAUSOU, id, sp, sd, assistidoSeg, 0);
-          floppy_scrobble(SCR_EV_PAUSOU, id, cs->tmdb, cs->titulo, sp, sd, assistidoSeg, 0); }
+          floppy_scrobble(SCR_EV_PAUSOU, id, cs->tmdb, cs->titulo, sp, sd, assistidoSeg, 0);
+          mdb_scrobble(SCR_EV_PAUSOU, id, sp, sd, assistidoSeg);   // Casa (2026-12-14)
+          wetrakr_scrobble(SCR_EV_PAUSOU, id, sp, sd, assistidoSeg); }   // Casa (2026-12-14)
         if (!saindo) wsPausou();
         parcialPausa = 1;
       }
@@ -5661,6 +5673,7 @@ static const char *iconeBotao(int i) {
   }
 }
 // Casa: os icones do estilo Netflix (Material, cheios; tools/icones-netflix.sh).
+#define PLR_ROT_TINTA 20   // ink of the label on the white pill
 static const char *iconeBotaoNetflix(int i) {
   switch (i) {
     case PLR_PLAY:      return tocando ? "nf_pause" : "nf_play";
@@ -5929,7 +5942,13 @@ static void desenharLegendaPrincipal(float *topoPilha){
     return;
   }
   // PGS decodificado pelo app (mkvass): so ha quadros quando a faixa e de imagem.
-  if (overlay && imgsub_desenhar(legsync_posicao(posLegenda()) + legsync_offset_ms(legEstilo.atrasoMs) / 1000.0,
+  // Casa (14/12/2026): on Android the player itself hands the pictures over, outside the overlay.
+#ifdef NV_ANDROID
+  int imagens = 1;
+#else
+  int imagens = overlay;
+#endif
+  if (imagens && imgsub_desenhar(legsync_posicao(posLegenda()) + legsync_offset_ms(legEstilo.atrasoMs) / 1000.0,
         bitmapArea.x, bitmapArea.y, bitmapArea.w, bitmapArea.h, bitmapAlpha)) return;
   /* Authored ASS keeps its styles until the corresponding user setting
    * changes. Size remains proportional; opacity and delay apply globally. */
@@ -6292,8 +6311,54 @@ static const char *const FRASE[] = {
   "Procurando o filme em Marte…", "Acordando os servidores…", "Fazendo a pipoca…",
   "Desenrolando o rolo do filme…", "Pedindo silêncio na sala…", "Negociando com os satélites…",
   "Apagando as luzes…", "Tirando a poeira dos pixels…", "Convencendo o Wi-Fi…",
-  "Atravessando a galáxia…", "Ajeitando as almofadas do sofá…" };
+  "Atravessando a galáxia…", "Ajeitando as almofadas do sofá…",
+  // Casa (2026-12-14): the owner kept seeing the same ten lines; many more, drawn without
+  // repetition (fraseDaVez below). Keep every translation under ~28 characters: the line
+  // has 384 px and a longer one would be cut.
+  "Subornando o projecionista…", "Achando o controle no sofá…", "Espantando os spoilers…", "Calando o vizinho…",
+  "Alinhando as estrelas…", "Aquecendo o projetor…", "Contando os pixels…", "Chamando o dublê…",
+  "Guardando seu lugar…", "Luz, câmera, quase ação…", "Rebobinando a fita…", "Perguntando o caminho…",
+  "Limpando a tela…", "Acordando o diretor…", "Silenciando os celulares…", "Dando corda nos bytes…",
+  "Pulando os comerciais…", "Ensaiando a primeira cena…", "Empurrando o sinal…", "Dividindo o cobertor…",
+  "Adulando o roteador…", "Afinando a trilha sonora…", "Soprando o cartucho…", "Enchendo os copos…",
+  "Dobrando o espaço-tempo…", "Silêncio no set…", "Batendo a claquete…", "Alimentando os hamsters…",
+  "Escondendo o final…", "Vindo de bicicleta…", "Quase lá, fique no sofá…", "Estourando mais pipoca…" };
 enum { NFRASE = (int)(sizeof FRASE / sizeof FRASE[0]) };
+// Casa (2026-12-14): the lines used to start at a clock-derived index and run in table order,
+// so the same few came back at every opening. Now the table is shuffled once per run and a
+// shared cursor walks it: a line only returns after all the others were shown. `quem` is the
+// caller (0 = opening card, 1 = cinema screen), `desde` its opening instant, `dt` the time in it.
+static const char *fraseDaVez(int quem, Uint32 desde, Uint32 dt) {
+  static int ordem[NFRASE], pronto, cursor;
+  static struct { Uint32 desde; int base, max, vivo; } q[3];
+  int passo = (int)(dt / 2800u);
+  if (!pronto) {
+    Uint32 x = SDL_GetTicks() ^ (Uint32)time(NULL) ^ 0x9e3779b9u;
+    for (int i = 0; i < NFRASE; i++) ordem[i] = i;
+    for (int i = NFRASE - 1; i > 0; i--) {
+      int j, t;
+      x = x * 1664525u + 1013904223u;
+      j = (int)((x >> 8) % (Uint32)(i + 1));
+      t = ordem[i]; ordem[i] = ordem[j]; ordem[j] = t;
+    }
+    pronto = 1;
+  }
+  quem = quem < 0 ? 0 : quem > 2 ? 2 : quem;
+  if (!q[quem].vivo || q[quem].desde != desde) {
+    q[quem].vivo = 1; q[quem].desde = desde; q[quem].base = cursor; q[quem].max = -1;
+  }
+  if (passo > q[quem].max) {
+    q[quem].max = passo;
+    if (q[quem].base + passo + 1 > cursor) cursor = q[quem].base + passo + 1;
+  }
+  return FRASE[ordem[(unsigned)(q[quem].base + passo) % NFRASE]];
+}
+// Casa (2026-12-14): the Home loading bubble (ilha_saudar) says one of these same lines, the next one
+// of the shuffled table, so it does not repeat what the player has just shown. Already translated.
+const char *player_frase_carga(void) {
+  static Uint32 n;
+  return i18n(fraseDaVez(2, ++n, 0));
+}
 
 static void corpoCarregando(GfxRect r, float a, void *u) {
   float x = r.x + 18.0f, w = r.w - 36.0f, y = r.y + 22.0f;
@@ -6320,7 +6385,7 @@ static void corpoCarregando(GfxRect r, float a, void *u) {
     float fa = 1.0f;
     if (!ajustes_animacoes_reduzidas() && abrindoDesde) {
       Uint32 dt = agora - abrindoDesde, ms = dt % 2800u;
-      f = FRASE[(abrindoDesde / 7u + dt / 2800u) % NFRASE];
+      f = fraseDaVez(0, abrindoDesde, dt);
       fa = ms < 250u ? ms / 250.0f : ms > 2550u ? (2800u - ms) / 250.0f : 1.0f;
     }
     { TxtLinha l = txt_linha_corta(TXT_G26B, i18n(f), 243, 242, 239, 255, w - 260.0f);
@@ -6525,6 +6590,7 @@ static void corpoDurFonte(GfxRect r, float a, void *u) {
 }
 
 static void desenharOsd(Uint32 agora, float a, float ac, const CatItem *c);
+static int aquecerOsd(Uint32 agora, const CatItem *c);
 // O QUE FICA FORA DO FURO. Video em tela cheia com barras (Original, 2.39:1,
 // 4:3...): PRETO de verdade, (0,0,0,1). O Glass UI (5a058b6c) trocou o chapado
 // por #0B0C0E para todo caso, e na TCL (Android TV) as barras viraram cinza.
@@ -6770,7 +6836,7 @@ static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
   if (!abrecine_demorando(&cine, agora) && !reduz) {
     Uint32 dt = agora - cine.desde, ms = dt % 2800u;
     float fa = ms < 300u ? ms / 300.0f : ms > 2500u ? (2800u - ms) / 300.0f : 1.0f;
-    TxtLinha l = txt_linha_corta(TXT_G28R, i18n(FRASE[(cine.desde / 7u + dt / 2800u) % NFRASE]),
+    TxtLinha l = txt_linha_corta(TXT_G28R, i18n(fraseDaVez(1, cine.desde, dt)),
                                  243, 242, 239, 255, 1100.0f);
     txt_desenhar_alpha(l, canto ? tx : cx - l.w * 0.5f, y, 0.58f * v * entra * fa);
     y += (float)l.h + 12.0f;
@@ -7383,7 +7449,8 @@ void player_desenhar(Uint32 agora) {
     // e conteudo do filme. Desenha-la antes do retorno preserva ASS/SRT/VTT
     // durante a maior parte da reproducao, quando a barra nao esta na tela.
     desenharLegendaExterna();
-    desenharAcoesEpisodio(); return;
+    if (!aquecerOsd(agora, c)) desenharAcoesEpisodio();   // desenharOsd already draws them
+    return;
   }   // tocando limpo
 
   // OS VEUS DO GLASS UI (mockup aprovado em 03/10): so dois degrades, o de
@@ -7595,6 +7662,32 @@ static float fileiraFormato(Uint32 agora, float x, float y, float ac, int medir,
 #undef ENTRADA
   return H;
 }
+// Casa (2026-12-13): CONTROLS READY BEFORE THE FIRST PAUSE. Icons are decoded on a thread and text has a
+// budget per frame, so the first time the controls came up they appeared piece by piece. Once the picture
+// is on screen the whole block is drawn a few times at an opacity 8 bits round to zero: same sizes, same
+// colours, same textures, nothing visible. Every third frame, so playback start is not loaded.
+#define PLR_AQUECER_A   0.0019f
+#define PLR_AQUECER_VEZES 40
+static Uint32 aquecidoDe;      // inicioImagem this warm-up belongs to
+static int    aquecidoN;       // frames counted since then
+static int aquecerOsd(Uint32 agora, const CatItem *c) {
+  PlrAcao acoes[PLR_NBTNS];
+  int n, j;
+  if (!inicioImagem) return 0;
+  if (aquecidoDe != inicioImagem) { aquecidoDe = inicioImagem; aquecidoN = 0; }
+  if (aquecidoN >= PLR_AQUECER_VEZES * 3) return 0;
+  if (aquecidoN++ % 3) return 0;
+  desenharOsd(agora, PLR_AQUECER_A, PLR_AQUECER_A, c);
+  // What the block does not draw now and the pause needs at once: the other face of play and the labels.
+  if (ajustes_plr_estilo() == PLR_ESTILO_NETFLIX) {
+    gfx_icone((GfxRect){ 0, 0, 72.0f, 72.0f }, "nf_play", 1, 1, 1, PLR_AQUECER_A);
+    gfx_icone((GfxRect){ 0, 0, 72.0f, 72.0f }, "nf_pause", 1, 1, 1, PLR_AQUECER_A);
+    n = transporteAcoes(acoes);
+    for (j = 0; j < n; j++)
+      txt_linha(TXT_G21B, rotuloBotao(acoes[j].id), PLR_ROT_TINTA, PLR_ROT_TINTA, PLR_ROT_TINTA, 255);
+  }
+  return 1;
+}
 static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) {
   // O bloco inteiro desliza junto: titulo, barra e botoes sao UM objeto que
   // sobe, acompanhando o OSD (`anim`) e a abertura da tela (`entrada`, numa
@@ -7734,7 +7827,7 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       // aqui. O foco continua em PLR_PLAY (a ESQUERDA do primeiro botao chega
       // nele); com o foco o disco fica branco e o icone escuro.
       float acC = ac * fmaxf(cheio, 0.0f), acP = acC * (1.0f - carregaAnim);   // play gives way to the loading eclipse
-      if (acC > 0.01f) {
+      if (acC > 0.001f) {   // Casa (2026-12-13): low enough for aquecerOsd
         float mx = NV_VTELA_W * 0.5f, my = NV_VTELA_H * 0.5f, D = 128.0f, ic2 = 72.0f, lado = 76.0f;
         float fP = (!barraFoco && botao == PLR_PLAY) ? focoB[PLR_PLAY] : 0.0f;
         float kP = 1.0f - 0.92f * fP;
@@ -7783,7 +7876,6 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
         float f = habilitada ? focoB[i] : 0.0f, alpha = habilitada ? af : af * 0.35f;
         GfxRect r = { x, yRow, larg[j], bh };
         float k = 1.0f - 0.92f * f;   // white icon -> near black on the pill
-        int t = (int)(255.0f * k);
         if (f > 0.02f) gfx_cor(r, 0.5f, 1.0f, 1.0f, 1.0f, 0.95f * alpha * f);
         if (ponteiroNoPlayer() && af > 0.3f)
           ponteiro_alvo(r.x, r.y, r.w, r.h, habilitada ? ponteiroBotao : NULL,
@@ -7792,7 +7884,9 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
           gfx_icone((GfxRect){ ix, r.y + (bh - ic) * 0.5f, ic, ic }, iconeBotaoNetflix(i),
                     k, k, k, alpha * (0.9f + 0.1f * f));
           if (f > 0.05f) {
-            TxtLinha l = txt_linha(TXT_G21B, rotuloBotao(i), t, t, t, 255);
+            // One colour for the whole growth: the colour is part of the text cache key, and a gray that
+            // followed the spring rasterised the label again on every frame. It fades in anyway.
+            TxtLinha l = txt_linha(TXT_G21B, rotuloBotao(i), PLR_ROT_TINTA, PLR_ROT_TINTA, PLR_ROT_TINTA, 255);
             gfx_recorte(r.x, r.y, r.w, r.h);
             txt_desenhar_alpha(l, ix + ic + 12.0f, r.y + (bh - (float)l.h) * 0.5f, alpha * f);
             gfx_sem_recorte();
@@ -7865,26 +7959,29 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       if (cheio > 0.01f) {
         TxtEstilo estilo = transporteCurto ? TXT_G22M : TXT_ILHA_NOME;
         TxtLinha l2 = txt_linha(estilo, t2, 243, 242, 239, 128);
-        TxtLinha l1 = txt_linha(estilo, t1, 243, 242, 239, 235);
-        float xr = cx + cw - l2.w, y = cyTempo - (float)l1.h * 0.5f;
+        // Casa (2026-12-14): the running time in fixed cells, it trembled at every second.
+        float w1 = plrui_tempo_fixo(estilo, t1, 0, 0, 243, 242, 239, 0.0f);
+        float xr = cx + cw - l2.w, y = cyTempo - (float)l2.h * 0.5f;
         txt_desenhar_alpha(l2, xr, y, a * cheio);
-        txt_desenhar_alpha(l1, xr - 8.0f - l1.w, y, a * cheio);
+        plrui_tempo_fixo(estilo, t1, xr - 8.0f - w1, y, 243, 242, 239, a * cheio * 0.92f);
 #ifdef NV_TPK
-        if (vooAtivo && !scrubbing) plrui_anel(xr - 8.0f - l1.w - 24.0f, cyTempo, 24.0f, 0, agora, a * cheio);
+        if (vooAtivo && !scrubbing) plrui_anel(xr - 8.0f - w1 - 24.0f, cyTempo, 24.0f, 0, agora, a * cheio);
 #endif
       }
       if (cheio < 0.99f) {
         char r[32];
-        TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 243, 242, 239, 235), l2;
+        float w2;
         if (ajustes_seekr_ligado()) snprintf(r, sizeof r, "%s", d);
         else { char f[24]; plrui_tempo(f, sizeof f, duracaoSeg - posSeg); snprintf(r, sizeof r, "\xe2\x88\x92%s", f); }
-        l2 = txt_linha(TXT_ILHA_NOME, r, 243, 242, 239, 128);
-        txt_desenhar_alpha(l1, cx, yBarra + 32.0f, a * (1.0f - cheio));
+        { float w1 = plrui_tempo_fixo(TXT_ILHA_NOME, t1, cx, yBarra + 32.0f, 243, 242, 239, a * (1.0f - cheio) * 0.92f);
+          (void)w1;
 #ifdef NV_TPK
         if (vooAtivo && !scrubbing)
-          plrui_anel(cx + l1.w + 26.0f, yBarra + 32.0f + l1.h * 0.5f, 24.0f, 0, agora, a * (1.0f - cheio));
+          plrui_anel(cx + w1 + 26.0f, yBarra + 32.0f + txt_linha(TXT_ILHA_NOME, "0", 243, 242, 239, 255).h * 0.5f, 24.0f, 0, agora, a * (1.0f - cheio));
 #endif
-        txt_desenhar_alpha(l2, cx + cw - l2.w, yBarra + 32.0f, a * (1.0f - cheio));
+        }
+        w2 = plrui_tempo_fixo(TXT_ILHA_NOME, r, 0, 0, 243, 242, 239, 0.0f);
+        plrui_tempo_fixo(TXT_ILHA_NOME, r, cx + cw - w2, yBarra + 32.0f, 243, 242, 239, a * (1.0f - cheio) * 0.5f);
       }
     }
   }

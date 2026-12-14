@@ -975,7 +975,7 @@ static void desenharClima(void) {
     txt_desenhar_alpha(d, x0 + t.w + 28.0f, 168.0f + (t.h - d.h) * 0.6f, a); }
   if (c->carregando) {
     float pulso = ajustes_animacoes_reduzidas() ? 1.0f : 0.55f + 0.45f * sinf(tempo * 3.0f);
-    TxtLinha l = txt_linha(TXT_CAPTION2, i18n("Buscando mais títulos…"), 170, 176, 196, 255);
+    TxtLinha l = txt_linha_corta(TXT_CAPTION2, i18n("Buscando mais títulos…"), 170, 176, 196, 255, 520.0f);
     txt_desenhar_alpha(l, EX_DIR - l.w, 150.0f, pulso * a);
   }
   if (c->n == 0) {

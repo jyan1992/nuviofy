@@ -33,10 +33,11 @@
 #define PAUSAO_ESPERA_MS  4000u
 
 // GLASS UI (mockup approved on 03/10, frame "pausa"): the veil is a gradient from the LEFT (the .34 leaves the whole
-// screen), the title is the LOGO, the cast gets faces, and the bar is the SAME as the OSD (plrui_barra), at margin 96.
+// screen), the title is the LOGO, the cast gets faces, and the bar is the SAME as the OSD (plrui_barra), at the player margin.
 // The time goes to the island's pill, which says "Pausado". Everything is anchored to the base: the block ends 150 px
 // above it.
-#define PAUSAO_X          96.0f    // same indent as the player content (PLR_MARGEM)
+// Casa (2026-12-14): it said 96 while the player moved to 64, so the bar stepped 32 px when the panel came in.
+#define PAUSAO_X          NV_ILHA_MARGEM_D   // same indent as the player content (PLR_MARGEM)
 #define PAUSAO_BASE      150.0f    // margem inferior da ficha
 #define PAUSAO_LARG      900.0f    // largura da sinopse
 #define PAUSAO_LD_SIN     36.0f    // 23 px x 1,55
@@ -480,10 +481,11 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     snprintf(t2, sizeof t2, "/ %s", d);
     plrui_barra(PAUSAO_X, PAUSAO_BARRA_Y, NV_TELA_W - 2.0f * PAUSAO_X, cena->pos / cena->dur, 0.0f, 0, NULL, 0, a);
     { TxtLinha l2 = txt_linha(TXT_ILHA_NOME, t2, 243, 242, 239, 128);
-      TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 243, 242, 239, 235);
+      // Casa (2026-12-14): drawn like the OSD, or the time would step aside on pause.
+      float w1 = plrui_tempo_fixo(TXT_ILHA_NOME, t1, 0, 0, 243, 242, 239, 0.0f);
       float xr = NV_TELA_W - PAUSAO_X - l2.w;
       float timeY = telefoneui_ativo() ? PAUSAO_BARRA_Y - 52.0f : 938.0f;
       txt_desenhar_alpha(l2, xr, timeY, a);
-      txt_desenhar_alpha(l1, xr - 8.0f - l1.w, timeY, a); }
+      plrui_tempo_fixo(TXT_ILHA_NOME, t1, xr - 8.0f - w1, timeY, 243, 242, 239, a * 0.92f); }
   }
 }

@@ -122,6 +122,8 @@ int ajustes_animacoes_reduzidas_usuario(void);
 int ajustes_esmaecer(void);
 int ajustes_brilho_player(void);
 int ajustes_tunneling(void); // Android-only tunneled playback; default off.
+int ajustes_mdb_visto(void);  // Casa (2026-12-14): 1 = MDBList records what is watched
+int ajustes_taxa_filme(void); // Casa (2026-12-14): Android-only, 1 = match the video's rate even with a blank screen
 int ajustes_hdr_interface(void); // Experimental Android HDR output; default off.
 int ajustes_hdr_ui(void);   // #205: 1 = Automatico (padrao), 0 = Desligado
 // #202: -1 = ultimo modo usado (padrao); 0..7 = PlrAspecto aplicado ao abrir o video.
@@ -214,6 +216,7 @@ int ajustes_fonte_grupo(void);
 int ajustes_fonte_grupo_sessoes(void);
 // Reusar o ultimo link (fontevolta.h): 1 = ligado; e a validade em segundos.
 int ajustes_link_reusar(void);
+int ajustes_lembrar_perfil(void);   // Casa (2026-12-14): open the last unlocked profile at launch; default OFF
 int ajustes_log_rede(void);   // pagina de registro na rede local (logrede.h)
 unsigned ajustes_link_prazo_s(void);
 int ajustes_fonte_escopo(void);
@@ -411,6 +414,8 @@ void  ajustes_ui_ilha(GfxRect r, float raioPx, int modal);     // miolo, luz, so
 void  ajustes_ui_ilha_a(GfxRect r, float raioPx, int modal, float a);
 void  ajustes_ui_veu(void);                                    // veu dos modais
 float ajustes_ui_kicker(const char *s, float x, float y, float a);
+// Casa (2026-12-14): the same upper-case label at 19 bold (TXT_V2_KICK), for screens read from further away (Search).
+float ajustes_ui_kicker_grande(const char *s, float x, float y, float a);
 float ajustes_ui_meta(const char *k, const char *v, float x, float y, float w);
 float ajustes_ui_ef(const char *icone, const char *s, float x, float y, float w);
 float ajustes_ui_botao(const char *rot, const char *icone, float x, float y, int foco);
@@ -718,6 +723,7 @@ int   ajustes_meta_externo(void);            // preferExternalMetaAddonDetail
 // "Usar sempre o Cinemeta": 1 = a ficha e os episodios vem so do Cinemeta (como
 // antes); 0 (padrao) = catalogo primeiro, ver descoberta.c (metaCatalogo).
 int   ajustes_busca_nuvio(void);      // 0 = Primeiro (padrao), 1 = Por ultimo, 2 = Desligado (#311)
+int   ajustes_busca_estilo(void);     // Casa (2026-12-14): 0 = classic rows, 1 = unified grid with filters
 int   ajustes_busca_origem(void);     // 0 = sem "de <fonte>" nos grupos da busca (#311)
 int   ajustes_busca_cinemeta(void);   // 0 = Cinemeta fora da busca (#231)
 int   ajustes_meta_so_cinemeta(void);

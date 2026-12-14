@@ -69,6 +69,13 @@ int main(void) {
   assert(montarCanalStalker(job->id,job->url)==0&&!strcmp(publicada.provedor,"m3u"));
   assert(!strcmp(publicada.cabecalhos,m3uTesteCab));
   proxyAtivo=0;urlCanal(&publicada,url,sizeof url);assert(!strcmp(videoCabs,m3uTesteCab));free(job);
+  free(s); s = NULL;
+  // Casa (2026-12-14): a PHP add-on escapes the slashes; line breaks and spaces around the colon too.
+  assert(stream_extrair("{\"streams\":[{\"url\":\"https:\\/\\/cdn.example\\/canal.php?id=7\",\"behaviorHints\":{"
+    "\"proxyHeaders\":{\"request\":{\"Referer\" :\n \"https:\\/\\/site.example\\/\",\"X-A\":\"a\\\"b\","
+    "\"Origin\":\"https:\\/\\/site.example\"}}}}]}", "PHP", &s) == 1);
+  assert(!strcmp(s[0].url, "https://cdn.example/canal.php?id=7"));
+  assert(!strcmp(s[0].cabecalhos, "Referer: https://site.example/\nX-A: a\"b\nOrigin: https://site.example"));
   free(s);
   puts("PASS: guia -> stream_parse -> headers de cada pedido de video/proxy");
   return 0;

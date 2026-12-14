@@ -265,6 +265,10 @@ const char *desc_genero_pt(const char *g) {
     { "War",         "Guerra" },        { "Western",     "Faroeste" },
     { "Kids",        "Infantil" },      { "Soap",        "Novela" },
     { "Adult",       "Adulto" },
+    // Casa (2026-12-14): the TMDB and Trakt spellings of the same genres.
+    { "TV Movie",    "Filme para TV" },  { "tv-movie",    "Filme para TV" },
+    { "Talk",        "Talk show" },      { "Reality",     "Reality" },
+    { "science-fiction", "Ficção científica" }, { "Children", "Infantil" },
   };
   size_t i;
   if (!g || !*g) return "";
@@ -3017,6 +3021,39 @@ static void *fioCatalogo(void *u) {
 // The two only run under contTrava, one at a time.
 static ProgRegistro contRegs[PROG_MAX];
 
+// Casa (2026-12-13): THE PAUSED EPISODE THAT THE PERSON HAS ALREADY LEFT BEHIND. The loop below used to
+// skip the finished records and keep looking, so a series watched to the end came back through an OLD
+// paused episode of it (S1E1 at 40% with S2E6 finished two days later). Same rule as Nuvio
+// (shouldTreatAsActiveInProgressForNextUpSuppression): a later completion closes the paused episode;
+// with "next from the furthest episode" on, only a completion at or past it does.
+extern int contalib_visto_supera(const char *id, int temporada, int episodio, long long ms,
+                                 int doMaisAlto) __attribute__((weak));
+// Outside the IMDb ids (broadcaster catalogs) the numbering jumps around (S33E44, then S1E1) and there is
+// no guide to ask for the next one: the latest completion decides alone.
+static int episodioSuperado(const ProgRegistro *regs, int k, const char *id, int temporada,
+                            int episodio, long long ms, int alto) {
+  int j;
+  if (episodio <= 0) return 0;
+  if (!idbase_e_imdb(id)) alto = 0;
+  for (j = 0; j < k; j++) {   // prog_ler: newest first
+    const ProgRegistro *f = &regs[j];
+    if (f->temporada <= 0 || f->episodio <= 0 || f->durSeg <= 1.0 ||
+        f->lastWatchedMs <= ms ||
+        100.0 * f->posSeg / f->durSeg < ajustes_cw_concluido() ||
+        strcmp(f->contentId, id)) continue;
+    if (!alto || f->temporada > temporada ||
+        (f->temporada == temporada && f->episodio >= episodio)) return 1;
+  }
+  // Watched on the phone, or marked by hand: the account knows it and this TV has no record.
+  return contalib_visto_supera &&
+         contalib_visto_supera(id, temporada, episodio, ms, alto);
+}
+static int pausadoSuperado(const ProgRegistro *regs, int i) {
+  const ProgRegistro *r = &regs[i];
+  return episodioSuperado(regs, i, r->contentId, r->temporada, r->episodio, r->lastWatchedMs,
+                          ajustes_cw_do_episodio_mais_alto());
+}
+
 static int continuarLocal(CatItem *saida, int max) {
   ProgRegistro *regs = contRegs;
   int k, i, n = 0;
@@ -3029,6 +3066,7 @@ static int continuarLocal(CatItem *saida, int max) {
     if (r->durSeg < 60.0) continue;
     p = r->posSeg / r->durSeg;
     if (!prog_inicio_continuar(r, ajustes_cw_minimo()) || p * 100.0 >= ajustes_cw_concluido()) continue;
+    if (pausadoSuperado(regs, i)) continue;
     // A series with several recorded episodes enters ONCE, at the most recent one.
     for (j = 0; j < n; j++) {
       size_t L = idbase_len(saida[j].imdb);   // "kitsu:41370" inteiro, nao "kitsu"
@@ -3264,6 +3302,12 @@ static void ajustarASeguir(CatItem *it) {
 // Applies the limits of 1% to 90% to a REMOTE batch (Trakt or Simkl), and the crossing with the
 // newer local record. Compacts in place; returns how many remained. `aSeguir` says which items
 // are "a seguir" (they enter with 0%).
+//
+// Casa (2026-12-13): an item whose newest record here is FINISHED no longer stays as a card at 100%
+// waiting for a next episode that may not exist (a finished series never left the row). It goes out,
+// and its series is noted here: contaASeguir looks for the next episode, and only a real one enters.
+static char terminadosAqui[CONT_MAX][24];
+static int nTerminadosAqui;
 static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
                          int *fora) {
   int i, w, k = prog_ler(contRegs, PROG_MAX);
@@ -3290,7 +3334,13 @@ static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
         // From the end upward (>90%) it leaves, as before, because then it finished. Applies to Trakt
         // and Simkl (aSeguir).
         if (pct < 1 && aSeguir(v[i].imdb)) pct = 0;
-        else if (!emAndamento(pct)) { (*fora)++; continue; }
+        else if (!emAndamento(pct)) {
+          // Finished here: its next episode is looked up too (terminadosAqui).
+          if (pct >= ajustes_cw_concluido() && r.episodio > 0 && nTerminadosAqui < CONT_MAX)
+            snprintf(terminadosAqui[nTerminadosAqui++], sizeof terminadosAqui[0], "%s", r.contentId);
+          (*fora)++;
+          continue;
+        }
         v[i].progresso = pct;
       } }
     // THE REMOTE'S OLD EPISODE DOES NOT COME BACK ON TOP OF WHAT THIS TV SAW LATER.
@@ -3333,6 +3383,37 @@ static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
       }
     }
     if (!ajustes_cw_proximo() && !emAndamento(v[i].progresso)) { (*fora)++; continue; }
+    // Casa (2026-12-13): WHAT THE PERSON HAS ALREADY LEFT BEHIND, here too. Floppy suggests the next
+    // episode of every show marked as being watched, by its own diary: with the episodes seen before
+    // Floppy missing from it, White Lotus came back at S1E1 with three seasons watched. This TV and the
+    // account know better; their next episode, if there is one, comes in through contaASeguir. S1E1
+    // of a show never started is not something to continue either.
+    if (v[i].episodio > 0 && v[i].temporada >= 0) {
+      char id[24];
+      int prox = v[i].progresso == 0;
+      prog_content_id(id, sizeof id, v[i].imdb, NULL, NULL);
+      // A pause without a date cannot be told older than anything: it stays.
+      if (prox ? floppy_e_a_seguir(v[i].imdb) &&
+                 episodioSuperado(contRegs, k, id, v[i].temporada, v[i].episodio, 0, 1)
+               : v[i].retomadoMs > 0 &&
+                 episodioSuperado(contRegs, k, id, v[i].temporada, v[i].episodio, v[i].retomadoMs,
+                                  ajustes_cw_do_episodio_mais_alto())) {
+        // The right next one is asked from this TV's own completions, however old (sementesDaqui).
+        if (nTerminadosAqui < CONT_MAX)
+          snprintf(terminadosAqui[nTerminadosAqui++], sizeof terminadosAqui[0], "%s", id);
+        (*fora)++; continue;
+      }
+      if (prox && v[i].temporada == 1 && v[i].episodio == 1 && floppy_e_a_seguir(v[i].imdb)) {
+        (*fora)++; continue;
+      }
+    }
+    if (v[i].episodio > 0 && v[i].progresso >= ajustes_cw_concluido()) {
+      if (nTerminadosAqui < CONT_MAX)
+        prog_content_id(terminadosAqui[nTerminadosAqui++], sizeof terminadosAqui[0],
+                        v[i].imdb, NULL, NULL);
+      (*fora)++;
+      continue;
+    }
     // "A seguir" that goes past the person's unmark steps back (ajustarASeguir).
     if (v[i].progresso == 0 && v[i].temporada >= 0 && v[i].episodio > 0 &&
         aSeguir(v[i].imdb)) ajustarASeguir(&v[i]);
@@ -3367,24 +3448,127 @@ static void localizarContinuarPublicado(void);
 // items (shouldUseSupabaseWatchProgressSync) and when sync.c applies them. With one of them linked,
 // the "next up" already comes from it.
 #define CONTA_JANELA_MS (60LL * 24 * 3600 * 1000)
-static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
-  static ContaSemente sem[PROX_MAX_BUSCAS];
-  static const char *ids[PROX_MAX_BUSCAS];
-  static char idsTxt[PROX_MAX_BUSCAS][sizeof(((CatItem *)0)->imdb)];
+// Casa (2026-12-13): 64 and not PROX_MAX_BUSCAS (24). The series are looked up from the most recent one,
+// and a series that comes back after a year is far down that list: with 24 it was never checked, and
+// its new season never showed up. What has no next episode is remembered (cwNeg), so the extra
+// lookups are paid once every few hours and not at every rebuild.
+#define CONTA_SEMENTES 64
+
+// Casa (2026-12-13): "this series has no next episode", per suggested episode, on disk. Without it
+// every finished series asked the network again at each rebuild. 6 h, like the metadata on disk: that
+// is the longest a new episode takes to bring its series back.
+#define CWNEG_MAX 160
+#define CWNEG_S (6 * 3600)
+#define CWNEG_ARQ "cw-semprox.txt"
+static struct { char id[40]; long quando; } cwNeg[CWNEG_MAX];   // under contTrava, like the row
+static int nCwNeg, cwNegGiro, cwNegLido;
+static void cwNegLer(void) {
+  char *t, *p;
+  if (cwNegLido) return;
+  cwNegLido = 1;
+  t = dados_ler(CWNEG_ARQ);
+  for (p = t; p && *p && nCwNeg < CWNEG_MAX; ) {
+    if (sscanf(p, "%39s %ld", cwNeg[nCwNeg].id, &cwNeg[nCwNeg].quando) == 2) nCwNeg++;
+    p = strchr(p, '\n');
+    if (p) p++;
+  }
+  free(t);
+}
+static int cwNegSabe(const char *id) {
+  long agora = (long)time(NULL);
+  int i;
+  cwNegLer();
+  for (i = 0; i < nCwNeg; i++)
+    if (!strcmp(cwNeg[i].id, id))
+      return cwNeg[i].quando <= agora + 60 && agora - cwNeg[i].quando < CWNEG_S;
+  return 0;
+}
+static void cwNegMarcar(const char *id) {
+  int i;
+  for (i = 0; i < nCwNeg && strcmp(cwNeg[i].id, id); i++) {}
+  if (i == nCwNeg) {
+    if (nCwNeg < CWNEG_MAX) nCwNeg++;
+    else { i = cwNegGiro; cwNegGiro = (cwNegGiro + 1) % CWNEG_MAX; }
+  }
+  snprintf(cwNeg[i].id, sizeof cwNeg[i].id, "%s", id);
+  cwNeg[i].quando = (long)time(NULL);
+}
+static void cwNegGravar(void) {
+  char *t = malloc(CWNEG_MAX * 64);
+  size_t w = 0;
+  int i;
+  if (!t) return;
+  t[0] = 0;
+  for (i = 0; i < nCwNeg; i++)
+    w += (size_t)snprintf(t + w, CWNEG_MAX * 64 - w, "%s %ld\n", cwNeg[i].id, cwNeg[i].quando);
+  dados_gravar_leve(CWNEG_ARQ, t);
+  free(t);
+}
+
+// Casa (2026-12-13): the episodes finished ON THIS TV as seeds too. The account's list arrives with the
+// sync, some time after the player closes, and without an account it never arrives: the finished
+// series left the row and its next episode did not come in. `todas` 0: only the series
+// filtrarRemoto has just taken out. `desdeMs`: older records are the account's business.
+static int sementesDaqui(ContaSemente *sem, int n, int max, int todas, long long desdeMs) {
+  int alto = ajustes_cw_do_episodio_mais_alto();
+  int i, j, k = prog_ler(contRegs, PROG_MAX);
+  for (i = 0; i < k; i++) {
+    const ProgRegistro *r = &contRegs[i];
+    int pedida = 0;
+    if (r->temporada <= 0 || r->episodio <= 0 || r->durSeg <= 1.0 ||
+        100.0 * r->posSeg / r->durSeg < ajustes_cw_concluido() ||
+        !idbase_e_imdb(r->contentId)) continue;
+    for (j = 0; j < nTerminadosAqui && !pedida; j++) pedida = !strcmp(terminadosAqui[j], r->contentId);
+    if (!pedida && (!todas || r->lastWatchedMs < desdeMs)) continue;
+    for (j = 0; j < n && strcmp(sem[j].id, r->contentId); j++) {}
+    if (j < n) {
+      int adiante = r->temporada > sem[j].temporada ||
+                    (r->temporada == sem[j].temporada && r->episodio >= sem[j].episodio);
+      if (alto ? !adiante : r->lastWatchedMs <= sem[j].vistoMs) continue;
+    } else if (n < max) {
+      n++;
+    } else continue;
+    snprintf(sem[j].id, sizeof sem[j].id, "%s", r->contentId);
+    sem[j].temporada = r->temporada;
+    sem[j].episodio = r->episodio + 1;
+    sem[j].vistoMs = r->lastWatchedMs;
+    // A rewatched episode: the ones after it that are already watched are skipped, as the account does.
+    for (int passo = 0; passo < 60 && vistoep_estado(sem[j].id, sem[j].temporada, sem[j].episodio) == 1; passo++)
+      sem[j].episodio++;
+  }
+  return n;
+}
+
+extern int sessao_logada(void) __attribute__((weak));
+// `comConta` 0: the linked service gives the "next up" and the account stays out of it; only the series
+// in terminadosAqui are looked up.
+static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOutraFonte) {
+  static ContaSemente sem[CONTA_SEMENTES];
+  static const char *ids[CONTA_SEMENTES];
+  static char idsTxt[CONTA_SEMENTES][sizeof(((CatItem *)0)->imdb)];
+  long long agoraMs = (long long)time(NULL) * 1000LL;
   CatItem *lote;
+  int fNeg = 0, semConta = 0;
   int nSem, nLote = 0, i, j, confirmados, entraram = 0;
   int fVelho = 0, fVisto = 0, fPausado = 0;
   if (!ajustes_cw_proximo()) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
-  nSem = contalib_sementes_a_seguir(sem, PROX_MAX_BUSCAS,
-                                    ajustes_cw_do_episodio_mais_alto());
-  if (nSem < 0) {
+  nSem = comConta ? contalib_sementes_a_seguir(sem, CONTA_SEMENTES,
+                                               ajustes_cw_do_episodio_mais_alto()) : 0;
+  if (nSem < 0) semConta = 1;
+  // Nobody signed in: this TV is the only history there is. Signed in, only what the account may not
+  // have yet (the last day), so that an unmark made on the phone is not undone from here.
+  if (nSem >= 0 || nTerminadosAqui || (sessao_logada && !sessao_logada()))
+    nSem = sementesDaqui(sem, nSem > 0 ? nSem : 0, CONTA_SEMENTES,
+                         comConta && (!semConta || (sessao_logada && !sessao_logada())),
+                         sessao_logada && !sessao_logada() ? 0 : agoraMs - 24LL * 3600 * 1000);
+  if (nSem < 1 && semConta) {
     printf("[desc] continuar assistindo: a seguir da conta: vistos da conta nao puxados "
            "ou velhos; nenhuma semente\n");
     descCwoDefinir(cwo_conta_definir, NULL, 0);
     return n;
   }
   if (nSem < 1) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
-  lote = (CatItem *)malloc(sizeof(CatItem) * PROX_MAX_BUSCAS);
+  lote = (CatItem *)malloc(sizeof(CatItem) * CONTA_SEMENTES);
   if (!lote) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
   for (i = 0; i < nSem; i++) {
     CatItem *d = &lote[nLote];
@@ -3409,6 +3593,8 @@ static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
       fVelho++;
       continue;
     }
+    snprintf(d->imdb, sizeof d->imdb, "%s:%d:%d", sem[i].id, sem[i].temporada, sem[i].episodio);
+    if (cwNegSabe(d->imdb)) { fNeg++; continue; }
     snprintf(d->tipo, sizeof d->tipo, "series");
     d->temporada = sem[i].temporada;
     d->episodio = sem[i].episodio;
@@ -3421,6 +3607,20 @@ static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
   // Published BEFORE the decoration: that is how trakt.c knows it has to check.
   descCwoDefinir(cwo_conta_definir, ids, nLote);
   confirmados = nLote ? descEnfeitar(lote, nLote) : 0;
+  // Only a series the guide ANSWERED for is remembered: a timeout must not hide it for hours.
+  if (confirmados < nLote) {
+    int marcados = 0;
+    for (i = 0; i < nLote; i++) {
+      size_t L = idbase_len(idsTxt[i]);
+      for (j = 0; j < confirmados; j++)
+        if (idbase_len(lote[j].imdb) == L && !strncmp(lote[j].imdb, idsTxt[i], L)) break;
+      if (j < confirmados || L >= 24) continue;
+      { char serie[24];
+        snprintf(serie, sizeof serie, "%.*s", (int)L, idsTxt[i]);
+        if (cwo_conta_fim(serie)) { cwNegMarcar(idsTxt[i]); marcados++; } }
+    }
+    if (marcados) cwNegGravar();
+  }
   // Suggestions only compete with each other; paused ones stay. With "Mostrar nao exibidos" off, the
   // future does not even compete for a place: the filter further below would remove it, and the paused
   // item it pushed out would not come back.
@@ -3430,7 +3630,11 @@ static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
     x.aSeguir = 1;
     x.estreiaMs = cwo_estreia(lote[i].imdb);
     if (!ajustes_cw_mostrar_nao_exibidos() &&
-        cwo_futuro(&x, (long long)time(NULL) * 1000LL)) continue;
+        (x.estreiaMs == CWO_SEM_DATA || cwo_futuro(&x, agoraMs))) continue;   // no date = not out yet, as in Nuvio
+    // Casa (2026-12-13): an episode that came out AFTER the person caught up brings the series back at
+    // the date of the premiere, as in Nuvio (release alert, 60 days), not buried at the old date.
+    if (x.estreiaMs != CWO_SEM_DATA && x.estreiaMs <= agoraMs && x.estreiaMs > lote[i].retomadoMs &&
+        agoraMs - x.estreiaMs <= CONTA_JANELA_MS) lote[i].retomadoMs = x.estreiaMs;
     if (n < max) alvo = n++;
     else {
       int vel = -1;
@@ -3450,8 +3654,8 @@ static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
       lista[b + 1] = t;
     } }
   printf("[desc] continuar assistindo: a seguir da conta: %d da conta, %d ja pausada(s), "
-         "%d vista(s) em outra fonte, %d velha(s) (>60 dias), %d consultada(s), "
-         "%d confirmada(s), %d na lista\n", nSem, fPausado, fVisto, fVelho, nLote,
+         "%d vista(s) em outra fonte, %d velha(s) (>60 dias), %d sem proximo, %d consultada(s), "
+         "%d confirmada(s), %d na lista\n", nSem, fPausado, fVisto, fVelho, fNeg, nLote,
          confirmados, entraram);
   free(lote);
   return n;
@@ -3501,6 +3705,7 @@ static int montarContinuar(CatItem *saida, int max) {
   if (max > CONT_MAX) max = CONT_MAX;
   __atomic_add_fetch(&cwGer, 1u, __ATOMIC_RELAXED);
   nAjustados = 0;
+  nTerminadosAqui = 0;
   // the watched-items sync feeds the posters even when another CW source was chosen
   nT = trakt_ativo() ? trakt_continuar(doTrakt, CONT_MAX) : 0;
   if (!querTrakt) nT = 0;
@@ -3560,10 +3765,15 @@ static int montarContinuar(CatItem *saida, int max) {
   nL = querConta ? continuarLocal(daConta, CONT_MAX) : 0;
   // Chosen "Conta" source: the account gives the "next up" even with Trakt/Simkl linked (the owner's
   // decision). In "Ambas" it still comes from the link.
-  if (querConta && (fonte == AJ_CWF_CONTA || (!trakt_ativo() && !simkl_ativo() && !querFloppy)))
-    nL = contaASeguir(daConta, nL, CONT_MAX, trakt_ativo() || simkl_ativo() || querFloppy);
-  else
-    descCwoDefinir(cwo_conta_definir, NULL, 0);
+  // Casa (2026-12-13): Floppy does not count as that link. It only suggests the shows being followed on
+  // Floppy (often none), and with it linked the account's "next up" disappeared: a series never came
+  // back with its new episodes. The two are merged below, one card per work.
+  { int comConta = querConta && (fonte == AJ_CWF_CONTA || (!trakt_ativo() && !simkl_ativo()));
+    if (comConta || nTerminadosAqui)
+      nL = contaASeguir(daConta, nL, CONT_MAX, comConta, trakt_ativo() || simkl_ativo());
+    else
+      descCwoDefinir(cwo_conta_definir, NULL, 0);
+  }
 
   // The "next up" items that the unmark moved (Trakt/Simkl above; the account, which was already
   // assembled in contaASeguir, enters through its own record and the new id).

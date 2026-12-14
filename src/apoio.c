@@ -9,12 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const URL[] = { NV_URL_PATREON, NV_URL_KOFI, NV_URL_DISCORD };
-static const char *const NOME[] = { "Patreon", "Ko-fi", "Discord" };
+static const char *const URL[] = { NV_URL_PATREON, NV_URL_KOFI, NV_URL_DISCORD, NV_URL_NUVIOFY };
+static const char *const NOME[] = { "Patreon", "Ko-fi", "Discord", "Nuviofy" };
 
-static GLuint tex[APOIO_DISCORD + 1];
-static int    texLado[APOIO_DISCORD + 1];     // modulos + zona de silencio
-static int    tentou[APOIO_DISCORD + 1];
+static GLuint tex[APOIO_TOTAL];
+static int    texLado[APOIO_TOTAL];     // modulos + zona de silencio
+static int    tentou[APOIO_TOTAL];
 // THE OFFICIAL KO-FI QR (the owner's, with the cup in the middle): it points to the
 // page's ID address (ko-fi.com/K0S82835VO), not to NV_URL_KOFI. 410 px = 41 modules of
 // 10 px, quiet zone included. Without the image (or before it loads), the one generated
@@ -41,8 +41,8 @@ int apoio_qual(int i) {
   return -1;
 }
 
-const char *apoio_nome(int q) { return q >= 0 && q <= APOIO_DISCORD ? NOME[q] : ""; }
-const char *apoio_url(int q) { return q >= 0 && q <= APOIO_DISCORD ? URL[q] : ""; }
+const char *apoio_nome(int q) { return q >= 0 && q < APOIO_TOTAL ? NOME[q] : ""; }
+const char *apoio_url(int q) { return q >= 0 && q < APOIO_TOTAL ? URL[q] : ""; }
 
 const char *apoio_url_curta(int q) {
   const char *s = apoio_url(q), *p = strstr(s, "://");
@@ -86,7 +86,7 @@ static void gerar(int q) {
 
 int apoio_qr(int q, float x, float y, float lado, float a) {
   float s;
-  if (q < 0 || q > APOIO_DISCORD || !URL[q][0]) return 0;
+  if (q < 0 || q >= APOIO_TOTAL || !URL[q][0]) return 0;
   if ((q == APOIO_KOFI || q == APOIO_DISCORD) && a > 0.004f) {
     GLuint t = tex_obter(q == APOIO_KOFI ? qrKofi : qrDiscord);
     if (t) {
@@ -126,7 +126,7 @@ void apoio_dir(const char *d) {
 // the Patreon plate copies height, corners and the two lines (small on top, large name
 // below) so that both read as a pair.
 float apoio_rotulo(int q, float x, float y, float h, int centro, float a) {
-  if (q < 0 || q > APOIO_DISCORD) return 0;
+  if (q < 0 || q >= APOIO_TOTAL) return 0;
   if (q == APOIO_KOFI || (q == APOIO_DISCORD && tex_obter(seloDiscord))) {
     const char *arq = q == APOIO_KOFI ? selo : seloDiscord;
     GLuint t = tex_obter(arq);
@@ -141,7 +141,9 @@ float apoio_rotulo(int q, float x, float y, float h, int centro, float a) {
     return w;
   }
   { TxtLinha p = {0};
-    if (q != APOIO_DISCORD) p = txt_linha(TXT_V2_18, i18n("Apoie no"), 30, 31, 36, 255);
+    // Casa (2026-12-14): Nuviofy's plate says where the code leads ("Ko-fi") over whose page it is.
+    if (q == APOIO_NUVIOFY) p = txt_linha(TXT_V2_18, "Ko-fi", 30, 31, 36, 255);
+    else if (q != APOIO_DISCORD) p = txt_linha(TXT_V2_18, i18n("Apoie no"), 30, 31, 36, 255);
     TxtLinha n = txt_linha(TXT_W20_24B, NOME[q], 20, 21, 26, 255);
     float w = (float)(p.w > n.w ? p.w : n.w) + 2.0f * 0.42f * h;
     float ph = p.h ? (float)p.h - 2.0f : 0.0f, th = ph + (float)n.h;
@@ -155,7 +157,7 @@ float apoio_rotulo(int q, float x, float y, float h, int centro, float a) {
 
 void apoio_soltar(void) {
   int q;
-  for (q = 0; q <= APOIO_DISCORD; q++) {
+  for (q = 0; q < APOIO_TOTAL; q++) {
     if (tex[q]) { gfx_tex_esquecer(tex[q]); glDeleteTextures(1, &tex[q]); }
     tex[q] = 0; tentou[q] = 0;
   }

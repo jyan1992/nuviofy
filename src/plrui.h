@@ -88,6 +88,9 @@ void plrui_sep(float x, float yc, float a);
 
 // Time "1:12:40" / "32:28" (no hour when under one hour).
 void plrui_tempo(char *b, size_t n, double seg);
+// Casa (2026-12-14): the same time drawn with every digit in a cell of fixed width, so it does not
+// tremble each second. Returns the width; draws only when alpha > 0.
+float plrui_tempo_fixo(TxtEstilo est, const char *s, float x, float y, int cr, int cg, int cb, float alpha);
 
 // Swaps the decimal point for a comma in the languages that write with a comma
 // (idioma_ponto_decimal): "18.2 GB" -> "18,2 GB", "+0.25 s" -> "+0,25 s".

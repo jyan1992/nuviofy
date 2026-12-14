@@ -55,33 +55,6 @@ static void relogioDur(char *b, size_t n, int seg) {
   else snprintf(b, n, "%d:%02d", seg / 60, seg % 60);
 }
 
-// Casa (2026-12-12): a running time drawn digit by digit, every digit in a cell as wide as
-// the widest one. With proportional digits the pill grew and shrank each second and pushed
-// the whole row next to it. Returns the width; draws only when alpha > 0.
-static float tempoFixo(TxtEstilo est, const char *s, float x, float y, int cr, int cg, int cb, float alpha) {
-  float cel = 0.0f, w = 0.0f;
-  char g[8];
-  int i;
-  for (i = 0; i < 10; i++) {
-    TxtLinha t;
-    g[0] = (char)('0' + i); g[1] = 0;
-    t = txt_linha(est, g, cr, cg, cb, 255);
-    if ((float)t.w > cel) cel = (float)t.w;
-  }
-  while (*s) {
-    int n = 1, dig = *s >= '0' && *s <= '9';
-    TxtLinha t;
-    float c;
-    while (((unsigned char)s[n] & 0xC0) == 0x80 && n < (int)sizeof g - 1) n++;   // whole UTF-8 sign
-    memcpy(g, s, (size_t)n); g[n] = 0; s += n;
-    t = txt_linha(est, g, cr, cg, cb, 255);
-    c = dig ? cel : (float)t.w;
-    if (alpha > 0.0f) txt_desenhar_alpha(t, x + w + (c - (float)t.w) * 0.5f, y, alpha);
-    w += c;
-  }
-  return w;
-}
-
 static void hhmm(char *b, size_t n, time_t t) {
   struct tm lt;
   localtime_r(&t, &lt);
@@ -464,11 +437,11 @@ static void aovivo_osd_desenharCorpo_(const AoVivoOsd *o, float a) {
         t = txt_linha(TXT_G16B, "0", 243, 242, 239, 255);
         // Casa (2026-12-12): the pill keeps the room of "-00:00" from the first second, so
         // nothing beside it moves until the delay passes one hour.
-        { float tw = tempoFixo(TXT_G16B, ds, 0, 0, 243, 242, 239, 0.0f);
-          float min = tempoFixo(TXT_G16B, "\xe2\x88\x92" "00:00", 0, 0, 243, 242, 239, 0.0f);
+        { float tw = plrui_tempo_fixo(TXT_G16B, ds, 0, 0, 243, 242, 239, 0.0f);
+          float min = plrui_tempo_fixo(TXT_G16B, "\xe2\x88\x92" "00:00", 0, 0, 243, 242, 239, 0.0f);
           GfxRect r = { mx, yb, (tw > min ? tw : min) + 28.0f, 34.0f };
           gfx_cor(r, 0.5f, 1, 1, 1, 0.14f * a);
-          tempoFixo(TXT_G16B, ds, r.x + (r.w - tw) * 0.5f, r.y + (34.0f - (float)t.h) * 0.5f, 243, 242, 239, a);
+          plrui_tempo_fixo(TXT_G16B, ds, r.x + (r.w - tw) * 0.5f, r.y + (34.0f - (float)t.h) * 0.5f, 243, 242, 239, a);
           mx += r.w + 16.0f; }
         // Casa (2026-12-12): in Nuviofy the pill alone; "0:46 behind live" said it twice (the owner).
         if (!ajustes_home_nuviofy()) {

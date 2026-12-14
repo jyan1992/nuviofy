@@ -7,6 +7,7 @@
 // with no identifier translation in the middle: Trakt resolves "tt1234567" directly, and TMDB does not.
 #ifndef NV_EXTRAS_H
 #define NV_EXTRAS_H
+#include <stddef.h> // Casa (2026-12-14): size_t for extras_mdblist_chave_copiar
 // Clear published detail/trailer data and invalidate its in-flight requests.
 void extras_abrir_sessao(void);
 
@@ -43,6 +44,10 @@ void extras_carregar(const char *dirArte);
 // 1 when an mdbList key exists (account or art/mdblist.txt). The Settings screen shows only the state: the
 // characters never leave this module.
 int  extras_mdblist_tem_chave(void);
+// Casa (2026-12-14): key typed on this TV ("" forgets it); it wins over the account's and the package's.
+void extras_chave_tv(const char *chave);
+int  extras_mdblist_chave_da_tv(void);
+void extras_mdblist_chave_copiar(char *dst, size_t n);
 
 // mdblist key coming from the ACCOUNT. Same reason as TMDB: as long as it comes out of art/mdblist.txt
 // (which is even mode 0600), the package distributes the key of whoever built it.

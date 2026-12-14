@@ -33,9 +33,9 @@
 #include <time.h>
 
 // --- card measures ---------------------------------------------------------
-// The right margin is the player's (PLR_MARGEM, 96): the card lines up with the end
+// The right margin is the player's (PLR_MARGEM): the card lines up with the end
 // of the time bar, which is where the eye already goes at the end of the film.
-#define RX_MARGEM     96.0f
+#define RX_MARGEM NV_ILHA_MARGEM_D   // Casa (2026-12-14): the player margin, it had stayed at 96
 #define RX_MAX        400    // reacoes guardadas por perfil
 
 // Casa (11/12/2026): Netflix-style buttons, chosen by the owner: "Not for me", "I liked it", "Loved it!", left to right.

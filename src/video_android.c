@@ -44,9 +44,11 @@
 #include "tex_cache.h"
 #include "velocidade.h"
 #include "redefit.h"
+#include "imgsub.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <limits.h>
@@ -345,6 +347,13 @@ static volatile int nAudio, nLeg, audioAtual, legAtual = -1;
 static SDL_mutex *travaLeg;
 static char legTexto[1024];
 static Uint32 legAte;
+// Under the same lock nativeLegendaImagem uses, so a picture in flight is either cleared here
+// or refused there.
+static void limparImagem(void) {
+  if (travaLeg) SDL_LockMutex(travaLeg);
+  imgsub_vivo_limpar();
+  if (travaLeg) SDL_UnlockMutex(travaLeg);
+}
 
 static char urlAtual[NV_MEDIA_URL_MAX];
 static char cabecalhos[2048];
@@ -462,6 +471,8 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixa(JNIEnv *env, jc
                 tipo ? nNovasL : nNovasA);
   if (tipo) {
     const char *r;
+    // Casa (14/12/2026): "S_HDMV/PGS" or "S_VOBSUB", only for the format label; text tracks come empty.
+    deJString(env, mime, f->codec, sizeof f->codec);
     // The display name does not go through the short buffer used by the classification.
     // deJString keeps full UTF-8, emoji included, up to the field's limit.
     deJString(env, nome, f->nome, sizeof f->nome);
@@ -495,7 +506,7 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeFaixasFim(JNIEnv *env
   audioAtual = selAudio >= 0 ? selAudio : 0;
   if (!releitura) {
     memcpy(faixaLeg, novasL, sizeof novasL);
-    legAtual = -1;   // Kotlin starts with subtitles off; the app (faixas.c) is the one that turns them on
+    legAtual = -1; limparImagem();   // Kotlin starts with subtitles off; the app (faixas.c) is the one that turns them on
     nLeg = nNovasL;
   }
   nAudio = nNovasA;
@@ -527,6 +538,37 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeLegenda(JNIEnv *env, 
   memcpy(legTexto, buf, sizeof legTexto);
   legAte = SDL_GetTicks() + (Uint32)(dur > 0 ? dur : 3000);
   SDL_UnlockMutex(travaLeg);
+}
+
+// Casa (14/12/2026): picture subtitle (PGS, VobSub, DVB) decoded by Media3, for
+// imgsub_desenhar. Stays until the next call; px NULL clears. GFX_TEXTO blends straight
+// alpha, so the premultiplication Android bitmaps carry is undone here.
+JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeLegendaImagem(JNIEnv *env, jclass cls, jbyteArray px,
+    jint w, jint h, jint x, jint y, jint planoW, jint planoH) {
+  PgsQuadro q = {0};
+  (void)cls;
+  if (!travaLeg) return;
+  if (px && w > 0 && h > 0 && w <= 4096 && h <= 4096 && planoW > 0 && planoH > 0 &&
+      (*env)->GetArrayLength(env, px) >= w * h * 4) {
+    size_t i, n = (size_t)w * (size_t)h * 4;
+    uint8_t *b = malloc(n);
+    if (b) {
+      (*env)->GetByteArrayRegion(env, px, 0, (jsize)n, (jbyte *)b);
+      for (i = 0; i < n; i += 4) {
+        unsigned a = b[i + 3];
+        int k;
+        if (a == 0 || a == 255) continue;
+        for (k = 0; k < 3; k++) { unsigned v = (b[i + k] * 255u + a / 2) / a; b[i + k] = v > 255 ? 255 : (uint8_t)v; }
+      }
+      q.tela_w = planoW; q.tela_h = planoH; q.n = 1;
+      q.obj[0].x = x; q.obj[0].y = y; q.obj[0].w = w; q.obj[0].h = h; q.obj[0].rgba = b;
+    }
+  }
+  // Same lock as the track choice: a picture already on its way cannot come back after "off".
+  SDL_LockMutex(travaLeg);
+  if (q.n && legAtual >= 0) imgsub_vivo_por(&q); else imgsub_vivo_limpar();
+  SDL_UnlockMutex(travaLeg);
+  free(q.obj[0].rgba);
 }
 
 JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativePos(JNIEnv *env, jclass cls,
@@ -708,6 +750,12 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeCache(JNIEnv *env, jc
   }
 }
 
+// Casa (2026-12-14): read when a film opens, see NvPlayer.pedirTaxaDoFilme.
+JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTaxaFilme(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return ajustes_taxa_filme();
+}
+
 JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeTunneling(JNIEnv *env, jclass cls) {
   (void)env; (void)cls;
   return ajustes_tunneling();
@@ -813,7 +861,7 @@ static int abrirSessao(int inicioMs, int fracao) {
   redeMbps = -1; redeMinMs = redeMaxMs = redeMaxMb = -1;
   memset(&redeFit, 0, sizeof redeFit); redeKbps = playerSessao ? stream_kbps_atual() : 0;
   pthread_mutex_unlock(&travaStats);
-  nAudio = nLeg = 0; audioAtual = 0; legAtual = -1; legAte = 0;
+  nAudio = nLeg = 0; audioAtual = 0; legAtual = -1; legAte = 0; limparImagem();
   nNovasA = nNovasL = 0;
   temEnv = 0;   // the new SurfaceView has not received any window yet
   if (!travaLeg) travaLeg = SDL_CreateMutex();
@@ -1075,6 +1123,7 @@ void video_bombear(void) {
 }
 void video_parar(void) {
   novaRetomada(-1);
+  limparImagem();
   capmkv_zerar();   // a chapter thread in flight does not feed the next title
   nv_recon_zerar(&recon);
   reconErroPend = 0; reconErroVideo = 0; reconFaixasPend = 0; reconBuscarMs = -1; reconPausado = 0;
@@ -1279,8 +1328,9 @@ void video_escolher_audio(int i) {
 }
 void video_escolher_legenda(int i) {
   if (i >= nLeg) return;
-  legAtual = i;
-  if (travaLeg) { SDL_LockMutex(travaLeg); legTexto[0] = 0; legAte = 0; SDL_UnlockMutex(travaLeg); }
+  if (travaLeg) SDL_LockMutex(travaLeg);
+  legAtual = i; legTexto[0] = 0; legAte = 0; imgsub_vivo_limpar();
+  if (travaLeg) SDL_UnlockMutex(travaLeg);
   {
     JNIEnv *env = ambiente();
     if (!env) return;

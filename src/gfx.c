@@ -502,7 +502,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "  vec3 cor = texture2D(uTex, clamp(cover(vUv), 0.0, 1.0)).rgb;\n"
   "#else\n"
   "  float ra = uAspect / max(uTexAsp, 0.01);\n"
-  "  float contem = (uForceCover < 0.5 && uTexAsp > 0.05 && (ra < 0.80 || ra > 1.25)) ? 1.0 : 0.0;\n"
+  "  float contem = (uForceCover < 0.5 && uTexAsp > 0.05 && (ra < (uAspect > 1.0 ? 0.70 : 0.80) || ra > 1.25)) ? 1.0 : 0.0;\n"
   "  vec2 uv0 = cover(vUv);\n"
   // Casa (2026-12-12): above 1 the rest is how far the cover window climbs (1 = top of the art): a
   // portrait poster blown up into a wide card was cut through the middle and lost the faces. With

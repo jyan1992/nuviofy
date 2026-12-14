@@ -144,6 +144,33 @@ int main(void) {
   assert(celular_pegar(txt, sizeof txt) && !strcmp(txt, "ação"));
   celular_fechar();
 
+  // Casa (2026-12-14): several fields in one page (Xtream account from the phone).
+  { static const char *const rot[4] = { "Nome da conta", "Servidor", "Usuário", "Senha" };
+    celular_campos(rot, 4);
+    assert(celular_abrir("Adicionar conta Xtream"));
+    snprintf(local, sizeof local, "http://127.0.0.1:%d%s", celular_porta(), strrchr(celular_url(), '/'));
+    snprintf(a, sizeof a, "'%s'", local);
+    assert(curl(a) == 200 && strstr(saida, "name=f0") && strstr(saida, "name=f3") && !strstr(saida, "name=f4"));
+    assert(!strstr(saida, "<textarea") && !strstr(saida, "<script"));
+    // all empty: does not count, the token still holds
+    snprintf(a, sizeof a, "--data-urlencode 'f0= ' --data-urlencode 'f1=' '%s'", local);
+    assert(curl(a) == 200 && strstr(saida, "name=f0"));
+    assert(celular_estado() == CEL_ESPERANDO && !celular_pegar(txt, sizeof txt));
+    // out of order, one missing, spaces at the ends, a line break inside, a stray `t`
+    snprintf(a, sizeof a, "--data-urlencode 't=x' --data-urlencode 'f3= p&ss=1 ' --data-urlencode 'f1=http://a.b:80' "
+             "--data-urlencode 'f2=u\nv' '%s'", local);
+    assert(curl(a) == 200);
+    assert(celular_pegar(txt, sizeof txt));
+    assert(!strcmp(txt, "\nhttp://a.b:80\nu v\np&ss=1"));
+    celular_fechar();
+    // back to the single field
+    celular_campos(NULL, 0);
+    assert(celular_abrir("Busca"));
+    snprintf(local, sizeof local, "http://127.0.0.1:%d%s", celular_porta(), strrchr(celular_url(), '/'));
+    snprintf(a, sizeof a, "'%s'", local);
+    assert(curl(a) == 200 && strstr(saida, "<textarea") && !strstr(saida, "name=f0"));
+    celular_fechar(); }
+
   puts("PASS: celular (servidor, token, Host/Origin, metodo, teto, uso unico, bloqueio)");
   return 0;
 }

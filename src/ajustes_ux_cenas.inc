@@ -1253,12 +1253,12 @@ static void ajcCenaAoVivo(int op) {
 }
 // Conta, perfis e servicos de lista.
 static void ajcCenaConta(int op) {
-  if (op == AJ_SYNC || op == AJ_TRAKT || op == AJ_SIMKL || op == AJ_FLOPPY || op == AJ_CW_FONTE || op == AJ_CW_PROXIMO || op == AJ_SALVOS_DEST || op == AJ_HIST_CONTA || op == AJ_SOCIAL) {
+  if (op == AJ_SYNC || op == AJ_TRAKT || op == AJ_SIMKL || op == AJ_FLOPPY || op == AJ_WETRAKR || op == AJ_CW_FONTE || op == AJ_CW_PROXIMO || op == AJ_SALVOS_DEST || op == AJ_HIST_CONTA || op == AJ_SOCIAL) {
     // duas telas trocando o progresso pela nuvem
     float f = ajc_fase(2.4f);
     ajc_tv(40, 120, 180, 101, 1); ajc_cartaz(44, 124, 172, 93, 1, 1); ajc_progresso(56, 200, 148, 0.4f + 0.3f * ajc_onda(4.8f), 1);
     ajc_tv(420, 120, 180, 101, 1); ajc_cartaz(424, 124, 172, 93, 1, 1); ajc_progresso(436, 200, 148, 0.4f + 0.3f * ajc_onda(4.8f), 1);
-    ajc_ladrilho(op == AJ_TRAKT ? "aj_link" : (op == AJ_SIMKL || op == AJ_FLOPPY) ? "aj_link" : "aj_cloud", 320, 90, 70, 1, 1);
+    ajc_ladrilho(op == AJ_TRAKT ? "aj_link" : (op == AJ_SIMKL || op == AJ_FLOPPY || op == AJ_WETRAKR) ? "aj_link" : "aj_cloud", 320, 90, 70, 1, 1);
     ajc_bolinha(220 + 100 * f, 170 - 80 * f, 9, 1, 1, 1, 1 - f * 0.4f);
     ajc_bolinha(420 - 100 * f, 90 + 80 * f, 9, 1, 1, 1, 1 - f * 0.4f);
     return;
@@ -1365,7 +1365,7 @@ static void ajcCenaOpcao(int sec, int op) {
     case AJ_ANIM: case AJ_RELOGIO: case AJ_RELOGIO_12H: case AJ_ESMAECER: case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
       ajcCenaMovimento(op); return;
     case AJ_QUALIDADE: case AJ_DV: case AJ_ATMOS: case AJ_FONTE_HDR: ajcCenaQualidade(op); return;
-    case AJ_ADDONS: case AJ_PLUGINS: case AJ_ADDONS_PRINCIPAL: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: ajcCenaAddons(op); return;
+    case AJ_ADDONS: case AJ_PLUGINS: case AJ_ADDONS_PRINCIPAL: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: case AJ_BUSCA_ESTILO: ajcCenaAddons(op); return;
     case AJ_IDIOMA: case AJ_TMDB_IDIOMA: ajcCenaIdioma(op); return;
     case AJ_DEBRID_RD: case AJ_DEBRID_TB: case AJ_DEBRID_PM: case AJ_DEBRID_AD: case AJ_DEBRID_AD_TESTAR:
     case AJ_DEBRID_RD_TESTAR: case AJ_DEBRID_TB_TESTAR: case AJ_DEBRID_PM_TESTAR:

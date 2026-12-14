@@ -885,6 +885,22 @@ static int token(const char *s, const char *t) {
   return 0;
 }
 
+// Decodes the JSON text whose opening quote is at `p` and returns its closing quote, or NULL.
+// The text is copied out first: js_cadeia measures to the end of what it gets, and on a list of
+// thousands of sources that would be the whole answer again for each header.
+static const char *textoJson(const char *p, const char *fim, char *dst, size_t tam) {
+  char cru[1024];
+  const char *f = p + 1;
+  dst[0] = 0;
+  while (f < fim && *f && *f != '"') f += *f == '\\' ? 2 : 1;
+  if (f >= fim || *f != '"') return NULL;
+  if ((size_t)(f - p) + 2 > sizeof cru) return f;   // does not fit whole: half a header is worse than none
+  memcpy(cru, p, (size_t)(f - p) + 1);
+  cru[f - p + 1] = 0;
+  js_cadeia(cru, dst, tam);
+  return f;
+}
+
 // HEADERS REQUIRED BY THE ADDON: behaviorHints.proxyHeaders.request.
 //
 // MEASURED on 17/09 against the addon in a report: the CDN returns 403 without
@@ -913,31 +929,19 @@ static void lerProxyHeaders(const char *bh, const char *fim, char *dst, unsigned
   // is a string, so a '{' here is something unexpected: it ends
   // instead of trying to guess.
   while (q < fim && *q && *q != '}' && *q != '{') {
-    char nome[96], valor[320];
-    unsigned k;
+    // A cookie or a signed token does not fit in 320 bytes, and half of one is refused.
+    char nome[96] = "", valor[480] = "";
     const char *f;
     while (q < fim && *q && *q != '"' && *q != '}') q++;
-    if (q >= fim || *q != '"') break;
-    q++;
-    f = q;
-    while (f < fim && *f && *f != '"') f++;
-    if (f >= fim || *f != '"') break;
-    k = (unsigned)(f - q);
-    if (k >= sizeof nome) k = sizeof nome - 1;
-    memcpy(nome, q, k); nome[k] = 0;
+    // Casa (2026-12-14): the texts go through the JSON decoder. Add-ons written in PHP send
+    // "https:\/\/site\/", and the raw copy handed the server a Referer with backslashes: refused.
+    if (q >= fim || *q != '"' || !(f = textoJson(q, fim, nome, sizeof nome))) break;
     q = f + 1;
     while (q < fim && *q && *q != ':') q++;
     if (q >= fim || *q != ':') break;
     q++;
-    while (q < fim && (*q == ' ' || *q == '\t')) q++;
-    if (q >= fim || *q != '"') break;   // non-string value: it is not a header
-    q++;
-    f = q;
-    while (f < fim && *f && *f != '"') f++;
-    if (f >= fim || *f != '"') break;
-    k = (unsigned)(f - q);
-    if (k >= sizeof valor) k = sizeof valor - 1;
-    memcpy(valor, q, k); valor[k] = 0;
+    while (q < fim && isspace((unsigned char)*q)) q++;
+    if (q >= fim || *q != '"' || !(f = textoJson(q, fim, valor, sizeof valor))) break;   // non-string value: it is not a header
     q = f + 1;
     if (nome[0] && valor[0]) {
       int esc = snprintf(dst + u, tam - u, "%s%s: %s", u ? "\n" : "", nome, valor);

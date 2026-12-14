@@ -41,7 +41,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { M_RELOGIO = 0, M_AVISO, M_ATIVIDADE, M_CARTAO };
+enum { M_RELOGIO = 0, M_AVISO, M_ATIVIDADE, M_CARTAO, M_SAUDA /* Casa (2026-12-14): see ilha_saudar */ };
 
 typedef struct {
   char chave[80], icone[32], texto[240];
@@ -70,6 +70,25 @@ static IlhaAtvCarga atvCarga;   // etapa aponta para atvDetalhes
 static int atvTemCarga;
 static float atvBarraA;         // animated fill of the panel's bar
 static float atvProg = -1.0f;
+// Casa (2026-12-14): THE HOME LOADING LIVES IN THE CLOCK BUBBLE (owner: "I don't love that thing popping up at the
+// bottom right... something better thought out"; then: "instead of the greeting, a playful loading line"). In
+// Nuviofy the profile notice and "Loading rows…" no longer open the bottom-right banner: the clock bubble grows,
+// shows the profile's face inside a ring that fills as the add-ons answer, with one playful line, and closes back
+// on the hour. One line per greeting, so the bubble has one width from start to end.
+#define SAUD_MIN_MS 2800u
+#define SAUD_MAX_MS 15000u
+#define SAUD_ROSTO  40.0f
+static Uint32 saudDesde, saudVisto;
+static char saudRosto[304], saudNome[64], saudFrase[96];
+static float saudProg = -1.0f, saudProgA;
+static int saudViva(Uint32 agora) {
+  Uint32 d = agora - saudDesde;
+  if (!saudDesde || !saudFrase[0]) return 0;
+  // Whoever starts it reads the clock AFTER the frame took its `agora`: a few ms "in the future" is alive.
+  if ((Sint32)d < 0) return (Sint32)d > -2000;
+  if (d >= SAUD_MAX_MS) return 0;
+  return d < SAUD_MIN_MS || (saudVisto && (Sint32)(agora - saudVisto) < 400);
+}
 static int  atvV2;              // ilha_atividade_ex: o desenho de 72
 static char atvIcone[32];       // "" = o ponto que respira
 static Uint32 atvVisto;         // SDL_GetTicks da ultima renovacao
@@ -240,6 +259,9 @@ void ilha_avisar_ex(const IlhaAvisoEx *e) {
   Aviso a;
   int i;
   if (!e || !e->texto || !e->texto[0]) return;
+  // Casa (2026-12-14): in Nuviofy the profile is greeted inside the clock bubble (ilha_saudar, from app.c), not by
+  // the "Now in profile X" notice at the bottom right.
+  if (e->chave && !strcmp(e->chave, "perfil") && ajustes_home_nuviofy() && ajustes_relogio_ligado()) return;
   memset(&a, 0, sizeof a);
   // With no key, its own: two separate warnings never merge.
   if (e->chave && e->chave[0]) snprintf(a.chave, sizeof a.chave, "%s", e->chave);
@@ -406,6 +428,24 @@ void ilha_atividade_ex(const char *texto, float progresso, const char *icone) {
   if (!icone) return;
   atvV2 = 1;
   snprintf(atvIcone, sizeof atvIcone, "%s", icone);
+}
+
+// Casa (2026-12-14): see the note at saudDesde.
+int ilha_saudando(void) { return saudViva(SDL_GetTicks()); }
+void ilha_saudar(const char *rosto, const char *nome, const char *frase) {
+  Uint32 agora = SDL_GetTicks();
+  snprintf(saudRosto, sizeof saudRosto, "%s", rosto ? rosto : "");
+  snprintf(saudNome, sizeof saudNome, "%s", nome ? nome : "");
+  // A greeting already on screen keeps its line (the profile switch and the Home load that follows are one event).
+  if (!saudViva(agora)) {
+    snprintf(saudFrase, sizeof saudFrase, "%s", frase ? frase : "");
+    saudDesde = agora ? agora : 1; saudVisto = 0; saudProg = -1.0f; saudProgA = 0.0f;
+  }
+}
+void ilha_saudar_carga(float progresso) {
+  saudVisto = SDL_GetTicks();
+  if (!saudVisto) saudVisto = 1;
+  saudProg = progresso > 1.0f ? 1.0f : progresso;
 }
 
 void ilha_atividade(const char *texto, float progresso) {
@@ -1076,6 +1116,10 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
     *t1 = txt_linha(TXT_PG_RELOGIO, hora, 244, 245, 248, 255);
     return txt_largura_fixa(TXT_PG_RELOGIO, hora) + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f);
   }
+  if (m == M_SAUDA) {   // Casa (2026-12-14)
+    *t1 = txt_linha_corta(TXT_BODY, saudFrase, 236, 238, 244, 255, NV_ILHA_TEXTO_MAX);
+    return SAUD_ROSTO + 14.0f + (float)t1->w;
+  }
   if (atvV2) {
     // v2: indent of 30 on both sides (the difference from PAD_E/PAD_D goes in here).
     float extra = (30.0f - PAD_E) + (30.0f - PAD_D);
@@ -1104,6 +1148,18 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
   return w;
 }
 
+// Casa (2026-12-14): the Nuviofy clock at rest sits in a small glass bubble (Gianluca: "a discreet
+// bubble, iPhone glass style"). It is the island's own pill drawn a little smaller, so a notice still
+// grows out of the same shape: the inset follows a spring and nothing jumps.
+#define BOLHA_REC_Y 8.0f
+#define BOLHA_REC_X 6.0f
+static float bolhaRecuo(int quer, float dt) {
+  static float v;
+  v = anim_mola(v, quer ? 1.0f : 0.0f, dt, 9.0f);
+  if (v < 0.004f) v = 0.0f;
+  return v;
+}
+
 static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
   TxtLinha t1, t2;
   float cw, x, yc = r.y + r.h * 0.5f;
@@ -1120,14 +1176,6 @@ static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
     if (bh > 0.0f) yc = r.y + NV_ILHA_H * 0.5f;
     x = dsMostra == DS_GRANDE ? r.x + 28.0f : r.x + (r.w - cw - dw) * 0.5f;
     float hw = txt_largura_fixa(TXT_PG_RELOGIO, hora);   // the hour is centred in a slot that never changes
-    // Casa (2026-12-13): the Nuviofy clock has no pill, so on white art it vanished.
-    // A dark copy around the digits keeps them readable without drawing a box.
-    if (ajustes_home_nuviofy()) {
-      static const signed char D[8][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,2} };
-      TxtLinha s = txt_linha(TXT_PG_RELOGIO, hora, 0, 0, 0, 255);
-      for (int i = 0; i < 8; i++)
-        txt_desenhar_alpha(s, x + floorf((hw - (float)s.w) * 0.5f) + D[i][0], yc - (float)s.h * 0.5f + D[i][1], a * 0.22f);
-    }
     txt_desenhar_alpha(t1, x + floorf((hw - (float)t1.w) * 0.5f), yc - (float)t1.h * 0.5f, a);
     if (pontoEnquete) {
       float cr, cg, cb;
@@ -1136,6 +1184,27 @@ static void desenharConteudo(int m, GfxRect r, float a, Uint32 agora) {
     }
     desempenho_linha(dsMostra, x + hw + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f), yc, a);
     if (bh > 0.0f) desempenho_corpo(dsMostra, (GfxRect){ r.x, r.y + NV_ILHA_H, r.w, r.h - NV_ILHA_H }, a);
+    return;
+  }
+  if (m == M_SAUDA) {
+    // Casa (2026-12-14): the face inside its ring, then the line. The ring is 4 px outside the face: a faint full
+    // track and the accent arc over it. With a known share (add-ons answered) the arc fills; without one it turns.
+    GfxRect ro = { x, yc - SAUD_ROSTO * 0.5f, SAUD_ROSTO, SAUD_ROSTO };
+    GfxRect an = { ro.x - 5.0f, ro.y - 5.0f, ro.w + 10.0f, ro.h + 10.0f };
+    float cr, cg, cb;
+    int parado = ajustes_animacoes_reduzidas() || anim_politica_reduzida;
+    int acabou = saudVisto && (Sint32)(agora - saudVisto) >= 400;   // the load was seen and is over
+    ajustes_acento(&cr, &cg, &cb);
+    rostoEm(ro, saudRosto, saudNome, a);
+    gfx_arco(an, 2.5f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.16f * a);
+    if (saudProg >= 0.0f || acabou || parado) {
+      float alvoP = acabou || parado ? 1.0f : saudProg;
+      saudProgA += (alvoP - saudProgA) * 0.12f;
+      if (parado) saudProgA = alvoP;
+      gfx_arco(an, 2.5f, 0.0f, saudProgA < 0.02f ? 0.02f : saudProgA, cr, cg, cb, a);
+    } else
+      gfx_arco(an, 2.5f, (float)(agora % 1100u) / 1100.0f, 0.28f, cr, cg, cb, a);
+    txt_desenhar_alpha(t1, x + SAUD_ROSTO + 14.0f, yc - (float)t1.h * 0.5f, a);
     return;
   }
   if (atvV2) {
@@ -1732,7 +1801,9 @@ static void desenharModal(GfxRect m, float a) {
     int quieto = anim_politica_reduzida || ajustes_animacoes_reduzidas();
     if (!k->ativo) alvoB = 1.0f;
     if (alvoB > 1.0f) alvoB = 1.0f;
-    atvBarraA = quieto ? alvoB : atvBarraA + (alvoB - atvBarraA) * 0.14f;
+    { static unsigned ult;
+      float dtB = anim_dt(&ult, SDL_GetTicks());
+      atvBarraA = quieto ? alvoB : anim_mola(atvBarraA, alvoB, dtB, 9.0f); }
     if (ajustes_vidro()) gfx_vidro_chip(tr, 0.5f, 0.55f, a);
     else gfx_cor(tr, 0.5f, 1.0f, 1.0f, 1.0f, 0.14f * a);
     { float fw = tr.w * atvBarraA;
@@ -2285,6 +2356,10 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   }
   modalBanner = modalAviso || modalAtividade;
   alvo = (relogioQuer && cartaoVez >= 0) ? M_CARTAO : M_RELOGIO;
+  // Casa (2026-12-14): the Home loading greeting takes the idle clock (never a card, the modal or the flight).
+  if (alvo == M_RELOGIO && ajustes_home_nuviofy() && saudViva(agora) && !modalAberto && modalT <= 0.0f && !voo &&
+      !corpoPed && corpoT <= 0.0f)
+    alvo = M_SAUDA;
   // THE BODY (ilha_corpo): the modal's spring; light effects without bounce and shorter, minimums go straight to
   // the target.
   { int quer = corpoPed;
@@ -2315,7 +2390,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   // screen.
   if (mostra < 0) { mostra = alvo; conteudoA = 0.0f; dsMostra = dsVez; }
   { static const char *const CH_DS[4] = { "", "ds1", "ds2", "ds3" };
-    const char *ch = alvo == M_CARTAO ? cartoes[cartaoVez].chave : CH_DS[dsVez & 3];
+    const char *ch = alvo == M_CARTAO ? cartoes[cartaoVez].chave : alvo == M_SAUDA ? "sauda" : CH_DS[dsVez & 3];
     trocando = mostra != alvo || strcmp(mostraChave, ch);
     // IN FLIGHT the pill is already open with the card waiting for the frame (player mockup, "saida-voo"): the
     // content change does not wait for the fade.
@@ -2334,7 +2409,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
     } else if (alvo == M_CARTAO) mostraC = cartoes[cartaoVez];   // tempo e barra ao vivo
   }
 
-  alvoH = alvo == M_RELOGIO ? NV_ILHA_H : NV_ILHA_H_ABERTA;
+  alvoH = alvo == M_RELOGIO || alvo == M_SAUDA ? NV_ILHA_H : NV_ILHA_H_ABERTA;
   if (alvo == M_CARTAO) { LinhasCartao L; alvoW = PAD_E + PAD_D + larguraCartao(&cartoes[cartaoVez], cartaoVez, &L); }
   else alvoW = PAD_E + PAD_D + larguraConteudo(alvo, &t1, &t2);
   if (alvo == M_RELOGIO && dsVez != DS_DESLIGADO) {
@@ -2392,7 +2467,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   ancDef = 0;
   { float w = W < H ? H : W, h = H < 8.0f ? 8.0f : H;
     GfxRect r = { dir ? x - w : x, y, w, h }, R = r;
-    float raio = 0.5f, cr, cg, cb, fundo = 0.80f, solido = 0.86f, aPil = 1.0f, aMod = 0.0f, aHora = 0.0f;
+    float raio = 0.5f, fundo = 0.80f, solido = 0.86f, aPil = 1.0f, aMod = 0.0f, aHora = 0.0f;
     int repouso;
     // Grown by the meter (Menor/Grande), the radius stops at 32 px: the pill becomes a card with rounded corners,
     // not a capsule.
@@ -2460,38 +2535,45 @@ static void ilha_desenharCorpo_(Uint32 agora) {
       if (k > 1.0f) k = 1.0f;
       gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, (ajustes_vidro() ? 0.40f : 0.42f) * k * A);
     }
+    // Casa (2026-12-14): the bubble is only for the bare hour; with the performance meter on, the island
+    // is a taller card laid out for the full rectangle.
+    int soHoraNv = repouso && ajustes_home_nuviofy() && mostra == M_RELOGIO && !voo && dsMostra == DS_DESLIGADO;
+    // Casa (2026-12-14): RM is the rectangle of the material; the content keeps using R.
+    GfxRect RM = R;
+    float bk = bolhaRecuo(soHoraNv, dt);
+    {
+      RM.x += BOLHA_REC_X * bk; RM.w -= 2.0f * BOLHA_REC_X * bk;
+      RM.y += BOLHA_REC_Y * bk; RM.h -= 2.0f * BOLHA_REC_Y * bk;
+      if (RM.h > 1.0f && bk > 0.0f) raio = (raio * R.h > RM.h * 0.5f ? RM.h * 0.5f : raio * R.h) / RM.h; }
     // Short drop shadow: it separates the pill from light art without turning into a halo. In the modal it grows
     // together (and is the modal's size + margin, never the screen).
     { float k = (!modalBanner ? modalT : 0.0f) > corpoT ? modalT : corpoT;
       k = k > 1.0f ? 1.0f : k < 0.0f ? 0.0f : k;
-      if (!(corpoSemSombra && corpoT > 0.0f)) gfx_rect((GfxRect){ R.x - 16.0f - 24.0f * k, R.y - 6.0f - 10.0f * k,
-                          R.w + 32.0f + 48.0f * k, R.h + 34.0f + 50.0f * k }, 0, GFX_SOMBRA,
-               1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * k) * A); }
+      // Casa (2026-12-14): the bubble gets a lighter shadow than the full pill.
+      if (!(corpoSemSombra && corpoT > 0.0f)) gfx_rect((GfxRect){ RM.x - 16.0f - 24.0f * k, RM.y - 6.0f - 10.0f * k,
+                          RM.w + 32.0f + 48.0f * k, RM.h + 34.0f + 50.0f * k }, 0, GFX_SOMBRA,
+               1.0f, 0, 0, 0.5f, 0, 0, 0, (0.34f + 0.16f * k - 0.12f * bk) * A); }
     // At rest (no modal, no body) the island is the A27 top chrome: the same
-    // material and tint as the bar and the avatar chip (gfx_chrome).
-    // Casa (07/12/2026): Nuviofy (mockup D) shows the clock at rest as plain text: no pill, only
-    // the soft shadow above keeps it readable on bright art.
-    if (repouso && ajustes_home_nuviofy() && mostra == M_RELOGIO && !voo) {}
-    else if (repouso) gfx_chrome(R, raio, A);
+    // material and tint as the bar and the avatar chip (gfx_chrome). In Nuviofy it is the same glass,
+    // on the smaller rectangle.
+    if (repouso) gfx_chrome(RM, raio, A);
     else if (ajustes_vidro()) {
       float k = (!modalBanner ? modalT : 0.0f) > corpoT ? modalT : corpoT;
-      gfx_cor(R, raio, 0.055f, 0.057f, 0.068f, 0.55f * (k > 1.0f ? 1.0f : k) * A);   // Casa (2026-12-12): see above
-      gfx_vidro_material(R, raio, fundo, A);
+      gfx_cor(RM, raio, 0.055f, 0.057f, 0.068f, 0.55f * (k > 1.0f ? 1.0f : k) * A);   // Casa (2026-12-12): see above
+      gfx_vidro_material(RM, raio, fundo, A);
     }
     else {
-      // SOLID MATERIAL: the pill at rest has to READ as a pill on dark pages. At 0.055 gray it was the same as the page
-      // background (0.051) and the darkened art (the friend's profile, the title page on the owner's TV: "o relogio nao
-      // tem pilula aqui", the clock has no pill here): it goes to the gray of the cards (~0.12) plus a light thread, and
-      // returns to the modal's dark when it grows.
+      // SOLID MATERIAL: the pill at rest has to READ as a pill on dark pages; it returns to the modal's
+      // dark when it grows.
       float mk = modalT > corpoT ? modalT : corpoT;
       float em = mk > 0.0f ? 1.0f - (mk > 1.0f ? 1.0f : mk) : 1.0f;
       float c0 = 0.055f + 0.065f * em, c1 = 0.058f + 0.066f * em, c2 = 0.068f + 0.075f * em;
-      gfx_cor(R, raio, c0, c1, c2, (solido + 0.06f * em) * A);
-      if (em > 0.01f) gfx_anel(R, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.085f * em * A);
+      gfx_cor(RM, raio, c0, c1, c2, (solido + 0.06f * em) * A);
+      if (em > 0.01f) gfx_anel(RM, raio, 1.5f, 1.0f, 1.0f, 1.0f, 0.085f * em * A);
     }
     if (!repouso && !ajustes_vidro())
       gfx_luz_canto(R, raio, R.w * 0.25f, -R.h * 0.9f, R.w * 0.85f, 1.0f, 1.0f, 1.0f, 0.07f * A);
-    central_segurar_desenhar(R, raio, A, agora);
+    central_segurar_desenhar(RM, raio, A, agora);
     gfx_recorte(R.x + 6.0f, R.y, R.w - 12.0f, R.h);
     if (aPil > 0.0f) {
       if (mostra == M_CARTAO) desenharCartao(&mostraC, mostraQual, r, A * conteudoA * aPil);

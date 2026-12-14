@@ -147,10 +147,13 @@ class ParaleloDataSource(
     class Factory(private val ua: String?, private val props: Map<String, String>,
                   private val unica: HttpDataSource.Factory,
                   private val medidor: PassivoMedidor? = null,
-                  private val token: Long = 0L) : DataSource.Factory {
+                  private val token: Long = 0L,
+                  // Casa (2026-12-14): an HLS/DASH session is all small pieces, whatever their address
+                  // looks like. Without this, pieces with no extension opened 4 connections each.
+                  private val adaptativo: Boolean = false) : DataSource.Factory {
         // One factory per player session (NvPlayer): the destination is valid for all of its openings.
         private val destinos = DestinosAddon()
-        override fun createDataSource(): DataSource = Seletor(ua, props, unica.createDataSource(), medidor, token, destinos)
+        override fun createDataSource(): DataSource = Seletor(ua, props, unica.createDataSource(), medidor, token, destinos, adaptativo)
     }
 
     // Chooses per request: parallel for a progressive file, single for the rest.
@@ -158,11 +161,12 @@ class ParaleloDataSource(
     private class Seletor(private val ua: String?, private val props: Map<String, String>,
                           private val unica: DataSource,
                           private val medidor: PassivoMedidor?, private val token: Long,
-                          private val destinos: DestinosAddon) : DataSource {
+                          private val destinos: DestinosAddon,
+                          private val adaptativo: Boolean) : DataSource {
         private var atual: DataSource? = null
         private val ouvintes = ArrayList<androidx.media3.datasource.TransferListener>()
         override fun open(dataSpec: DataSpec): Long {
-            val d = if (serve(dataSpec.uri)) ParaleloDataSource(ua, props, medidor = medidor, token = token, destinos = destinos).also { p ->
+            val d = if (!adaptativo && serve(dataSpec.uri)) ParaleloDataSource(ua, props, medidor = medidor, token = token, destinos = destinos).also { p ->
                 for (o in ouvintes) p.addTransferListener(o)
             } else unica
             atual = d

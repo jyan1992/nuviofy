@@ -654,7 +654,7 @@ static float ajPreviaAbertura(float x, float y, float w) {
   if (fixo == -2) { const char *e = getenv("NUVIO_AB_PREVIA_MS"); fixo = e ? atol(e) : -1; }
   ajImg(ajArte(AJA_FUNDO, 3), q, rr, 1);
   gfx_recorte(q.x, q.y, q.w, q.h);
-  abertura_previa(q, rr / box, valor[AJ_ABERTURA], valor[AJ_LOGO_APP] == LOGO_CLASSICO ? LOGO_CLASSICO : LOGO_NOVO,
+  abertura_previa(q, rr / box, valor[AJ_ABERTURA], LOGO_NOVO /* Casa (2026-12-14): the Classic logo is gone */,
                   fixo >= 0 ? (Uint32)fixo : SDL_GetTicks(), 1.0f);
   gfx_sem_recorte();
   return box;
@@ -831,13 +831,14 @@ static float ajPreviaEmQuadro(int op, float x, float y, float w) {
 // o outro endereco esta vazio.
 static float ajPreviaApoio(int op, float x, float y, float w) {
   float k = w / 806.0f, box = w * 9.0f / 16.0f;
-  float lado = floorf(226.0f * k), gap = 80.0f * k;
-  int n = apoio_n(), i;
+  // Casa (2026-12-14): Nuviofy's own QR first, as in the panel; three fit with a smaller side.
+  int n = apoio_n() + 1, i;
+  float lado = floorf((n > 2 ? 190.0f : 226.0f) * k), gap = (n > 2 ? 56.0f : 80.0f) * k;
   float total = (float)n * lado + (float)(n - 1) * gap, x0 = x + (w - total) * 0.5f;
   float y0 = y + (box - (lado + 16.0f * k + 52.0f * k + 30.0f)) * 0.5f;
   ajCenaArte(ajArte(AJA_FUNDO, ajCenaArteOp(op)), (GfxRect){ x, y, w, box }, 22, 0.70f);
   for (i = 0; i < n; i++) {
-    int q = apoio_qual(i);
+    int q = i == 0 ? APOIO_NUVIOFY : apoio_qual(i - 1);
     float qx = x0 + (float)i * (lado + gap);
     apoio_qr(q, qx, y0, lado, 1.0f);
     { float rh = floorf(52.0f * k);

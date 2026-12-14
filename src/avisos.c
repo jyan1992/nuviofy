@@ -1839,7 +1839,8 @@ static void avisos_desenharCorpo_(Uint32 agora) {
     if (aberto && !cartao && a > .99f) ponteiro_rolagem(toqueAvisosRolar);
     if (!toquerol_livre(&toqueAvisos))
 #endif
-    rol += (alvo - rol) * 0.25f; }
+    { static unsigned ult;
+      rol = anim_mola(rol, alvo, anim_dt(&ult, SDL_GetTicks()), 17.0f); } }
   // The island line has its own 22 indent: its box sticks out 22, and the text stays in
   // line with the panel title.
   // POINTER (#99): the lines only once the panel has settled, clipped to the list

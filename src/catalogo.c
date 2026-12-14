@@ -1675,6 +1675,11 @@ static int removidoVence(const CatItem *c, const void *u) {
   (void)u;
   return c->imdb[0] && prog_removido_vence(c->imdb, c->retomadoMs);
 }
+// Casa (2026-12-14): "Hide from this row" keeps the progress, so the hidden card stays a SOURCE of progress
+// (removidoVence above) but must not come back through a row rebuild that started before the hide.
+static int foraDaFileira(const CatItem *c, const void *u) {
+  return removidoVence(c, u) || (c->imdb[0] && prog_oculto_vence(c->imdb, c->retomadoMs));
+}
 
 // "REMOVE FROM CONTINUAR ASSISTINDO", RIGHT NOW AND BY IDENTITY.
 //
@@ -2413,7 +2418,7 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
       nFils = v;
     }
     // THE FULL CYCLE DOES NOT BRING BACK ANYTHING EITHER. montar() calls montarContinuar at the start and publishes here dozens of seconds later (the manifests): a removal made in the middle would be lost. See the same prune in cat_trocar_continuar. The episode ranges it shifts have already been zeroed above.
-    podarContinuar(removidoVence, NULL);
+    podarContinuar(foraDaFileira, NULL);
     revisaoSobe(); mudou();
     pthread_mutex_unlock(&pubTrava);
     tTrava = cat_relogio_ms() - tTrava;
@@ -2490,7 +2495,7 @@ void cat_trocar_continuar(const CatItem *lista, int qtd) {
   memcpy(fils, novas, sizeof *novas * (size_t)nv);
   nFils = nv;
   // THE REFRESH DOES NOT BRING BACK WHAT WAS REMOVED. montarContinuar already filters, but a thread that assembled BEFORE the removal and publishes AFTER it would pass the old item; under the same lock as cat_tirar_continuar, either the removal already marked it (and the prune catches it here) or it comes later (and removes it by imdb).
-  { int podados = podarContinuar(removidoVence, NULL);
+  { int podados = podarContinuar(foraDaFileira, NULL);
     qtd -= podados; }
   revisaoSobe(); mudou();
   pthread_mutex_unlock(&pubTrava);

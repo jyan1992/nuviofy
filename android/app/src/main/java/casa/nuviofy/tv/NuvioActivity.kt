@@ -1160,8 +1160,9 @@ class NuvioActivity : SDLActivity() {
     // has already left, and the next opening is born clean, as always).
     //
     // 0 = already like this, 2 = scheduled for exit, -1 = unknown id.
-    private val ICONES = arrayOf("original", "fenix", "nverde", "tvlaranja", "npixel",
-                                 "tricolor", "arco", "tvviva", "cluberetro", "arcaden")
+    // Casa (2026-12-14): only the original alias exists in Nuviofy's manifest; the nine alternative
+    // ones were removed, so any other id answers -1 instead of touching a missing component.
+    private val ICONES = arrayOf("original")
     @Volatile private var iconePendente: String? = null
     @Volatile private var esperandoTela = false   // voz do sistema por cima
 

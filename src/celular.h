@@ -56,6 +56,26 @@ const char *celular_url(void);
 // 1 TIME, when the text arrived (already without spaces at the ends). `dst` receives up to n-1 bytes.
 int  celular_pegar(char *dst, size_t n);
 
+// Casa (2026-12-14): SEVERAL FIELDS IN ONE PAGE (Reddit: an Xtream account asked for the QR
+// once per field, four scans to type one account). With n > 0 the page of the NEXT
+// celular_abrir calls shows n one-line inputs with these labels (they go through i18n; the
+// pointers must outlive the server, use literals) and a single send. The text delivered by
+// celular_pegar is then the n fields joined by '\n' (always n-1 breaks, each field trimmed,
+// an empty field stays empty); it counts as received when at least one field has text.
+// n = 0 goes back to the single text area. App thread, with the server down or before
+// reopening it. Security rules unchanged: one token, one use, nothing in the log.
+#define CEL_CAMPOS_MAX 4
+void celular_campos(const char *const *rotulos, int n);
+
+// Casa (2026-12-14): A LINK ABOVE THE FIELDS, for a sign-in that happens on another site and
+// ends with a code to bring back (WeTrakr: wetrakr.h). The page of the NEXT celular_abrir calls
+// shows a button-link to `url` (opens in a new tab, no referrer) labelled `rotulo` (goes through
+// i18n; a literal), and the page explains the three steps. With a link the address lives
+// CEL_VALIDADE_LIGACAO_S instead of CEL_VALIDADE_S: signing in elsewhere takes longer than
+// pasting a key. Only with fields (celular_campos); NULL or "" removes it. The url is copied.
+#define CEL_VALIDADE_LIGACAO_S 600
+void celular_ligacao(const char *url, const char *rotulo);
+
 // --- testes ---
 int  celular_porta(void);
 #endif

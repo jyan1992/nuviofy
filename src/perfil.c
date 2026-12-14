@@ -265,8 +265,8 @@ static void linhaFoco(GfxRect r, float raio, float f, float a) {
 static void numero(char *s, size_t n, int v) { snprintf(s, n, "%d", v < 0 ? 0 : v); }
 static void tempo(char *s, size_t n, int minutos) {
   if (minutos < 0) minutos = 0;
-  if (minutos < 60) snprintf(s, n, "%d min", minutos);
-  else snprintf(s, n, "%dh %02dmin", minutos / 60, minutos % 60);
+  if (minutos < 60) snprintf(s, n, i18n("%d min"), minutos);
+  else snprintf(s, n, i18n("%dh %dmin"), minutos / 60, minutos % 60);
 }
 // How many highlights fit: the column has a fixed height and does not scroll.
 static int nCards(void) {

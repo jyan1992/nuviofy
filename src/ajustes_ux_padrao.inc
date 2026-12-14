@@ -265,7 +265,7 @@
   0, /* warm connections when a title opens (2.0.2): Ligado */
   0, /* check several sources at once (2.0.2; only sources ready on the debrid): Ligado */
   1, /* prepare the source when a title opens (2.0.2): Desligado */
-  1, /* next episode in Continue watching (#203): Off */
+  0, /* next episode in Continue watching (#203): On. Casa (2026-12-13): it was Off, so a series never came back with its new episodes */
   0, 0, /* search (#311): Nuvio results First; show the source on result groups: Ligado */
   0, /* Settings layout (#339): Painel = the card grid and the art beside the list */
   0, /* P2P space limit (#334): Automatico */
@@ -354,7 +354,7 @@
   0, /* tunneled playback: Off */
   1, /* experimental P7 conversion: Off until explicitly enabled */
   1, /* log page on the local network (logrede.h): Desligado */
-  1, /* player format style: second option (V_PLR_FORMATO) */
+  4, /* player format style: Desligado (V_PLR_FORMATO). Casa (2026-12-13): resolution and audio stay in Sources and Audio */
   1, /* kids profile: Desligado (V_LIGA: 1); the state lives in perfilinfantil.c */
   1, /* Trakt comments on the pause panel: Off */
   0, /* ratings on the pause panel: On (V_LIGA 0) */
@@ -370,3 +370,9 @@
   1, /* Casa (2026-12-11): loading animation, second option */
   0, /* Casa (2026-12-12): audio test, an action with no stored value */
   0, /* Casa (2026-12-13): TMDB key, an action; the value is in tmdb-chave.txt */
+  0, /* Casa (2026-12-14): Xtream from the phone, an action with no stored value */
+  1, /* Casa (2026-12-14): search layout, unified (Gianluca asked for it as the factory choice) */
+  1, /* Casa (2026-12-14): MDBList watch tracking, off (V_LIGA: 1 = off) */
+  0, /* Casa (2026-12-14): refresh rate follows the video only when seamless */
+  1, /* Casa (2026-12-14): remember last profile, off (V_LIGA: 1 = off) */
+  0, /* Casa (2026-12-14): WeTrakr sign-in, an action with no stored value */

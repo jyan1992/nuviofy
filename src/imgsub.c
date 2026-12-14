@@ -119,3 +119,51 @@ void imgsub_soltar(ImgsubQuadro *f) {
   solta(f);
   pthread_mutex_unlock(&trava);
 }
+
+// Casa (14/12/2026): live picture, see imgsub.h. Kept apart from the timed store so that
+// the collector's ownership and eviction rules never touch it.
+static ImgsubQuadro *vivo;
+
+void imgsub_vivo_por(PgsQuadro *src) {
+  ImgsubQuadro *f = src ? calloc(1, sizeof *f) : NULL;
+  if (!f) return;
+  f->fim = -1; f->refs = 1;
+  f->tela_w = src->tela_w; f->tela_h = src->tela_h; f->n = src->n;
+  memcpy(f->obj, src->obj, sizeof f->obj);
+  memset(src->obj, 0, sizeof src->obj);
+  src->n = 0;
+  pthread_mutex_lock(&trava);
+  f->id = ++proximoId;
+  if (vivo) solta(vivo);
+  vivo = f;
+  pthread_mutex_unlock(&trava);
+}
+
+void imgsub_vivo_limpar(void) {
+  pthread_mutex_lock(&trava);
+  if (vivo) solta(vivo);
+  vivo = NULL;
+  pthread_mutex_unlock(&trava);
+}
+
+ImgsubQuadro *imgsub_vivo_pegar(void) {
+  ImgsubQuadro *f;
+  pthread_mutex_lock(&trava);
+  f = vivo;
+  if (f) f->refs++;
+  pthread_mutex_unlock(&trava);
+  return f;
+}
+
+void imgsub_vivo_area(int pw, int ph, float telaW, float telaH,
+                      float *x, float *y, float *w, float *h) {
+  float plano, cx = *x + *w / 2, cy = *y + *h / 2;
+  // DVD planes (720x480/576) are anamorphic: they stretch with the picture.
+  if (pw < 1280 || ph < 1 || *w < 1 || *h < 1) return;
+  plano = (float)pw / ph;
+  if (plano < *w / *h) *h = *w / plano; else *w = *h * plano;
+  // Zoomed video spills over the screen; the subtitle has to stay readable.
+  if (*w > telaW) { *w = telaW; *h = telaW / plano; cx = telaW / 2; }
+  if (*h > telaH) { *h = telaH; *w = telaH * plano; cy = telaH / 2; }
+  *x = cx - *w / 2; *y = cy - *h / 2;
+}

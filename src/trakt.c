@@ -626,6 +626,8 @@ static char *cinemetaDaSerie(const char *tipo, const char *serie) {
   return c;
 }
 
+// Weak: the tests that stand in for cwordem.c do not have it.
+extern void cwo_conta_fim_marcar(const char *serie) __attribute__((weak));
 static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
   if (!nv_perfil_sessao_atual(sessao)) return 0;
   char url[300], *corpo;
@@ -755,7 +757,14 @@ static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
           cwo_conta_trocar(velho, d->imdb); nv_perfil_sessao_destravar();
         }
         virou = 1;
-      } else { free(corpo); free(corpoCine); return 0; }
+      } else {
+        // Casa (2026-12-13): a real answer only when the entry brought episodes and Cinemeta, if it was
+        // needed, did not fail.
+        if (daConta && cwo_conta_fim_marcar && js_array(corpo, NULL, "videos") &&
+            (provFicha == METAPROV_CINEMETA || corpoCine || cineNegSabe(serie)))
+          cwo_conta_fim_marcar(serie);
+        free(corpo); free(corpoCine); return 0;
+      }
     }
     metaep_nome(epc, d->temporada, d->episodio, d->nomeEpisodio, sizeof d->nomeEpisodio);
   }
@@ -781,6 +790,7 @@ static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
           !cwo_virada_aceita(ms > 0 ? ms : CWO_SEM_DATA, (long long)time(NULL) * 1000LL)) {
         printf("[trakt] a seguir da conta %s: temporada nova sem data ou a mais de 7 dias; fora\n",
                d->imdb);
+        if (cwo_conta_fim_marcar) cwo_conta_fim_marcar(serie);
         free(corpo); free(corpoCine);
         return 0;
       }

@@ -5892,7 +5892,8 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
       else snprintf(q, sizeof q, "%d", i < 0 ? ondever_n(alvoPedido) : cnt[i]);
       nome[qidx]=txt_linha_corta(TXT_HERO_META,i<0?"Onde ver":i?provedores[i]:"Todos",c,c,c,255,260);
       num[qidx]=txt_linha(TXT_PG_FIM,q,foc?c:sel?170:100,foc?c:sel?170:100,foc?c:sel?170:100,255);
-      iw[qidx]=nome[qidx].w+10.0f+num[qidx].w+44.0f; }
+      // Casa (2026-12-14): room for two digits from the start, or the whole row moved while the counts grew.
+      iw[qidx]=nome[qidx].w+10.0f+fmaxf((float)num[qidx].w,txt_largura_fixa(TXT_PG_FIM,"00"))+44.0f; }
     int ini=-1; float soma;
     for(;;){ soma=2*pin; for(int i=ini;i<=filtro&&i<nProvedores;i++) soma+=iw[i+1]+6.0f;
       if(soma<=maxW||ini>=filtro) break; ini++; }

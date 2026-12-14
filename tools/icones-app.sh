@@ -22,6 +22,11 @@
 #
 # Requer ImageMagick 7 (magick).
 set -euo pipefail
+# Casa (2026-12-14): Nuviofy no longer ships the nine alternative icons (art, launcher icons,
+# banners, manifest aliases). Running this would recreate them and rewrite src/iconeapp_arte.h
+# with a different table, so it stops here. The sources in design/icones-apoio stay for reference.
+echo "icones-app.sh: disabled in Nuviofy (alternative icons removed)" >&2
+exit 1
 cd "$(dirname "$0")/.."
 SRC=design/icones-apoio
 REC=$SRC/recortes

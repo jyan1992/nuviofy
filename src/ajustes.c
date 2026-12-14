@@ -64,6 +64,7 @@
 #include "trakt.h"
 #include "simklauth.h"
 #include "floppy.h"
+#include "wetrakr.h"   // Casa (2026-12-14)
 #include "discord.h"
 #include "simkl.h"
 #include "trakt.h"
@@ -75,6 +76,8 @@
 #include "seguro.h"
 #include "botoes.h"
 #include "ponteiro.h"
+#include "celbotao.h"   // Casa (2026-12-14): Xtream account filled in from the phone
+#include "celular.h"
 #include "addonsui.h"
 #include "pluginsui.h"
 #include <math.h>
@@ -732,6 +735,12 @@ typedef enum {
   AJ_ABERTURA_ANIM, // Casa (2026-12-11): loading animation (trail + edge / trail / edge). LOCAL, append-only.
   AJ_AUDIO_PROVA,   // Casa (2026-12-12): audio sync check (audcalib.c). Action, append-only.
   AJ_TMDB_CHAVE,    // Casa (2026-12-13): the person's own TMDB key, tmdb-chave.txt. Action, append-only.
+  AJ_IPTV_CELULAR,  // Casa (2026-12-14): new Xtream account filled in from the phone, one page. Action, append-only.
+  AJ_BUSCA_ESTILO,  // Casa (2026-12-14): search layout, classic rows per catalog or one unified grid with filters. LOCAL, append-only.
+  AJ_MDB_VISTO,     // Casa (2026-12-14): MDBList records what is watched (mdbscrobble.c). V_LIGA, off by default. LOCAL, append-only.
+  AJ_TAXA_FILME,    // Casa (2026-12-14): TV refresh rate follows the film even when the switch blanks the screen. Android-only, LOCAL, append-only.
+  AJ_LEMBRAR_PERFIL, // Casa (2026-12-14): from Nuvio Legacy 2.0.9 (Namer03, GPL-3.0). Open the last profile at launch. V_LIGA, off by default. LOCAL, append-only.
+  AJ_WETRAKR,       // Casa (2026-12-14): WeTrakr sign-in (wetrakr.h). Action, per profile, append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -784,7 +793,7 @@ static const char *V_QUALIDADE[] = { "Automática", "4K", "1080p", "720p" };
 static const char *V_LIGA[]      = { "Ligado", "Desligado" };
 static const char *V_LIGA_AUTO[] = { "Ligado", "Desligado", "Automático" };
 // Estilo da fileira de formato do player; o indice e o PLR_FMT_* de ajustes.h
-// e o gravado em "plrFormatoLocal".
+// e o gravado em "plrFormatoEstiloLocal".
 static const char *V_PLR_FORMATO[] = { "Texto", "Pílula", "Marcas", "Selos", "Desligado" };
 // Posicao da fileira; o indice e o PLR_POS_* de ajustes.h e o gravado em "plrFormatoPosLocal".
 static const char *V_PLR_FORMATO_POS[] = { "Embaixo do título", "Original" };
@@ -838,6 +847,8 @@ static const char *V_DTS_SAIDA[] = { "Estéreo (AAC)", "5.1 (Dolby Digital)" };
 static const char *V_PROPORCAO[] = { "Último usado", "Original", "Recortar", "Esticar", "Zoom leve", "Zoom cinema", "Zoom ultra", "Ajustar altura", "Ajustar largura" };
 static const char *V_LOGO_APP[] = { "Novo", "Clássico" };
 static const char *V_BUSCA_NUVIO[] = { "Primeiro", "Por último", "Desligado" };
+static const char *V_BUSCA_ESTILO[] = { "Clássica", "Unificada" };   // Casa (2026-12-14)
+static const char *V_TAXA_FILME[] = { "Só sem interrupção", "Sempre" };   // Casa (2026-12-14)
 static const char *V_ABERTURA[] = { "Padrão", "Só esmaece", "Direto" };
 // #202: "Instantâneo" e 15/30 s, como o "Stream Selection Timeout" do
 // oficial (0 = instantaneo; Unlimited = todos). O indice e o gravado em
@@ -1556,7 +1567,7 @@ static const Opcao OPCOES[AJ_N] = {
   // Integracoes — MDBList. O master liga/desliga a consulta; os demais
   // escolhem quais fontes de nota viram cartao na pagina de titulo.
   ESC("MDBList",                    V_LIGA, 2),   // mdblist_enabled
-  LER("Chave do MDBList"),                        // mdblist_api_key (status)
+  ACAO("Chave do MDBList"),                       // Casa (2026-12-14): was read-only; OK now types a key for this TV
   ESC("Notas do Trakt",             V_LIGA, 2),   // mdblist_show_trakt
   ESC("Notas do IMDb",              V_LIGA, 2),   // mdblist_show_imdb
   ESC("Notas do TMDB",              V_LIGA, 2),   // mdblist_show_tmdb
@@ -1730,7 +1741,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Aquecer conexões ao abrir o título", V_LIGA, 2),   // local: fonteAquecerLocal
   ESC("Conferir várias fontes ao mesmo tempo", V_LIGA, 2),   // local: fonteConferirVariasLocal
   ESC("Preparar a fonte ao abrir o título", V_LIGA, 2),   // local: fontePrepararLocal
-  ESC("Próximo episódio no Continuar",   V_LIGA, 2),   // por perfil: cwProximoLocal
+  ESC("Próximo episódio no Continuar",   V_LIGA, 2),   // por perfil: cwProximoEpLocal
   ESC("Resultados do catálogo do Nuvio na busca", V_BUSCA_NUVIO, 3), // local: buscaNuvioLocal
   ESC("Mostrar a fonte nos resultados da busca", V_LIGA, 2),   // local: buscaOrigemLocal
   ESC("Layout dos Ajustes",              V_LAYOUT_AJUSTES, 2),   // local: ajustesLayoutLocal (#339)
@@ -1874,7 +1885,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Reprodução em túnel", V_VIDRO_FOSCO, 2),
   ESC("Dolby Vision P7 para P8.1 (experimental)", V_LIGA, 2),
   ESC("Registro na rede local", V_LIGA, 2),                   // local: logRedeLocal
-  ESC("Formato no player", V_PLR_FORMATO, 5),          // local: plrFormatoLocal
+  ESC("Formato no player", V_PLR_FORMATO, 5),          // local: plrFormatoEstiloLocal
   ESC("Perfil infantil",                 V_LIGA, 2),             // local: perfilinfantil.c (por perfil)
   ESC("Comentários do Trakt ao pausar", V_LIGA, 2),   // local: pausaComentariosLocal
   ESC("Notas ao pausar", V_LIGA, 2),                  // local: pausaNotasLocal
@@ -1890,6 +1901,12 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Animação do carregamento", V_ABERTURA_ANIM, 3),   // local: aberturaAnimLocal
   ACAO("Prova do áudio"),
   ACAO("Chave do TMDB"),
+  ACAO("Preencher pelo celular"),
+  ESC("Estilo da busca", V_BUSCA_ESTILO, 2),             // local: buscaEstiloLocal
+  ESC("Registrar o que assisto no MDBList", V_LIGA, 2),   // local: mdbVistoLocal
+  ESC("Frequência da tela igual à do vídeo", V_TAXA_FILME, 2),   // local: taxaFilmeLocal
+  ESC("Lembrar o último perfil", V_LIGA, 2),                    // local: lembrarPerfilLocal
+  ACAO("WeTrakr"),                                  // Casa (2026-12-14): wetrakr.h
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2117,7 +2134,9 @@ static const char *CHAVE[] = {
   "fonteAquecerLocal",
   "fonteConferirVariasLocal",
   "fontePrepararLocal",
-  "cwProximoLocal",
+  // Casa (2026-12-13): was "cwProximoLocal". New name on purpose: the old files carry the Off of the
+  // 2.1.0-2.1.2 factory values, which nobody chose; they are ignored and the new On applies once.
+  "cwProximoEpLocal",
   "buscaNuvioLocal", "buscaOrigemLocal",
   "ajustesLayoutLocal",
   "p2pLimiteLocal",
@@ -2213,7 +2232,7 @@ static const char *CHAVE[] = {
   "tunneledPlaybackLocal",
   "dv7ConversionLocal",
   "logRedeLocal",
-  "plrFormatoLocal",
+  "plrFormatoEstiloLocal",   // Casa (2026-12-13): new key, so the new default (hidden) reaches everyone once
   "-perfilInfantil",   // estado em perfilinfantil.c, nunca no ajustes.txt
   "pausaComentariosLocal",
   "pausaNotasLocal",
@@ -2229,6 +2248,12 @@ static const char *CHAVE[] = {
   "aberturaAnimLocal",
   "-audioProva",
   "-tmdbChave",
+  "-iptvCelular",
+  "buscaEstiloLocal",
+  "mdbVistoLocal",
+  "taxaFilmeLocal",
+  "lembrarPerfilLocal",
+  "-wetrakr",   // Casa (2026-12-14): an action, nothing stored here (wetrakr-p<N>.txt)
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -2487,7 +2512,7 @@ static const char *ajIptvAdicionarNome(int tipo) {
 static void ajIptvNovaAbrir(int op);
 static void ajIptvSalvar(void);
 static void ajIptvVoltar(void);
-static void ajIptvLimparForm(void) { memset(&iptvForm,0,sizeof iptvForm); }
+static void ajIptvLimparForm(void) { memset(&iptvForm,0,sizeof iptvForm); celb_fechar_dono(CELB_XTREAM); }
 static int ajIptvMenu(int op) { return ajIptvGerenciador(op) || op==AJ_IPTV_ACOES || op==AJ_IPTV_EXCLUIR; }
 static int ajIptvCampoTipo(int op) {
   if(op==AJ_XTREAM_SERVIDOR || op==AJ_XTREAM_USUARIO || op==AJ_XTREAM_SENHA || op==AJ_XTREAM_CONTA)return IPTV_XTREAM;
@@ -2513,6 +2538,8 @@ static int ajIptvLinhaVisivel(int op) {
   if(ajIptvGerenciador(op))return !iptvForm.tipo;
   if(op==AJ_IPTV_ACOES || op==AJ_IPTV_EXCLUIR || ajIptvAdicionar(op) || op==AJ_IPTV_CONTA || op==AJ_IPTV_REMOVER)return 0;
   if(op==AJ_IPTV_SALVAR)return iptvForm.tipo && iptvForm.nova;
+  // Casa (2026-12-14): only while typing a NEW Xtream account, and only where the TV can listen.
+  if(op==AJ_IPTV_CELULAR)return iptvForm.tipo==IPTV_XTREAM && iptvForm.nova && celb_disponivel();
   if(op==AJ_IPTV_CANCELAR || op==AJ_IPTV_NOME || op==AJ_IPTV_ATIVA)return iptvForm.tipo!=0;
   int tipo=ajIptvCampoTipo(op);
   if(tipo)return iptvForm.tipo==tipo && (!iptvForm.nova || op!=AJ_XTREAM_CONTA);
@@ -3017,6 +3044,7 @@ int ajustes_fonte_grupo(void) { return ajustes_fonte_prioridade() != 3 && lig(AJ
 int ajustes_fonte_grupo_sessoes(void) { return lig(AJ_FONTE_GRUPO_SESSOES); }
 int ajustes_link_reusar(void) { return lig(AJ_LINK_REUSAR); }
 int ajustes_log_rede(void) { return lig(AJ_LOG_REDE); }
+int ajustes_lembrar_perfil(void) { return lig(AJ_LEMBRAR_PERFIL); }   // Casa (2026-12-14)
 unsigned ajustes_link_prazo_s(void) {
   int v = valor[AJ_LINK_PRAZO], n = (int)(sizeof LINK_PRAZO_H / sizeof *LINK_PRAZO_H);
   if (v < 0 || v >= n) v = 5;
@@ -3032,6 +3060,18 @@ int ajustes_fonte_precarregar(void) {
 int ajustes_cw_proximo(void) { return lig(AJ_CW_PROXIMO); }
 int ajustes_busca_nuvio(void) { int v = valor[AJ_BUSCA_NUVIO]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_busca_origem(void) { return lig(AJ_BUSCA_ORIGEM); }
+// Casa (2026-12-14): 0 = classic (one row per catalog), 1 = unified (one grid, filter chips).
+int ajustes_busca_estilo(void) { return valor[AJ_BUSCA_ESTILO] == 1; }
+int ajustes_mdb_visto(void) { return lig(AJ_MDB_VISTO); }   // Casa (2026-12-14)
+// Casa (2026-12-14): asked on Reddit. 1 = the player may change the TV's refresh rate to the video's even
+// when the switch is not seamless (a second of black while HDMI renegotiates).
+int ajustes_taxa_filme(void) {
+#ifdef NV_ANDROID
+  return valor[AJ_TAXA_FILME] == 1;
+#else
+  return 0;
+#endif
+}
 int ajustes_fonte_escopo(void)      { int v = valor[AJ_FONTE_ESCOPO]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_fonte_regex_modo(void)  { int v = valor[AJ_FONTE_REGEX]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_fonte_usar_outros(void) { return lig(AJ_FONTE_OUTROS); }
@@ -3231,7 +3271,10 @@ static int ajOpcaoDisponivel(int op) {
                    op == AJ_FONTE_PLUGINS_PERM || op == AJ_FONTE_REGEX_PADRAO ||
                    op == AJ_FONTE_REGEX_MODELO || op == AJ_ENQUETES ||
                    op == AJ_PERFIL_PESQ || op == AJ_PERFIL_EDITAR || op == AJ_PERFIL_INFANTIL ||
-                   op == AJ_TRAKT || op == AJ_SIMKL || op == AJ_FLOPPY || op == AJ_DISCORD || op == AJ_SAIR)) return 0;
+                   op == AJ_TRAKT || op == AJ_SIMKL || op == AJ_FLOPPY || op == AJ_WETRAKR || op == AJ_DISCORD || op == AJ_SAIR)) return 0;
+  // Casa (2026-12-14): a build without the app's WeTrakr client id has nothing to sign in with.
+  if (op == AJ_WETRAKR && !wetrakr_disponivel()) return 0;
+  if (op == AJ_LOGO_APP) return 0;   // Casa (2026-12-14): one logo only, nothing to choose
   if (op == AJ_AMPLIAR_UI)
     return painel4k() && !telefoneui_ativo();
   if (op == AJ_ARTE_TOM) return valor[AJ_TEMA] == AJ_TEMA_DINAMICA;
@@ -3267,7 +3310,7 @@ static int ajOpcaoDisponivel(int op) {
   if ((op == AJ_ENVIAR_LOG || op == AJ_ENVIO_AUTO) && !ajRecUrl()[0]) return 0;
   if (op == AJ_NOVIDADES20 && ajustes_home_nuviofy()) return 0;
 #ifndef NV_ANDROID
-  if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING) return 0;
+  if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING || op == AJ_TAXA_FILME) return 0;
 #endif
 #ifndef NV_TOUCH_UI
   if (op == AJ_INTERFACE_MODO) return 0;
@@ -3387,7 +3430,9 @@ int ajustes_cache_seek_mb(void) {
   return cacheSeekExiste() && v >= 0 && v < 4 ? MB[v] : 0;
 }
 int ajustes_icone_app(void) { return valor[AJ_ICONE_APP]; }
-int ajustes_logo_app(void) { int v = valor[AJ_LOGO_APP]; return v < 0 || v > 1 ? 0 : v; }
+// Casa (2026-12-14): Nuviofy has one logo. The Classic choice was the Nuvio Legacy retro TV, which must not
+// show anywhere any more; a TV that had it saved simply gets the Nuviofy mark (the stored value is ignored).
+int ajustes_logo_app(void) { return 0; }
 int ajustes_abertura(void) { int v = valor[AJ_ABERTURA]; return v < 0 || v > 2 ? 0 : v; }
 // R4: estilo proprio da segunda legenda. -1 / 0 = segue a principal.
 int ajustes_legendas_todas(void) { return valor[AJ_LEG_MOSTRAR] == 1; }
@@ -3831,7 +3876,9 @@ int   ajustes_trailer_zoom_auto(void) { int v = valor[AJ_TRAILER_ASPECTO]; retur
 int   ajustes_trailer_qualidade(void) {
   static const int t[] = { 0, 1080, 720, 480 };
   int v = valor[AJ_TRAILER_QUAL], q = (v >= 0 && v < 4) ? t[v] : 0;
-  if (memlog_android_fraco() && (q == 0 || q > 720)) q = 720;
+  // Casa (2026-12-14): the ceiling protects "Máxima" (automatic); someone who picks 1080p by hand gets it
+  // (the Mi Box decodes it; 720p stretched over the whole screen looks soft).
+  if (memlog_android_fraco() && (q == 0 || q > 1080)) q = 720;
   return q;
 }
 // Fonte do trailer: o TRF_* de trailerfonte.h. Fora da lista le Automatico.
@@ -4288,6 +4335,39 @@ static const char *tmdbChaveMascarada(void) {
   size_t n = strlen(tmdbChaveTela);
   if (!n) return desc_chave_tmdb_reserva()[0] ? i18n("Da conta") : i18n("Não configurado");
   snprintf(m, sizeof m, "····%s", tmdbChaveTela + n - 4);
+  return m;
+}
+// Casa (2026-12-14): MDBList key typed on this TV. The public build ships none and the old row could only show
+// the account's; same rules as the TMDB one (a file of this TV, never in the account, shown masked).
+#define MDB_CHAVE_ARQ "mdblist-chave.txt"
+static char mdbChaveTela[80];
+static int mdbChaveLer(const char *txt, char out[80]) {
+  size_t i, k = 0;
+  for (i = 0; txt && txt[i] && k < 79; i++)
+    if ((txt[i] >= '0' && txt[i] <= '9') || (txt[i] >= 'a' && txt[i] <= 'z')) out[k++] = txt[i];
+  out[k] = 0;
+  return k == 0 || k >= 16;
+}
+static void mdbChaveCarregar(void) {
+  char *t = dados_ler(MDB_CHAVE_ARQ);
+  if (!mdbChaveLer(t, mdbChaveTela)) mdbChaveTela[0] = 0;
+  free(t);
+  extras_chave_tv(mdbChaveTela);
+}
+// 1 = accepted (empty forgets the key), 0 = too short to be a key, nothing changed.
+static int mdbChaveDefinir(const char *txt) {
+  char nova[80];
+  if (!mdbChaveLer(txt, nova)) return 0;
+  snprintf(mdbChaveTela, sizeof mdbChaveTela, "%s", nova);
+  if (nova[0]) dados_gravar(MDB_CHAVE_ARQ, nova);
+  else dados_apagar(MDB_CHAVE_ARQ);
+  extras_chave_tv(nova);
+  return 1;
+}
+static const char *mdbChaveMascarada(void) {
+  static char m[24];
+  size_t n = strlen(mdbChaveTela);
+  snprintf(m, sizeof m, "····%s", n > 4 ? mdbChaveTela + n - 4 : "");
   return m;
 }
 static const char *fanartMascarada(void) {
@@ -4923,6 +5003,7 @@ void ajustes_dir(const char *dir) {
   fonteregra_carregar();
   fanartCarregar();
   tmdbChaveCarregar();
+  mdbChaveCarregar();   // Casa (2026-12-14)
   seekrCarregar();
   p2pCarregar();
   ppCarregar();
@@ -5680,21 +5761,25 @@ static void pstAtivar(int op) {
       stCampo = op;
       teclado_abrir_com("Token do SpatialPosters", "Token ou endereço do manifest (…/c/TOKEN/manifest.json). Vazio apaga.",
                         PP_TOKEN_MAX, PST_ALFA_TOKEN, NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       break;
     case AJ_POSTER_EXTRA:
       stCampo = op;
       teclado_abrir_com("Parâmetros do SpatialPosters", "Ex.: bs=vetro&side=right. Vazio apaga.",
                         PP_EXTRA_MAX, PST_ALFA_EXTRA, pstExtra[0] ? pstExtra : NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       break;
     case AJ_POSTER_CHAVE:
       stCampo = op;
       teclado_abrir_com("Chave do RPDB", "Sua chave em ratingposterdb.com. Vazio apaga.",
                         PP_CHAVE_MAX - 1, PST_ALFA_CHAVE, NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       break;
     case AJ_POSTER_MODELO:
       stCampo = op;
       teclado_abrir_com("Modelo de URL dos pôsteres", "Ex.: https://meu.servidor/{type}/{imdb}.jpg. Vazio apaga.",
                         PP_MODELO_MAX - 1, PST_ALFA_MODELO, pstModelo[0] ? pstModelo : NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       break;
     case AJ_POSTER_TESTAR:
       pstTesteIniciar();
@@ -6228,6 +6313,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_GPU_EFEITOS:    /* a GPU e desta TV */
     case AJ_BUSCA_CINEMETA: /* o web nao tem esta escolha */
     case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: /* idem (#311) */
+    case AJ_BUSCA_ESTILO:   /* Casa (2026-12-14): a taste of this TV's owner, the web has no such choice */
     case AJ_ESMAECER: case AJ_BRILHO_PLAYER: /* o painel OLED e desta TV */
     case AJ_PROPORCAO_PADRAO: /* o aspecto e a tela desta TV */
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO:
@@ -6259,6 +6345,9 @@ static int somenteDesteAparelho(int op) {
     case AJ_INTERFACE_MODO: /* TV/Mobile follows this device, never the account */
     case AJ_LOGO_TRAILER:   /* so a protecao de OLED desta TV */
     case AJ_TUNNELING:     /* Hardware playback capabilities belong to this device. */
+    case AJ_TAXA_FILME:    /* Casa (2026-12-14): the modes on offer are this TV's */
+    case AJ_LEMBRAR_PERFIL: /* Casa (2026-12-14): who opens the app is a matter of this TV */
+    case AJ_MDB_VISTO:     /* Casa (2026-12-14): goes with the key typed on this TV */
     case AJ_HDR_INTERFACE: /* HDR output belongs to this panel. */
     case AJ_HDR_UI:         /* o painel e desta TV */
     case AJ_LEG_SYNC_AUTO: /* escolha local desta TV */
@@ -6307,6 +6396,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_IPTV_NOME: case AJ_IPTV_ATIVA: case AJ_IPTV_REMOVER:
     case AJ_IPTV_LISTA_XTREAM: case AJ_IPTV_LISTA_M3U: case AJ_IPTV_LISTA_STALKER:
     case AJ_IPTV_ACOES: case AJ_IPTV_EXCLUIR: case AJ_IPTV_SALVAR: case AJ_IPTV_CANCELAR:
+    case AJ_IPTV_CELULAR:
     case AJ_IPTV_ORDEM: case AJ_EPG_MEMORIA:
       return 1;
     default:
@@ -6336,7 +6426,7 @@ static int soNaTv(int op) {
     case AJ_AUDIO_OFFSET: case AJ_DTS_AC3: case AJ_DV_MKV: case AJ_DV7:
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO: case AJ_BUFFER:
     case AJ_INTERFACE_MODO: case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
-    case AJ_TUNNELING: case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_LEG_SYNC_AUTO:
+    case AJ_TUNNELING: case AJ_TAXA_FILME: case AJ_LEMBRAR_PERFIL: case AJ_MDB_VISTO: case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_LEG_SYNC_AUTO:
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: case AJ_VIDRO_QUALIDADE:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA:
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_TEXTO: case AJ_FONTE_PRAZO:
@@ -6925,7 +7015,7 @@ static int foraDestaPlataforma(int op) {
   if (op == AJ_DV7) return 1;
 #endif
 #ifndef NV_ANDROID
-  if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_TUNNELING) return 1;
+  if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_TUNNELING || op == AJ_TAXA_FILME) return 1;
 #endif
 #if defined(NV_ANDROID) && !defined(NV_P2P_MOTOR)
   if (op == AJ_P2P_LIMITE || op == AJ_P2P_DESTINO) return 1;
@@ -7501,6 +7591,14 @@ static const char *textoLeitura(int op) {
       default:             return i18n("conectar");
     }
   }
+  // Casa (2026-12-14): linked shows the account name, which says whose history is being written.
+  if (op == AJ_WETRAKR) {
+    static char nome[64];
+    if (wetrakr_trocando()) return i18n("preparando…");
+    if (!wetrakr_ligado()) return i18n("conectar");
+    wetrakr_usuario(nome, sizeof nome);
+    return nome[0] ? nome : i18n("Sair da conta");
+  }
   if (op == AJ_FLOPPY) {
     switch (floppy_estado()) {
       case FLP_LIGADO:     return i18n("Sair da conta");
@@ -7547,8 +7645,9 @@ static const char *textoLeitura(int op) {
     return sairArmado == op ? i18n("OK de novo para remover") : "";
   if (op == AJ_MDB_CHAVE) {
     // A chave chega pela CONTA (sync.c -> extras_definir_chave) ou pelo
-    // arquivo art/mdblist.txt. Mostra so o estado, nunca os caracteres — a
-    // linha e de leitura justamente porque nao ha teclado nesta tela.
+    // arquivo art/mdblist.txt. Mostra so o estado, nunca os caracteres.
+    // Casa (2026-12-14): or typed on this TV, shown by its last four characters.
+    if (extras_mdblist_chave_da_tv()) return mdbChaveMascarada();
     return extras_mdblist_tem_chave() ? i18n("definida") : i18n("ausente");
   }
   if (op == AJ_HERO_CATALOGOS) return heroFonteRotulo();
@@ -7954,6 +8053,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_IPTV_CONTA: case AJ_IPTV_ADD_XTREAM: case AJ_IPTV_ADD_M3U: case AJ_IPTV_ADD_STALKER: case AJ_IPTV_ATIVA:
       return "O Guia de TV reúne todas as contas ativadas deste perfil.";
     case AJ_IPTV_NOME: return "Nome da conta";
+    case AJ_IPTV_CELULAR: return "Mostra um código QR. No celular você preenche nome, servidor, usuário e senha em uma página só, e eles entram aqui de uma vez.";
     case AJ_IPTV_REMOVER: return "Apaga apenas a conta selecionada e seus canais.";
     case AJ_GUIA_FONTE: return "Fontes exibidas no Guia de TV.";
     case AJ_GUIA_RECARREGAR: return "Mantém os canais disponíveis durante a atualização.";
@@ -8247,6 +8347,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_BRILHO_PLAYER: return "Escurece os controles, o título e a barra do player (as legendas não mudam). Com o filme tocando e a barra parada, ela ainda baixa um degrau até você apertar uma tecla.";
     case AJ_BUSCA_CINEMETA: return "Só a busca. Ligado (padrão): consulta o catálogo do Nuvio e, se ele falhar, o Cinemeta; um add-on Cinemeta instalado também responde. Desligado: o Cinemeta fica de fora da busca. Não mexe nas fileiras da Home (use Fileiras da Home) nem na ficha do título.";
     case AJ_BUSCA_NUVIO: return "Onde ficam os resultados do catálogo do Nuvio (os grupos Filmes e Séries da busca). Primeiro (padrão): antes dos seus add-ons. Por último: depois deles, para os seus resultados virem na frente. Desligado: a busca não consulta o catálogo do Nuvio. O Continuar assistindo não muda.";
+    case AJ_BUSCA_ESTILO: return "Clássica: um grupo de resultados por catálogo, cada um na sua fileira. Unificada (padrão): o melhor resultado em cima e todos os outros juntos numa grade só, sem repetidos, com filtros para ver tudo, só filmes, só séries ou só pessoas.";
     case AJ_BUSCA_ORIGEM: return "Ligado (padrão): cada grupo de resultados diz de qual fonte veio, como de AIOMetadata. Desligado: só o nome do grupo. Com uma única fonte de busca ativa, a fonte nunca aparece.";
     case AJ_ENQUETES: return "Ligado, o Nuvio pode convidar você a votar numa enquete curta na ilha do relógio. Desligado, nenhuma aparece. A escolha fica na sua conta.";
     case AJ_RELOGIO: return "Desligado, a pílula do relógio não fica na tela em repouso. Os avisos continuam saindo dela: ela aparece só para o aviso e some depois.";
@@ -8263,6 +8364,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_FONTE_REGEX_MODELO: return "Padrões prontos: idiomas como os add-ons escrevem, áudio MULTI ou DUAL, 4K e Remux. Escolher um troca o padrão da regex.";
     case AJ_ESPACO_FILEIRAS: return "O espaço vertical entre uma fileira da Home e a seguinte. Com menos cabem mais fileiras na tela, com mais a Home fica mais arejada.";
     case AJ_ESPACO_TITULOS: return "O espaço horizontal entre os cartazes de uma fileira da Home.";
+    case AJ_TAXA_FILME: return "Só sem interrupção (padrão): a TV muda de frequência apenas quando consegue sem apagar a imagem. Sempre: a TV passa para a frequência do vídeo (24, 25, 50 Hz) mesmo que a tela fique preta por um instante, e volta ao sair. Vale a partir do próximo vídeo.";
     case AJ_TUNNELING: return "Sincronização de áudio e vídeo por hardware. Pode melhorar a reprodução em alguns aparelhos Android TV. Vale a partir do próximo vídeo.";
     case AJ_HDR_INTERFACE: return "HDR experimental para os menus. Branco limitado a 203 nits. Reinicie o app após mudar. Sem suporte, usa SDR.";
     case AJ_AMPLIAR_UI: return "Só vale com a resolução em 1080p ou 720p: o app amplia a interface para a tela (usa mais GPU). Na Automática e na 4K quem amplia é a TV. Reinicie o app depois de mudar.";
@@ -8312,12 +8414,14 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_CACHE_SEEK: return "Com retomada rápida, guarda só o último título por até 3 horas. Trocar de perfil ou pouco espaço apagam o trecho.";
     case AJ_ANIM: return "Use Reduzidas para movimentos mais discretos ao navegar pela interface.";
     case AJ_RESOLUCAO: return "Resolução controla a nitidez; efeitos controlam a velocidade. Automática nunca baixa para 720p. Reinicie após mudar a resolução; o vídeo não muda.";
+    case AJ_LEMBRAR_PERFIL: return "Abre o último perfil escolhido ao iniciar o app, sem perguntar. Desligado por padrão, só nesta TV. Perfis com PIN continuam pedindo o PIN. Dá para trocar de perfil pelo menu a qualquer momento.";
     case AJ_PERFIL_ATIVO: return "Perfil em uso nesta TV. Trocar de perfil é feito na tela de perfis, ao abrir o app.";
     case AJ_SYNC: return "Estado da última troca de dados com a sua conta: addons, progresso, coleções e preferências.";
     case AJ_ADDONS: return "Adicione, altere ou remova os addons da sua conta, e ligue ou desligue cada um.";
     case AJ_PLUGINS: return "Scrapers em JavaScript dos repositórios de plugins do Nuvio, como mais uma fonte na lista, ao lado dos add-ons. Os repositórios vêm da sua conta. Desligado por padrão.";
     case AJ_TRAKT: return "Conecta a sua conta do Trakt para marcar o que assistiu e usar a sua lista.";
     case AJ_SIMKL: return "Conecta a sua conta do Simkl, uma alternativa ao Trakt para acompanhar séries.";
+    case AJ_WETRAKR: return "Conecta a sua conta do WeTrakr: o que você assiste aparece lá e fica marcado como visto ao chegar ao fim. Só envia, não lê.";
     case AJ_FLOPPY: return "Conecta o seu servidor Floppy: o que você assiste vai para o diário dele. Só envia, não lê.";
     case AJ_DISCORD: return "Mostra no seu perfil do Discord o que você está assistindo, com o cartaz e o tempo. Só sai alguma coisa enquanto um vídeo toca neste perfil.";
     case AJ_SAIR: return "Sai da conta nesta TV e apaga daqui a sessão, os addons e o progresso guardados.";
@@ -8338,8 +8442,9 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_GUIA: return "O que o Nuvio faz, em 12 capítulos. Cada recurso diz onde fica e tem um atalho para ele.";
     case AJ_DICASCONTROLE: return "Dicas do controle";
     case AJ_NOVIDADES20: return "O tour do que mudou na 2.0, capítulo por capítulo, com o que vale neste aparelho. Abre do começo.";
-    // Casa (2026-12-12): honest framing, Nuviofy derives from Nuvio Legacy and the QRs support its original author.
-    case AJ_APOIAR: return "O Nuviofy nasce do Nuvio Legacy. Se ele te ajuda, você pode apoiar o autor original: aponte a câmera do celular para um dos QR. É opcional: nada muda no app.";
+    // Casa (2026-12-14): the panel now says by itself whose code is whose (the small ones sit under "support the
+    // original project too"), so the text speaks only of the large one.
+    case AJ_APOIAR: return "Se quiser apoiar o desenvolvimento do Nuviofy, faça uma doação: aponte a câmera do celular para o QR grande. O app vai ser sempre gratuito e nunca vai pedir um pagamento obrigatório: é só uma ajuda a mais, se você puder.";   // Casa (2026-12-14): Gianluca's wording, Nuviofy first, then the original author's two.
     case AJ_LOG_REDE: return "Mostra o registro desta TV numa página da sua rede: abra o endereço abaixo no celular ou no computador, na mesma rede. Sem senhas nem chaves; endereços vão cortados no host. Desligue quando terminar.";
     case AJ_ENVIAR_LOG: return "Manda os últimos 200 KB do registro desta sessão (sem senhas nem chaves) para quem faz o app. Use quando algo estiver errado agora.";
     case AJ_ENVIO_AUTO: return "Ligado, o app manda o registro sozinho: o da sessão anterior ao abrir e o desta a cada minuto. Sem senhas nem chaves; serve para achar o que trava a Samsung. Desligue quando quiser.";
@@ -8364,7 +8469,8 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_TMDB_COL: return "A aba de coleção/saga (as outras partes da franquia) na página do filme.";
     case AJ_TMDB_CW: return "Usa o TMDB para preencher os cartazes da fileira de retomada.";
     case AJ_MDB_LIGADO: return "O MDBList junta notas de várias fontes na página do título. Desligar esconde a fileira inteira.";
-    case AJ_MDB_CHAVE: return "A chave vem da sua conta Nuvio ou do arquivo do pacote. Não dá para digitar nesta TV.";
+    case AJ_MDB_CHAVE: return "Sua chave do MDBList, gratuita em mdblist.com/preferences. Com ela aparecem as notas no título e, se você ligar, o MDBList registra o que você assiste. A digitada aqui fica só nesta TV e vale no lugar da chave da conta.";
+    case AJ_MDB_VISTO: return "Avisa o MDBList do que está tocando: o título aparece como em andamento e fica marcado como visto ao passar de 80%. Usa a chave do MDBList. Desligado por padrão.";
     case AJ_SEEKR_LIGADO: case AJ_SEEKR_CHAVE: return seekrAjuda(op);
     case AJ_SEEKR_FITA: return "Mostra o quadro anterior e o seguinte ao lado da miniatura, com o tempo de cada um. Deixa claro que há um quadro a cada 10 segundos.";
     case AJ_SEEKR_AJUSTE: return "Use quando a miniatura mostra sempre a cena de alguns segundos antes ou depois. Acontece quando a sua versão do título é diferente da usada pelo Seekr (outro corte, abertura mais longa). Vale para todos os títulos; volte a 0 ao trocar de filme.";
@@ -8477,6 +8583,9 @@ static const char *efeitoOpcao(int op) {
       return "Pede o OK duas vezes. Para voltar é preciso entrar de novo pelo QR.";
     case AJ_SALVOS_DEST:
       return "Escolhe de onde vem a Biblioteca e para onde o + também publica. A lista desta TV recebe o título em todos os casos.";
+    case AJ_WETRAKR:
+      return wetrakr_ligado() ? "conectado — OK desconecta"
+        : "OK mostra um QR. No celular você entra no WeTrakr, copia o código e cola na mesma página.";
     case AJ_FLOPPY:
       return floppy_estado() == FLP_LIGADO ? "conectado — OK desconecta"
         : "OK pede o endereço do servidor e mostra QR e código. Para um token do Floppy, escreva o endereço, um espaço e o token.";
@@ -9878,6 +9987,7 @@ static void frRegexAbrir(void) {
   stCampo = AJ_FONTE_REGEX_PADRAO;
   teclado_abrir_com("Padrão da regex", "Ex.: ESP|Latino|Castellano. Vazio apaga.",
                     FR_REGEX_MAX, FR_ALFA_REGEX, atual[0] ? atual : NULL);
+  teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
   teclado_aceitar_utf8(1);
 }
 #ifdef AJUSTES_TESTE
@@ -10199,6 +10309,13 @@ static void eventoTela(const SDL_Event *e) {
       frAberta=8;faRetornarFolha=0;faIptvSessao=nv_perfil_sessao_ler();faFoco=faCol=0;faMontar();return;
     }
     if(focoOp==AJ_IPTV_SALVAR) { ajIptvSalvar();return; }
+    // Casa (2026-12-14): Reddit asked for it: the QR per field meant four scans for one account.
+    // One page with the four fields; the answer is read in ajustes_atualizar.
+    if(focoOp==AJ_IPTV_CELULAR) {
+      static const char *const rot[4] = { "Nome da conta", "Servidor", "Usuário", "Senha" };
+      celb_abrir_campos(CELB_XTREAM, "Adicionar conta Xtream", rot, 4);
+      return;
+    }
     if(focoOp==AJ_IPTV_CANCELAR) { ajIptvVoltar();return; }
     if(ajIptvAdicionar(focoOp)) { ajIptvNovaAbrir(focoOp);return; }
     if(focoOp==AJ_IPTV_NOME) {
@@ -10335,6 +10452,7 @@ static void eventoTela(const SDL_Event *e) {
       stCampo = focoOp;
       teclado_abrir_com("Chave do Seekr", "Chave pessoal: seekr.tv. Vazio apaga.",
                         90, SEEKR_ALFA, NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       return;
     }
     if (focoOp == AJ_SEEKR_TESTAR) { skTesteIniciar(); return; }
@@ -10358,10 +10476,18 @@ static void eventoTela(const SDL_Event *e) {
       if (a >= 0 && selospacote_da_tv(a)) { selospacote_remover(a); spResultado = -1; spEspelhar(); }
       return;
     }
+    if (focoOp == AJ_MDB_CHAVE) {   // Casa (2026-12-14): as below, the key never returns to the field
+      stCampo = focoOp;
+      teclado_abrir_com("Chave do MDBList", "Chave de API: mdblist.com/preferences. Vazio apaga.",
+                        64, "0123456789abcdefghijklmnopqrstuvwxyz", NULL);
+      teclado_permitir_vazio(1);
+      return;
+    }
     if (focoOp == AJ_TMDB_CHAVE) {   // Casa (2026-12-13): as below, the key never returns to the field
       stCampo = focoOp;
       teclado_abrir_com("Chave do TMDB", "Chave de API v3: themoviedb.org/settings/api. Vazio apaga.",
                         40, "0123456789abcdef", NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       return;
     }
     if (focoOp == AJ_FANART_CHAVE) {
@@ -10370,6 +10496,7 @@ static void eventoTela(const SDL_Event *e) {
       stCampo = focoOp;
       teclado_abrir_com("Chave do fanart.tv", "Chave pessoal: fanart.tv/get-an-api-key. Vazio apaga.",
                         40, "0123456789abcdef", NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       return;
     }
     if (focoOp == AJ_P2P_URL) {
@@ -10378,12 +10505,14 @@ static void eventoTela(const SDL_Event *e) {
       // a redigitar tudo no D-pad. Vazio esquece.
       teclado_abrir_com("Endereço do servidor P2P", "IP e porta do servidor Stremio: 192.168.1.5:11470. Vazio apaga.",
                         64, ST_ALFA_PORTAL, p2pEndereco[0] ? p2pEndereco : NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       return;
     }
     if (focoOp == AJ_CURADORIA_URL) {
       stCampo = focoOp;
       teclado_abrir_com("Endereço da curadoria", "Endereço de um JSON com uma recomendação de filme. Vazio apaga.",
                         299, CUR_ALFA_URL, curadoria_url()[0] ? curadoria_url() : NULL);
+      teclado_permitir_vazio(1);   // Casa (2026-12-14): the hint says "empty erases", so an empty field has to be accepted
       return;
     }
     if (focoOp >= AJ_JF_SERVIDOR && focoOp <= AJ_JF_SAIR) { jfAtivar(focoOp); return; }
@@ -10400,6 +10529,9 @@ static void eventoTela(const SDL_Event *e) {
                         : focoOp == AJ_DEBRID_TB ? "Chave do TorBox" : "Chave do Premiumize",
                         "Chave de API da sua conta. Vazio apaga.",
                         96, DEB_ALFA, NULL);
+      // Casa (2026-12-14): the hint says "empty erases", but the keyboard refused an empty
+      // confirmation, so a key typed here (an expired TorBox one, Reddit) could never be removed.
+      teclado_permitir_vazio(1);
       return;
     }
     if (debTesteServico(focoOp) >= 0) { adTesteIniciar(debTesteServico(focoOp)); return; }
@@ -10411,6 +10543,19 @@ static void eventoTela(const SDL_Event *e) {
     if (focoOp == AJ_SIMKL) {
       if (simklauth_token()[0]) { simklauth_desconectar(); simkl_esquecer(); desc_repetir(); }
       else simklauth_comecar();
+      return;
+    }
+    // Casa (2026-12-14): WeTrakr has no short code for third-party apps. The phone card shows one
+    // QR; its page has the link to WeTrakr and the field for the code it gives (wetrakr.h). The
+    // answer is read in ajustes_atualizar.
+    if (focoOp == AJ_WETRAKR) {
+      static const char *const rot[1] = { "Código do WeTrakr" };
+      char url[700];
+      if (wetrakr_trocando()) return;
+      if (wetrakr_ligado()) { wetrakr_desligar(); uxNotificar("WeTrakr desconectado."); }
+      else if (!wetrakr_login_url(url, sizeof url) ||
+               !celb_abrir_ligacao(CELB_WETRAKR, "Conectar o WeTrakr", rot, 1, url, "Abrir o WeTrakr"))
+        uxNotificar("Não foi possível agora. Tente novamente.");   // never a silent OK
       return;
     }
     if (focoOp == AJ_FLOPPY) {
@@ -10436,6 +10581,7 @@ static void eventoTela(const SDL_Event *e) {
       simklauth_esquecer();
       simkl_esquecer();
       floppy_esquecer();
+      wetrakr_esquecer();   // Casa (2026-12-14)
       // A ordem e o liga/desliga das fileiras sao da home de QUEM SAIU, como a
       // ordem que vem da conta (ver catordem_esquecer). Sem isto, a proxima
       // pessoa herda a home montada pela anterior.
@@ -10484,6 +10630,39 @@ void ajustes_atualizar(float dt, Uint32 agora) {
   // Ajustes, como o OK em "Atualizar o aplicativo" ja fazia.
   if (atualizacao_busca_achou() && !atualizacao_aberta()) atualizacao_abrir();
   if (teclado_aberto() && !pessoas_aberto()) teclado_atualizar(dt, agora);
+  // Casa (2026-12-14): the Xtream account typed on the phone: name, server, user, password,
+  // one per line (celular.h). Only fields that came with text replace the draft, so a second
+  // send can fix one field. Never logged. Wrong session or form gone: the text is dropped.
+  { char cel[CEL_CORPO_MAX + 1];
+    if (celb_pegar(CELB_XTREAM, cel, sizeof cel)) {
+      if (iptvForm.tipo == IPTV_XTREAM && iptvForm.nova && nv_perfil_sessao_atual(iptvForm.sessao)) {
+        char *dst[4] = { iptvForm.nome, iptvForm.servidor, iptvForm.usuario, iptvForm.senha };
+        size_t cap[4] = { sizeof iptvForm.nome, sizeof iptvForm.servidor, sizeof iptvForm.usuario, sizeof iptvForm.senha };
+        char *p = cel;
+        for (int i = 0; i < 4 && p; i++) {
+          char *f = strchr(p, '\n');
+          if (f) *f = 0;
+          if (*p) snprintf(dst[i], cap[i], "%s", p);
+          p = f ? f + 1 : NULL;
+        }
+        iptvForm.entradaInicial = 0;
+        uxNotificar("Dados recebidos do celular. Confira e salve.");
+      }
+      memset(cel, 0, sizeof cel);
+    } }
+  // Casa (2026-12-14): the WeTrakr code pasted on the phone goes to the exchange (never logged),
+  // and the answer of the exchange becomes a notice.
+  { char cod[CEL_CORPO_MAX + 1];
+    if (celb_pegar(CELB_WETRAKR, cod, sizeof cod)) {
+      uxNotificar(wetrakr_trocar(cod) ? "Conectando ao WeTrakr…" : "O WeTrakr não aceitou o código. Tente de novo.");
+      memset(cod, 0, sizeof cod);
+    }
+    switch (wetrakr_resultado()) {
+      case WTK_OK:       uxNotificar("WeTrakr conectado."); break;
+      case WTK_RECUSADO: uxNotificar("O WeTrakr não aceitou o código. Tente de novo."); break;
+      case WTK_SEM_REDE: uxNotificar("Não foi possível agora. Tente novamente."); break;
+      default: break;
+    } }
   // O resultado e CONSUMIDO NA LEITURA (ver teclado.h): ler duas vezes daria
   // TECLADO_NADA na segunda, e por isso a gravacao acontece aqui, uma vez.
   // COM A MODAL DE PESSOAS ABERTA O TECLADO E DELA: ler aqui consumiria o
@@ -10513,6 +10692,8 @@ void ajustes_atualizar(float dt, Uint32 agora) {
       else if (stCampo == AJ_XTREAM_SENHA)    xtream_definir_senha(teclado_texto());
       else if (stCampo == PF_CAMPO) { if (pfDigitado(teclado_texto())) r = TECLADO_NADA; }
       else if (stCampo == AJ_FANART_CHAVE)    fanartDefinir(teclado_texto());
+      else if (stCampo == AJ_MDB_CHAVE)   // Casa (2026-12-14)
+        uxNotificar(mdbChaveDefinir(teclado_texto()) ? "Ajuste salvo nesta TV." : "A chave do MDBList é mais longa. Confira em mdblist.com/preferences.");
       else if (stCampo == AJ_TMDB_CHAVE)
         uxNotificar(tmdbChaveDefinir(teclado_texto()) ? "Ajuste salvo nesta TV." : "A chave do TMDB tem 32 caracteres (API v3).");
       else if (stCampo == AJ_SEEKR_CHAVE)     { seekrDefinir(teclado_texto()); atomic_store_explicit(&skTeste, 0, memory_order_release); }
@@ -11207,6 +11388,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_EP_TAMANHO:
     case AJ_DET_BLUR_NAO_VISTOS: case AJ_DET_TRAILER: case AJ_DET_META_EXT:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM:
+    case AJ_BUSCA_ESTILO:
     case AJ_DET_DATA_CHEIA: case AJ_DET_VEU: case AJ_DET_TRAILER_AUTO:
     case AJ_DET_TRAILER_SOM:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_FONTE: case AJ_TRAILER_ZOOM_TPK:
@@ -11229,10 +11411,10 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_ESMAECER: case AJ_BRILHO_PLAYER: case AJ_HDR_UI: case AJ_MANTER_VIDEO:
     case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
       return AJPV_INTERFACE;
-    case AJ_PERFIL_ATIVO: case AJ_SYNC: case AJ_SAIR:
+    case AJ_PERFIL_ATIVO: case AJ_LEMBRAR_PERFIL: case AJ_SYNC: case AJ_SAIR:
     case AJ_PERFIL_PESQ: case AJ_PERFIL_EDITAR: case AJ_PERFIL_INFANTIL: case AJ_ADDONS_PRINCIPAL: case AJ_PROVEDORES_ESCOPO: case AJ_ENQUETES:
       return AJPV_CONTA;
-    case AJ_SALVOS_DEST: case AJ_TRAKT: case AJ_SIMKL: case AJ_FLOPPY: case AJ_DISCORD: case AJ_HIST_CONTA: case AJ_SOCIAL:
+    case AJ_SALVOS_DEST: case AJ_TRAKT: case AJ_SIMKL: case AJ_FLOPPY: case AJ_WETRAKR: case AJ_DISCORD: case AJ_HIST_CONTA: case AJ_SOCIAL:
       return AJPV_RASTREIO;
     case AJ_VERSAO_I: case AJ_ATUALIZAR: case AJ_ENVIAR_LOG: case AJ_GUIA: case AJ_NOVIDADES20: case AJ_DICASCONTROLE: case AJ_APOIAR:
     case AJ_ENVIO_AUTO: case AJ_VER_REGISTRO: case AJ_LOG_REDE:
@@ -11246,7 +11428,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_TMDB_EPS: case AJ_TMDB_TRAILERS: case AJ_TMDB_MAIS:
     case AJ_TMDB_COL: case AJ_TMDB_CW:
       return AJPV_TMDB;
-    case AJ_MDB_LIGADO: case AJ_MDB_CHAVE: case AJ_MDB_TRAKT:
+    case AJ_MDB_LIGADO: case AJ_MDB_CHAVE: case AJ_MDB_VISTO: case AJ_MDB_TRAKT:
     case AJ_MDB_IMDB: case AJ_MDB_TMDB: case AJ_MDB_LETTER:
     case AJ_MDB_TOMATES: case AJ_MDB_AUDIENCIA: case AJ_MDB_META:
     case AJ_MDB_MAL:

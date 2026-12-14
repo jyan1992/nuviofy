@@ -1283,6 +1283,7 @@ typedef struct {
   Legenda itens[LEG_MAX];
   unsigned char grupo[LEG_MAX];
   int n;
+  int comExtras;   // Casa (2026-12-14): this answer came from the request WITH extras (the add-on knew the file)
 } LegLote;
 
 static int arrayDeLegendas(const char *corpo) {
@@ -1375,20 +1376,45 @@ typedef struct { LegBusca *B; int i; } LegFio;
 static void publicarLegendas(LegBusca *B, int final) {
   Legenda *achadas;
   int n;
+  unsigned char comExtras[ADD_MAX];
   if (B->manter && !final) return;
   achadas = calloc(LEG_MAX, sizeof *achadas);
   if (!achadas) return;
+  memset(comExtras, 0, sizeof comExtras);
   pthread_mutex_lock(&B->m);
   n = distribuirLegendas(B->lotes, B->nLotes, B->nGrupos, achadas);
+  { int a; for (a = 0; a < B->nLotes && a < ADD_MAX; a++) comExtras[a] = B->lotes[a].comExtras && B->lotes[a].n > 0; }
   pthread_mutex_unlock(&B->m);
   int atual = nv_perfil_sessao_travar(B->sessao);
   pthread_mutex_lock(&legTrava);
   if (atual && !legParar && B->geracao == legGeracao) {
     if (B->manter) {
-      int i;
+      int i, antes = nLegs, trocadas = 0;
+      static unsigned char usada[LEG_MAX];   // serialized by legTrava
+      memset(usada, 0, sizeof usada);
       // Mantem ordem e indices atuais: a escolha ativa continua na mesma entrada.
-      for (i = 0; i < n && nLegs < LEG_MAX; i++)
-        if (!legendaRepetida(legs, nLegs, &achadas[i])) legs[nLegs++] = achadas[i];
+      // Casa (2026-12-14), Legacy issue 1096: an add-on that now answered knowing the file (Subtitle Sync: synced
+      // versions) used to have its new entries appended AFTER its first, blind answer, so the menu opened on
+      // "not synced" lines and the automatic pick took one of those. Its new entry now takes the PLACE of one of
+      // its old entries in the same language: no index moves (the player addresses this list by index), the
+      // language of each line stays, and the informed answer wins. What has no old place is appended as before;
+      // an add-on that answered without extras (or with nothing) keeps everything it had.
+      for (i = 0; i < n; i++) {
+        const Legenda *l = &achadas[i];
+        int j, lugar = -1;
+        // An entry the informed answer repeats keeps its place: it is not a seat for another new entry.
+        { int rep = 0;
+          for (j = 0; j < nLegs; j++)
+            if (!strcmp(legs[j].url, l->url) ||
+                (l->id[0] && legs[j].addonIndice == l->addonIndice && !strcmp(legs[j].id, l->id))) { if (j < antes) usada[j] = 1; rep = 1; }
+          if (rep) continue; }
+        if (l->addonIndice >= 0 && l->addonIndice < ADD_MAX && comExtras[l->addonIndice])
+          for (j = 0; j < antes; j++)
+            if (!usada[j] && legs[j].addonIndice == l->addonIndice && !strcmp(legs[j].idioma, l->idioma)) { lugar = j; break; }
+        if (lugar >= 0) { legs[lugar] = *l; usada[lugar] = 1; trocadas++; }
+        else if (nLegs < LEG_MAX) legs[nLegs++] = *l;
+      }
+      if (trocadas) printf("[legendas] com extras: %d entrada(s) tomaram o lugar das sem extras\n", trocadas);
     } else {
       memcpy(legs, achadas, sizeof legs);
       nLegs = n;
@@ -1521,6 +1547,7 @@ static void *buscarUmAddon(void *u) {
            erro && erro[0] ? ": " : "", erro ? erro : ""); }
   fflush(stdout);
   free(corpo);
+  lote->comExtras = comExtras && !recuou;
   pthread_mutex_lock(&B->m);
   B->lotes[i] = *lote;
   pthread_mutex_unlock(&B->m);

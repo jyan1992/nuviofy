@@ -23,6 +23,7 @@ typedef struct {
   char toca[600];     // file:// of the reduced one, or empty
   long expira;        // epoch; resposta negativa vale YT_NEG_S
   float zoom;         // ver trailerytb_zoom
+  float tarja;        // see trailerytb_tarja
   int  emVoo, respondeu, removido;   // removed: YouTube answered without a trailer (not network)
 } Entrada;
 static Entrada tab[YT_MAX];
@@ -307,7 +308,7 @@ static int barraDoQuadro(const char *yt, int k) {
   SDL_FreeSurface(c);
   return r;
 }
-static float medirZoom(const char *yt) {
+static float medirZoom(const char *yt, float *tarja) {
   int b[3], n = 0, k, i, barra;
   for (k = 1; k <= 3; k++) {
     int v = barraDoQuadro(yt, k);
@@ -321,7 +322,13 @@ static float medirZoom(const char *yt) {
   fflush(stdout);
   if (barra < 3) return 1.0f;
   barra++;                         // the soft edge of the bar
-  return 180.0f / (180.0f - 2.0f * (float)barra);
+  *tarja = (float)barra / 180.0f;
+  // Casa (2026-12-14): the zoom that removes the bars of a cinema-format trailer completely is ~1.35: it cuts a
+  // quarter of the picture at the sides and blows a 720p video up until it is grainy (owner: "too zoomed, some
+  // grainy"). It stops at 1.20; what is left of the bars is a thin band behind the top bar and the rows.
+  // Seen on the Mi Box: a 2.2:1 trailer needs 1.25, and stopping it at 1.20 left two slivers of 15 px that look
+  // like a mistake. Up to 1.27 the bars go away completely; the cap is only for the wider formats.
+  { float z = 180.0f / (180.0f - 2.0f * (float)barra); return z > 1.27f ? 1.20f : z; }
 }
 #endif
 
@@ -329,7 +336,7 @@ static void *buscar(void *arg) {
   char yt[16], vis[1024], hls[8192], motivo[48], toca[600] = "";
   char *master = NULL;
   long expira = 0, neg = YT_NEG_S;
-  float zoom = 0.0f;
+  float zoom = 0.0f, tarja = 0.0f;
   unsigned i;
   Entrada *e;
   snprintf(yt, sizeof yt, "%s", (const char *)arg);
@@ -349,12 +356,13 @@ static void *buscar(void *arg) {
     free(master);
   }
 #ifdef NV_ANDROID
-  if (toca[0]) zoom = medirZoom(yt);
+  if (toca[0]) zoom = medirZoom(yt, &tarja);
 #endif
   trancar();
   e = reservar(yt);
   snprintf(e->toca, sizeof e->toca, "%s", toca);
   e->zoom = zoom;
+  e->tarja = tarja;
   e->expira = toca[0] ? expira : (long)time(NULL) + neg;
   e->removido = !toca[0] && neg != 60;
   e->respondeu = 1; e->emVoo = 0;
@@ -404,6 +412,18 @@ float trailerytb_zoom(const char *fonte) {
   for (i = 0; i < nTab; i++) if (tab[i].toca[0] && !strcmp(tab[i].toca, fonte)) { z = tab[i].zoom; break; }
   destrancar();
   return z;
+}
+
+// Casa (2026-12-14): the measured bar itself, as a fraction of the frame height (one bar). The zoom
+// above is capped, so it cannot give the bar back; the page needs it to slide the frame up instead.
+float trailerytb_tarja(const char *fonte) {
+  float t = 0.0f;
+  int i;
+  if (!fonte || !fonte[0]) return 0.0f;
+  trancar();
+  for (i = 0; i < nTab; i++) if (tab[i].toca[0] && !strcmp(tab[i].toca, fonte)) { t = tab[i].tarja; break; }
+  destrancar();
+  return t;
 }
 
 int trailerytb_respondeu(const char *yt) {

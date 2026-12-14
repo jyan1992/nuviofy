@@ -226,6 +226,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_BUSCA_CINEMETA: return "aj_list-x";
     case AJ_BUSCA_NUVIO: return "aj_arrow-down";
     case AJ_BUSCA_ORIGEM: return "aj_tag";
+    case AJ_BUSCA_ESTILO: return "aj_search";
     case AJ_ESMAECER: return "aj_moon";
     case AJ_DESCANSO_ESTILO: return "aj_image";
     case AJ_DESCANSO_FONTE: return "aj_film";
@@ -250,6 +251,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_IPTV_NOME: case AJ_IPTV_ATIVA: case AJ_IPTV_REMOVER:
     case AJ_IPTV_LISTA_XTREAM: case AJ_IPTV_LISTA_M3U: case AJ_IPTV_LISTA_STALKER:
     case AJ_IPTV_ACOES: case AJ_IPTV_EXCLUIR: case AJ_IPTV_SALVAR: case AJ_IPTV_CANCELAR:
+    case AJ_IPTV_CELULAR:
     case AJ_GUIA_ORDEM: case AJ_IPTV_ORDEM: case AJ_EPG_MEMORIA: case AJ_GUIA_CATEGORIAS:
     case AJ_ESCALA_TEXTO: case AJ_DET_ESPACO: case AJ_NT_ORDEM: case AJ_ARTE_TOM: case AJ_PALCO_FUNDO:
     case AJ_NT_EP:
@@ -262,7 +264,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_LIVETV_MODO: return "aj_stethoscope";
     case AJ_LIVETV_PROXY: return "aj_stethoscope";
     case AJ_LIVETV_SUGERIR: return "aj_layers";
-    case AJ_PERFIL_ATIVO: return "aj_user-round";
+    case AJ_PERFIL_ATIVO: case AJ_LEMBRAR_PERFIL: return "aj_user-round";
     case AJ_SYNC: return "aj_cloud";
     case AJ_ADDONS: return "aj_user-round";
     case AJ_PLUGINS: return "aj_puzzle";
@@ -274,6 +276,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_TRAKT: return "aj_plug";
     case AJ_SIMKL: return "aj_plug";
     case AJ_FLOPPY: return "aj_plug";
+    case AJ_WETRAKR: return "aj_plug";   // Casa (2026-12-14)
     case AJ_SALVOS_DEST: return "aj_plug";
     case AJ_CW_FONTE: return "aj_plug";
     case AJ_CW_PROXIMO: return "aj_plug";
@@ -286,6 +289,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_DEBRID_RD_TESTAR: case AJ_DEBRID_TB_TESTAR: case AJ_DEBRID_PM_TESTAR:
     case AJ_DEBRID_AD_TESTAR: return "aj_key-round";
     case AJ_MDB_CHAVE: return "aj_key-round";
+    case AJ_MDB_VISTO: return "aj_circle-check";   // Casa (2026-12-14)
     case AJ_FANART_CHAVE: case AJ_TMDB_CHAVE: return "aj_key-round";
     case AJ_P2P_LIGADO: return "aj_user-round";
     case AJ_P2P_URL: return "aj_user-round";

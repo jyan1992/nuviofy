@@ -17,7 +17,11 @@
 #define NV_URL_DISCORD "https://discord.gg/9NWr6SHyzJ"
 
 // Discord compartilha so o desenho; APOIO_N/apoio_qual continuam so doacoes.
-enum { APOIO_PATREON = 0, APOIO_KOFI = 1, APOIO_N, APOIO_DISCORD = APOIO_N };
+// Casa (2026-12-14): Nuviofy's own Ko-fi page (Gianluca: "anche sull'app metterei ... fai una donazione"). It sits
+// AFTER Discord so that apoio_n/apoio_qual keep meaning the original author's two addresses: the what's new cards
+// of the old versions lay those out by count and must not change. Only Settings draws this one, first.
+#define NV_URL_NUVIOFY "https://ko-fi.com/nuviofy"
+enum { APOIO_PATREON = 0, APOIO_KOFI = 1, APOIO_N, APOIO_DISCORD = APOIO_N, APOIO_NUVIOFY, APOIO_TOTAL };
 
 // Quantos enderecos estao preenchidos, e o i-esimo deles (APOIO_*); -1 fora.
 int apoio_n(void);

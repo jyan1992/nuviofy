@@ -31,10 +31,10 @@ static const Item TELA[] = {
   // ---- VOCE ----------------------------------------------------------------------
   SEC("Você", "Perfil, sincronização, Trakt, Simkl e avisos", "aj_user-round", AJS_CONTAS),
     ROTA("Perfil", AJS_CONTAS, 23),
-      OPC(AJ_PERFIL_ATIVO), OPC(AJ_SYNC),
+      OPC(AJ_PERFIL_ATIVO), OPC(AJ_LEMBRAR_PERFIL), OPC(AJ_SYNC),
       OPC(AJ_PERFIL_PESQ), OPC(AJ_PERFIL_EDITAR), OPC(AJ_PERFIL_INFANTIL), OPC(AJ_SAIR),
     ROTA("Trakt e Simkl", AJS_CONTAS, 33),
-      OPC(AJ_TRAKT), OPC(AJ_SIMKL), OPC(AJ_FLOPPY), OPC(AJ_SALVOS_DEST), OPC(AJ_HIST_CONTA), OPC(AJ_SOCIAL), OPC(AJ_DISCORD),
+      OPC(AJ_TRAKT), OPC(AJ_SIMKL), OPC(AJ_FLOPPY), OPC(AJ_WETRAKR), OPC(AJ_SALVOS_DEST), OPC(AJ_HIST_CONTA), OPC(AJ_SOCIAL), OPC(AJ_DISCORD),
     ROTA("Notificações", AJS_CONTAS, 8), OPC(AJ_ENQUETES),
 
   // ---- TELA INICIAL E APARENCIA --------------------------------------------------
@@ -77,7 +77,7 @@ static const Item TELA[] = {
     // on underneath (notaLigarPar).
     ROTA("Notas", AJS_TITULO, 4),
       // Casa (11/12/2026): the eleven per-source rows became one sheet, "Quais notas ver".
-      OPC(AJ_NT_ORDEM), OPC(AJ_MDB_CHAVE),
+      OPC(AJ_NT_ORDEM), OPC(AJ_MDB_CHAVE), OPC(AJ_MDB_VISTO),
   MAIS(),
     ROTA("Estilo", AJS_HOME, 12),
       OPC(AJ_HERO_CHEIO), OPC(AJ_FUNDO_DIN), OPC(AJ_FUNDO_DIN_COR), OPC(AJ_HERO_CATALOGOS),
@@ -199,7 +199,7 @@ static const Item TELA[] = {
     ROTA("Som e vídeo desta TV", AJS_REPRODUCAO, 18),
       OPC(AJ_DTS_AC3),
 #ifdef NV_ANDROID
-      OPC(AJ_TUNNELING),
+      OPC(AJ_TUNNELING), OPC(AJ_TAXA_FILME),
 #endif
 #if !defined(NV_TPK) && !defined(NV_ANDROID)
       OPC(AJ_DV_MKV),
@@ -228,6 +228,7 @@ static const Item TELA[] = {
       OPC(AJ_TAM_MAX),
     ROTA("Addons", AJS_FONTES, 5),
       OPC(AJ_ADDONS), OPC(AJ_PLUGINS),
+      OPC(AJ_BUSCA_ESTILO),   // Casa (2026-12-14): the search layout is a taste choice, so it sits in the basic list
     ROTA("Debrid", AJS_FONTES, 37),
       OPC(AJ_PROVEDORES_ESCOPO), OPC(AJ_DEBRID_RD), OPC(AJ_DEBRID_TB), OPC(AJ_DEBRID_PM), OPC(AJ_DEBRID_AD),
       OPC(AJ_DEBRID_AD_TESTAR), OPC(AJ_DEBRID_RD_TESTAR),
@@ -239,7 +240,7 @@ static const Item TELA[] = {
     ROTA("De onde vem a arte", AJS_FONTES, 27),
       OPC(AJ_HERO_FUNDO), OPC(AJ_POSTER_PROV),
     ROTA("Contas de TV ao vivo", AJS_TVAOVIVO, 2),
-      OPC(AJ_IPTV_ORDEM), OPC(AJ_IPTV_CONTA), OPC(AJ_IPTV_NOME), OPC(AJ_IPTV_ATIVA),
+      OPC(AJ_IPTV_ORDEM), OPC(AJ_IPTV_CONTA), OPC(AJ_IPTV_CELULAR), OPC(AJ_IPTV_NOME), OPC(AJ_IPTV_ATIVA),
       OPC(AJ_IPTV_LISTA_STALKER), OPC(AJ_IPTV_ADD_STALKER),
       OPC(AJ_IPTV_LISTA_XTREAM), OPC(AJ_IPTV_ADD_XTREAM),
       OPC(AJ_IPTV_LISTA_M3U), OPC(AJ_IPTV_ADD_M3U),

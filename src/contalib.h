@@ -111,6 +111,11 @@ int contalib_sementes_a_seguir(ContaSemente *saida, int max, int doMaisAlto);
 // Goes up when contalib_ler_vistos brought watched items DIFFERENT from the stored ones. The sync rebuilds "Continuar assistindo" only then: the account's "next up" depends on them, and the watched items usually arrive after the row's first build.
 unsigned contalib_vistos_revisao(void);
 
+// Casa (2026-12-13): 1 when the account has an episode of this series watched AFTER `ms`. With
+// `doMaisAlto`, only one at or past (temporada, episodio) counts. It says that a paused episode was
+// left behind (Nuvio: shouldTreatAsActiveInProgressForNextUpSuppression). Any thread.
+int contalib_visto_supera(const char *id, int temporada, int episodio, long long ms, int doMaisAlto);
+
 // The rule above applied to any vector, without a lock: for the test.
 int contalib_sementes_de(const ContaVisto *v, int n, ContaSemente *saida, int max,
                          int doMaisAlto);

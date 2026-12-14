@@ -6017,7 +6017,7 @@ static void desenharGrupos(float a) {
     if ((float)gpFoco < alvo) alvo = (float)gpFoco;
     if ((float)(gpFoco + 1) > alvo + (float)vis) alvo = (float)(gpFoco + 1 - vis);
     if (alvo < 0.0f) alvo = 0.0f;
-    gpRol += (alvo - gpRol) * 0.35f;
+    { static unsigned ult; gpRol = anim_mola(gpRol, alvo, anim_dt(&ult, SDL_GetTicks()), 26.0f); }
     if (alvo - gpRol < 0.01f && gpRol - alvo < 0.01f) gpRol = alvo; }
   gfx_recorte(c.x, listaY - 4.0f, c.w, listaH + 8.0f);
   for (i = 0; i < n; i++) {
@@ -7015,9 +7015,11 @@ static void desenharBanda(float a, Uint32 agora) {
     GfxRect pl;
     fmtHora(agoraT, hora, sizeof hora);
     t = txt_linha(TXT_PG_ROTULO, hora, tf, tf, tf, 255);
-    pl = (GfxRect){ agoraX - ((float)t.w + 20.0f) * 0.5f, yR + 1.0f, (float)t.w + 20.0f, 30.0f };
+    // Casa (2026-12-14): the pill as wide as the widest hour, so it keeps its size.
+    { float lw = txt_largura_fixa(TXT_PG_ROTULO, hora) + 20.0f;
+      pl = (GfxRect){ agoraX - lw * 0.5f, yR + 1.0f, lw, 30.0f }; }
     gfx_cor(pl, 0.5f, ar, ag, ab, a);
-    txt_desenhar_alpha(t, pl.x + 10.0f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
+    txt_desenhar_alpha(t, pl.x + (pl.w - (float)t.w) * 0.5f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
   }
 }
 
@@ -7610,10 +7612,10 @@ void guia_desenhar(Uint32 agora) {
               0.0f, ar, ag, ab, 0.85f * a);
       fmtHora(agoraT, hora, sizeof hora);
       t = txt_linha(TXT_PG_ROTULO, hora, tf, tf, tf, 255);
-      pl = (GfxRect){ agoraX - ((float)t.w + 20.0f) * 0.5f, G_TOPO + 1.0f,
-                      (float)t.w + 20.0f, 30.0f };
+      { float lw = txt_largura_fixa(TXT_PG_ROTULO, hora) + 20.0f;
+        pl = (GfxRect){ agoraX - lw * 0.5f, G_TOPO + 1.0f, lw, 30.0f }; }
       gfx_cor(pl, 0.5f, ar, ag, ab, a);
-      txt_desenhar_alpha(t, pl.x + 10.0f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
+      txt_desenhar_alpha(t, pl.x + (pl.w - (float)t.w) * 0.5f, pl.y + (pl.h - (float)t.h) * 0.5f, a);
     }
 
   } else if (temLinhas) {

@@ -77,6 +77,35 @@ int main(void) {
   donoT = 6; poe(30, 32, 3, 0);
   CHECA(xEm(11) == -1 && xEm(31) == 3 && imgsub_dono_atual() == 6);
   imgsub_limpar();
+  // live picture: no time, replaced and cleared, the drawing keeps what it holds
+  { PgsQuadro p = {0}; ImgsubQuadro *a, *b; float x, y, w, h;
+    CHECA(!imgsub_vivo_pegar());
+    p.tela_w = 1920; p.tela_h = 1080; p.n = 1; p.obj[0].w = p.obj[0].h = 1; p.obj[0].rgba = calloc(4, 1);
+    imgsub_vivo_por(&p); CHECA(!p.obj[0].rgba && !p.n);
+    a = imgsub_vivo_pegar(); CHECA(a && a->n == 1);
+    imgsub_limpar();
+    p.n = 1; p.obj[0].w = 2; p.obj[0].h = 1; p.obj[0].rgba = calloc(8, 1);
+    imgsub_vivo_por(&p); b = imgsub_vivo_pegar();
+    CHECA(b && a && b->id != a->id && b->obj[0].w == 2 && a->obj[0].rgba);
+    imgsub_vivo_limpar(); CHECA(!imgsub_vivo_pegar());
+    imgsub_soltar(a); imgsub_soltar(b);
+    #define PERTO(a, b) ((a) - (b) < .5f && (b) - (a) < .5f)
+    // cropped film (1920x800) with a 16:9 plane: the plane covers the bars too
+    x = 0; y = 140; w = 1920; h = 800;
+    imgsub_vivo_area(1920, 1080, 1920, 1080, &x, &y, &w, &h);
+    CHECA(PERTO(x, 0) && PERTO(y, 0) && PERTO(w, 1920) && PERTO(h, 1080));
+    // 4:3 film: wider plane
+    x = 240; y = 0; w = 1440; h = 1080;
+    imgsub_vivo_area(1920, 1080, 1920, 1080, &x, &y, &w, &h);
+    CHECA(PERTO(x, 0) && PERTO(w, 1920) && PERTO(h, 1080));
+    // zoom beyond the screen: back on the screen
+    x = -336; y = 0; w = 2592; h = 1080;
+    imgsub_vivo_area(1920, 1080, 1920, 1080, &x, &y, &w, &h);
+    CHECA(PERTO(x, 0) && PERTO(y, 0) && PERTO(w, 1920) && PERTO(h, 1080));
+    // DVD: stretches with the picture
+    x = 10; y = 20; w = 300; h = 200;
+    imgsub_vivo_area(720, 576, 1920, 1080, &x, &y, &w, &h);
+    CHECA(PERTO(x, 10) && PERTO(w, 300) && PERTO(h, 200)); }
   if (falhas) { printf("imgsub: %d falha(s)\n", falhas); return 1; }
   puts("imgsub: ok");
   return 0;

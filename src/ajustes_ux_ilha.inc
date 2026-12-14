@@ -2277,6 +2277,7 @@ void ajustes_ui_ilha(GfxRect r, float raioPx, int modal) { ajIlha(r, raioPx, 1, 
 void ajustes_ui_ilha_a(GfxRect r, float raioPx, int modal, float a) { ajIlha(r, raioPx, a, modal); }
 void ajustes_ui_veu(void) { ajVeuModal(); }
 float ajustes_ui_kicker(const char *s, float x, float y, float a) { return ajKicker(s, x, y, a); }
+float ajustes_ui_kicker_grande(const char *s, float x, float y, float a) { return ajCaps(TXT_V2_KICK, s, 2.3f, x, y, 0.72f * a); }   // Casa (2026-12-14)
 float ajustes_ui_meta(const char *k, const char *v, float x, float y, float w) { return ajMeta(k, v, x, y, w, 1); }
 float ajustes_ui_ef(const char *icone, const char *s, float x, float y, float w) {
   float h = ajEf(icone, s, x, y, w, 1);

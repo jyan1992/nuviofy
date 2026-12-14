@@ -75,8 +75,19 @@ void celb_botao(int d, GfxRect r, int focado, PonteiroFn focar, int a, int b, fl
             t / 255.0f, t / 255.0f, t / 255.0f, alpha);
 }
 
+// Casa (2026-12-14): fields of the phone page for the next opening (celb_abrir_campos).
+static const char *const *camposRot;
+static int camposN;
+// Casa (2026-12-14): link of the phone page for the next opening (celb_abrir_ligacao).
+static char ligUrl[700];
+static const char *ligRot;
 int celb_abrir(int d, const char *t) {
   if (d <= CELB_NENHUM || d >= CELB_N || !celular_disponivel()) return 0;
+  celular_fechar();
+  celular_campos(camposRot, camposN);   // 0 fields unless celb_abrir_campos asked: one text area
+  celular_ligacao(ligUrl[0] ? ligUrl : NULL, ligRot);   // none unless celb_abrir_ligacao asked
+  camposRot = NULL; camposN = 0;
+  ligUrl[0] = 0; ligRot = NULL;
   snprintf(titulo, sizeof titulo, "%s", t ? t : "");
   dono = d;
   aberto = 1;
@@ -87,6 +98,28 @@ int celb_abrir(int d, const char *t) {
   celular_abrir(titulo);
   printf("[celular] cartao aberto (dono %d)\n", d);
   return 1;
+}
+
+int celb_abrir_campos(int d, const char *t, const char *const *rotulos, int n) {
+  camposRot = rotulos; camposN = n;
+  // The owner is a settings row, not a celb_botao: without an anchor the card would land in a
+  // corner. Centred on the screen instead (the card places itself below-left of the anchor).
+  if (d > CELB_NENHUM && d < CELB_N) {
+    float e = gfx_escala_ui();
+    ancora[d] = (GfxRect){ (NV_TELA_W + CB_W) * 0.5f * e, (NV_TELA_H * 0.5f - 275.0f - CB_VAO) * e, 0.0f, 0.0f };
+  }
+  if (celb_abrir(d, t)) return 1;
+  camposRot = NULL; camposN = 0;
+  return 0;
+}
+
+int celb_abrir_ligacao(int d, const char *t, const char *const *rotulos, int n, const char *u, const char *rl) {
+  if (!u || strlen(u) >= sizeof ligUrl) return 0;
+  snprintf(ligUrl, sizeof ligUrl, "%s", u);
+  ligRot = rl;
+  if (celb_abrir_campos(d, t, rotulos, n)) return 1;
+  ligUrl[0] = 0; ligRot = NULL;
+  return 0;
 }
 
 int celb_abrir_embutido(int d, const char *t) {
@@ -101,6 +134,8 @@ void celb_fechar(void) {
   aberto = 0;
   embutido = 0;
   celular_fechar();
+  celular_campos(NULL, 0);
+  celular_ligacao(NULL, NULL);
 }
 void celb_fechar_dono(int d) { if (aberto && dono == d) celb_fechar(); }
 

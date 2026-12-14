@@ -181,6 +181,12 @@ void ilha_atividade_detalhes(const char *titulo, const char *texto);
 typedef struct { const char *etapa; unsigned ms; int prontos, total, fileiras, falhas, ativo; } IlhaAtvCarga;
 void ilha_atividade_carga(const IlhaAtvCarga *c);
 int ilha_atividade_expansivel(void);
+// Casa (2026-12-14): the Home loading greeting inside the clock bubble (Nuviofy): the profile's face in a ring
+// and one playful line. ilha_saudar starts it (at least ~3 s); ilha_saudar_carga, called every frame while the
+// Home loads, keeps it open (15 s at most) and feeds the ring (0..1, or < 0 = unknown).
+void ilha_saudar(const char *rosto, const char *nome, const char *frase);
+void ilha_saudar_carga(float progresso);
+int  ilha_saudando(void);
 
 // Accent dot on the clock at rest: "there is an open poll" (enquete.c).
 // With it, BLUE/CH+ on the idle clock does not open the inbox: ilha_ponto_pediu()

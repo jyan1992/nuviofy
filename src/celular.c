@@ -11,6 +11,8 @@ int  celular_estado(void) { return CEL_PARADO; }
 const char *celular_url(void) { return ""; }
 int  celular_pegar(char *d, size_t n) { (void)d; (void)n; return 0; }
 int  celular_porta(void) { return 0; }
+void celular_campos(const char *const *r, int n) { (void)r; (void)n; }
+void celular_ligacao(const char *u, const char *r) { (void)u; (void)r; }
 #else
 
 #include "idioma.h"
@@ -51,6 +53,25 @@ static int  temRecebido;
 static time_t expira;
 // Assembled at opening (app thread, because of i18n); the thread only reads.
 static char pagina[12288], pagEnviado[8192], pagUsado[8192];
+// Casa (2026-12-14): several fields in one page (celular.h). Written by the app thread with
+// the server thread stopped or before it starts; the server only reads them.
+static const char *campoRot[CEL_CAMPOS_MAX];
+static int nCampos;
+void celular_campos(const char *const *rotulos, int n) {
+  int i;
+  if (!rotulos || n < 0) n = 0;
+  if (n > CEL_CAMPOS_MAX) n = CEL_CAMPOS_MAX;
+  for (i = 0; i < CEL_CAMPOS_MAX; i++) campoRot[i] = i < n ? rotulos[i] : NULL;
+  nCampos = n;
+}
+// Casa (2026-12-14): link above the fields (celular.h). Same threading rule as the fields.
+static char ligUrl[700];
+static const char *ligRot;
+void celular_ligacao(const char *u, const char *rotulo) {
+  if (!u || !u[0] || strlen(u) >= sizeof ligUrl || strncmp(u, "https://", 8)) { ligUrl[0] = 0; ligRot = NULL; return; }
+  snprintf(ligUrl, sizeof ligUrl, "%s", u);
+  ligRot = rotulo;
+}
 
 int celular_disponivel(void) { return 1; }
 int celular_estado(void) { return estado; }
@@ -173,6 +194,10 @@ static void escapar(char *dst, size_t n, const char *s) {
   "border:0;background:rgba(255,255,255,.06);color:#fff;outline:0}" \
   "textarea:focus{box-shadow:0 0 0 2px var(--a)}" \
   "textarea::placeholder{color:rgba(255,255,255,.4)}" \
+  "label{display:block;font-size:14px;color:rgba(255,255,255,.62);margin:0 0 14px}" \
+  "input{display:block;width:100%%;font:19px ui-monospace,monospace;padding:14px 16px;border-radius:16px;" \
+  "border:0;background:rgba(255,255,255,.06);color:#fff;outline:0;margin-top:6px}" \
+  "input:focus{box-shadow:0 0 0 2px var(--a)}" \
   "button{font:600 18px system-ui,sans-serif;padding:16px 22px;border-radius:999px;border:0;margin-top:14px;cursor:pointer}" \
   ".ok{background:var(--a);color:var(--at);width:100%%}" \
   ".ok:active{transform:scale(.98)}" \
@@ -180,6 +205,8 @@ static void escapar(char *dst, size_t n, const char *s) {
   ".v{display:flex;flex-direction:column;align-items:center;text-align:center;margin-top:18vh}" \
   ".c{width:84px;height:84px;border-radius:50%%;background:var(--a);color:var(--at);font:700 44px system-ui;" \
   "display:flex;align-items:center;justify-content:center;margin:0 0 22px}" \
+  "a.lk{display:block;text-align:center;text-decoration:none;font:600 18px system-ui,sans-serif;padding:16px 22px;" \
+  "border-radius:999px;margin:0 0 24px}" \
   ".v h1{margin:0}</style>"
 
 #define CEL_MARCA "<div class=k>NUVIOFY</div>"
@@ -199,7 +226,7 @@ static void estiloAcento(char *dst, size_t n) {
 }
 
 static void montarPaginas(const char *titulo) {
-  char t[256], h1[256], ph[256], colar[96], enviar[128], fim[384], usado[384], cel[128], cv[128];
+  char t[256], h1[640], ph[256], colar[96], enviar[128], fim[384], usado[384], cel[128], cv[128];
   int lang = ajustes_idioma();
   estiloAcento(cv, sizeof cv);
   escapar(t, sizeof t, i18n(titulo && *titulo ? titulo : "Digitar pelo celular"));
@@ -210,6 +237,41 @@ static void montarPaginas(const char *titulo) {
   escapar(enviar, sizeof enviar, i18n("Enviar para a TV"));
   escapar(fim, sizeof fim, i18n("Enviado. Confira na TV."));
   escapar(usado, sizeof usado, i18n("Este endereço expirou ou já foi usado. Gere outro na TV."));
+  // Casa (2026-12-14): several one-line fields and one send (celular.h). No script at all.
+  if (nCampos > 0) {
+    char campos[CEL_CAMPOS_MAX * 420], rot[160];
+    static char lig[1200];   // app thread, like `pagina`
+    size_t u = 0;
+    int i;
+    campos[0] = 0;
+    lig[0] = 0;
+    escapar(h1, sizeof h1, i18n("Preencha os campos e envie. Eles aparecem na TV."));
+    // Casa (2026-12-14): the link of a sign-in made on another site (celular.h). The send button
+    // stays the only form control; the link is a plain anchor, so the page still has no script.
+    if (ligUrl[0]) {
+      char lu[900], lr[160];
+      escapar(lu, sizeof lu, ligUrl);
+      escapar(lr, sizeof lr, i18n(ligRot && *ligRot ? ligRot : "Abrir"));
+      snprintf(lig, sizeof lig, "<a class='ok lk' href='%s' target=_blank rel='noopener noreferrer'>%s</a>", lu, lr);
+      escapar(h1, sizeof h1, i18n("Toque no botão abaixo e entre na sua conta. Copie o código que aparecer, volte a esta página, cole o código e envie."));
+    }
+    for (i = 0; i < nCampos; i++) {
+      int k;
+      escapar(rot, sizeof rot, i18n(campoRot[i] ? campoRot[i] : ""));
+      k = snprintf(campos + u, sizeof campos - u,
+        "<label>%s<input name=f%d maxlength=%d autocapitalize=off autocomplete=off autocorrect=off "
+        "spellcheck=false%s></label>", rot, i, nCampos == 1 ? CEL_CORPO_MAX / 2 : CEL_CORPO_MAX / CEL_CAMPOS_MAX - 1,
+        i || ligUrl[0] ? "" : " autofocus");
+      if (k < 0 || (size_t)k >= sizeof campos - u) break;
+      u += (size_t)k;
+    }
+    snprintf(pagina, sizeof pagina,
+      "<!doctype html><html lang='%s'><head><meta charset=utf-8><title>%s</title>" CEL_ESTILO "%s"
+      "</head><body><main>" CEL_MARCA "<h1>%s</h1><p>%s</p>"
+      "%s<form method=post action='/%s' accept-charset=utf-8>%s"
+      "<button class=ok>%s</button></form></main></body></html>",
+      idioma_iso(lang), cel, cv, t, h1, lig, token, campos, enviar);
+  } else
   // COMMON FORM, no fetch: works in any phone browser, with or without JS. The only JS is the Paste button, which
   // only appears where the clipboard exists (on LAN http, Safari and Chrome hide it: there the person taps and
   // holds the field).
@@ -309,14 +371,14 @@ static int hex(int c) {
        : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
-// Field `t` of an x-www-form-urlencoded body, decoded in place into dst.
-static void campoT(const char *corpo, char *dst, size_t n) {
+// Field `nome` of an x-www-form-urlencoded body, decoded into dst.
+static void campoForm(const char *corpo, const char *nome, char *dst, size_t n) {
   const char *p = corpo;
-  size_t k = 0;
+  size_t k = 0, ln = strlen(nome);
   dst[0] = 0;
   while (p && *p) {
-    if (p[0] == 't' && p[1] == '=') {
-      p += 2;
+    if (!strncmp(p, nome, ln) && p[ln] == '=') {
+      p += ln + 1;
       while (*p && *p != '&' && k + 1 < n) {
         if (*p == '+') { dst[k++] = ' '; p++; }
         else if (*p == '%' && hex(p[1]) >= 0 && hex(p[2]) >= 0) {
@@ -415,9 +477,33 @@ static int atender(int c, int *erros) {
   }
   corpo[temCorpo] = 0;
   pthread_mutex_lock(&trava);
-  campoT(corpo, recebido, sizeof recebido);
-  aparar(recebido);
-  r = recebido[0] != 0;
+  if (nCampos > 0) {
+    // Casa (2026-12-14): f0..fN-1, each trimmed and on ONE line, joined by '\n' (celular.h).
+    char um[CEL_CORPO_MAX + 1], nome[8];
+    size_t u = 0;
+    int i;
+    r = 0;
+    recebido[0] = 0;
+    for (i = 0; i < nCampos; i++) {
+      size_t j, l;
+      snprintf(nome, sizeof nome, "f%d", i);
+      campoForm(corpo, nome, um, sizeof um);
+      aparar(um);
+      for (j = 0; um[j]; j++) if (um[j] == '\n' || um[j] == '\r') um[j] = ' ';
+      l = strlen(um);
+      if (l > sizeof recebido - 1 - u - (size_t)(nCampos - 1 - i)) l = sizeof recebido - 1 - u - (size_t)(nCampos - 1 - i);
+      memcpy(recebido + u, um, l); u += l;
+      if (l) r = 1;
+      if (i + 1 < nCampos) recebido[u++] = '\n';
+    }
+    recebido[u] = 0;
+    memset(um, 0, sizeof um);
+    if (!r) recebido[0] = 0;
+  } else {
+    campoForm(corpo, "t", recebido, sizeof recebido);
+    aparar(recebido);
+    r = recebido[0] != 0;
+  }
   temRecebido = r;
   if (r) estado = CEL_RECEBIDO;
   // NEVER the text: only the size (key fields).
@@ -503,7 +589,7 @@ int celular_abrir(const char *titulo) {
   snprintf(origem, sizeof origem, "http://%s", hostLan);
   snprintf(url, sizeof url, "http://%s/%s", hostLan, token);
   montarPaginas(titulo);
-  expira = time(NULL) + CEL_VALIDADE_S;
+  expira = time(NULL) + (nCampos > 0 && ligUrl[0] ? CEL_VALIDADE_LIGACAO_S : CEL_VALIDADE_S);   // Casa (2026-12-14)
   estado = CEL_ESPERANDO;
   if (pthread_create(&fio, NULL, servir, NULL)) { celular_fechar(); return 0; }
   fioVivo = 1;

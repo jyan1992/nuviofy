@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
   for (estilo = 0; estilo < 3; estilo++) {
     int logo2 = estilo == 1;   // varia o logo: o tempo nao depende dele
     config(dir, logo2, estilo, 0);
-    assert(ajustes_abertura() == estilo && ajustes_logo_app() == logo2);
+    assert(ajustes_abertura() == estilo && ajustes_logo_app() == 0);   // Casa (2026-12-14): one logo only
     abertura_iniciar("deploy/app/art");
     assert(abertura_ativa());
     quadro(t0, 0);                           // quadro 0: nada em voo

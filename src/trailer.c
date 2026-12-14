@@ -32,6 +32,7 @@ static Uint32 abertoEm;   // SDL_GetTicks from the opening of the current source
 static int    dono;       // TRAILER_DONO_* (trailer.h)
 static int    noCartao;   // trailer_no_cartao: quadro inteiro encaixado no .tpk
 static char   donoImdb[32];
+static float  faixaBase;  // Casa (2026-12-14): black foot of the slid-up frame, fraction of the window height
 static int    falso;      // trailer_teste_falso: 0 off, 1 open without image, 2 playing
 
 void trailer_teste_falso(int tocando) { falso = tocando < 0 ? 0 : 1 + (tocando != 0); }
@@ -409,6 +410,20 @@ static void nativoAplicar(void) {
     // Casa (2026-12-12): the first choice fills the screen with the bar measured on this very
     // video (no zoom when it has none); the fixed cinema zoom stays for what was not measured.
     if (ajustes_trailer_zoom_auto()) { float m = trailerytb_zoom(fonteAtual); if (m > 0.0f) z = m; }
+    // Casa (2026-12-14): owner, "the trailer is still cut, I read NET instead of NETFLIX; is it because
+    // otherwise there are black bars?". Yes: zooming the bars away always costs the sides. So behind a
+    // page the frame is no longer zoomed: it keeps its full width and slides UP by one bar. The top bar
+    // leaves the screen, both bars end up at the foot, and the page fades that foot into its background
+    // (trailer_base_desenhar). Only for a 16:9 frame in a 16:9 window; the rest keeps the zoom.
+    // The trailer opened on purpose (Trailer button) shows the whole frame, bars included.
+    float tj = ajustes_trailer_zoom_auto() && !cheia && !noCartao ? trailerytb_tarja(fonteAtual) : 0.0f;   // the card paints no foot
+    float av = (float)video_largura() / (float)video_altura(), ar = rect.h > 1.0f ? rect.w / rect.h : 0.0f;
+    faixaBase = 0.0f;
+    if (ajustes_trailer_zoom_auto() && cheia) z = 1.0f;
+    if (tj > 0.0f && tj < 0.20f && av > 1.74f && av < 1.81f && ar > 1.74f && ar < 1.81f) {
+      sx = 0; sy = (int)((float)video_altura() * tj + 0.5f); sw = video_largura(); sh = video_altura();
+      faixaBase = 2.0f * tj;
+    } else
 #endif
     trailer_recorte(video_largura(), video_altura(), z,
                     rect.w, rect.h, &sx, &sy, &sw, &sh);
@@ -488,7 +503,7 @@ void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
     volumePendente = 1; recortePendente = 1; pausado = 0; reaplicarAte = 0;
     tocandoDesde = 0; quadroInteiroEnviado = 0;
 #ifdef NV_ANDROID
-    recorteFeito = 0;
+    recorteFeito = 0; faixaBase = 0.0f;
 #endif
 #ifdef NV_TPK
     recorteEnviadoEm = 0; mostraLogado = 0; imagemVista = 0; tocandoVisto = 0;
@@ -529,6 +544,20 @@ void trailer_rect(GfxRect r) {
 
 void trailer_no_cartao(int sim) { noCartao = sim ? 1 : 0; }
 
+// Casa (2026-12-14): the foot of a slid-up frame (see nativoAplicar) holds the two black bars. The page
+// calls this over the video hole: a soft ramp into the page background above the bars, the background
+// itself over them. No bar is ever seen and nothing is cut at the sides. No-op when nothing was slid.
+void trailer_base_desenhar(GfxRect r, float alfa) {
+  float borda, rampa;
+  if (!aberto || cheia || faixaBase <= 0.0f || alfa <= 0.005f) return;
+  borda = r.y + r.h * (1.0f - faixaBase);
+  rampa = r.h * 0.24f;
+  gfx_rect((GfxRect){ r.x, borda - rampa, r.w, rampa + 1.0f }, 0, GFX_VEU_BAIXO, 0, 0, 0, 0,
+           NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, alfa);
+  gfx_cor((GfxRect){ r.x, borda, r.w, r.y + r.h - borda }, 0.0f,
+          NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, alfa);
+}
+
 void trailer_fechar(void) {
   noCartao = 0;
   if (!aberto) return;
@@ -537,7 +566,7 @@ void trailer_fechar(void) {
 #else
   video_parar();
 #endif
-  aberto = 0; cheia = 0; fonteAtual[0] = 0;
+  aberto = 0; cheia = 0; fonteAtual[0] = 0; faixaBase = 0.0f;
 #ifndef __EMSCRIPTEN__
   tocouFonte = 0;
 #endif

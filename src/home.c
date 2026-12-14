@@ -363,6 +363,14 @@ static GfxRect ancoraFoco; static int temAncoraFoco = 0;
 static uint64_t itemFocoSessao;
 static unsigned itemFocoCatalogo;
 static void publicarItemFoco(void) {
+  // Casa (2026-12-14): the art URL often comes from artehero's 16-slot string ring, and the cards painted
+  // after the focused one in the same frame reuse the slot. The poster menu copied it after the frame, so
+  // its card closed over the art of another title (a film from a row further down). Keep our own copy.
+  static char arteFoco[NV_TEX_URL_MAX];
+  if (itemFoco.arte && itemFoco.arte != arteFoco) {
+    snprintf(arteFoco, sizeof arteFoco, "%s", itemFoco.arte);
+    itemFoco.arte = arteFoco;
+  }
   itemFocoSessao = perfis_sessao_geracao();
   itemFocoCatalogo = cat_revisao();
   temItemFoco = 1;
@@ -5608,6 +5616,7 @@ static void desenhaHero(Uint32 agora, float saida) {
   if (aTrailer > 0.0f && aTrailer < 0.995f) gfx_furo_alfa(furo, aTrailer);
   if (aTrailer > 0.0f && (modoHero == GFX_HERO || modoHero == GFX_HERO_CHEIO))
     gfx_rect(heroTrailerJanela(r), 0, modoHero, 0, 1.0f, 0, 0.0f, 0, 0, 0, aTrailer);
+  if (aTrailer > 0.0f) trailer_base_desenhar(heroTrailerJanela(r), aTrailer);
   gfx_tex_aspect_atual = 0.0f;
   heroArteRect = r;
   // Casa (07/12/2026): rows risen over the backdrop: dim it a little so their titles stay readable.

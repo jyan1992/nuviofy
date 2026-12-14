@@ -1026,6 +1026,7 @@ static int ajEstadoLigado(int op) {
   return (op == AJ_TRAKT && traktauth_estado() == TRA_LIGADO) ||
          (op == AJ_SIMKL && simklauth_estado() == SMK_LIGADO) ||
          (op == AJ_FLOPPY && floppy_estado() == FLP_LIGADO) ||
+         (op == AJ_WETRAKR && wetrakr_ligado()) ||
          (op == AJ_DISCORD && discord_estado() == DIS_LIGADO);
 }
 static const char *ajEstadoAcao(int op) {
@@ -1038,10 +1039,10 @@ static const char *ajEstadoAcao(int op) {
   }
   if (op == AJ_GUIA) { snprintf(b, sizeof b, i18n("%d recursos"), guiaTotal()); return b; }
   if (op == AJ_APOIAR) {
-    int i, u = 0;
-    b[0] = 0;
+    // Casa (2026-12-14): Nuviofy first, as in the panel.
+    int i, u = snprintf(b, sizeof b, "%s", apoio_nome(APOIO_NUVIOFY));
     for (i = 0; i < apoio_n() && u < (int)sizeof b; i++)
-      u += snprintf(b + u, sizeof b - (size_t)u, "%s%s", i ? " · " : "", apoio_nome(apoio_qual(i)));
+      u += snprintf(b + u, sizeof b - (size_t)u, " · %s", apoio_nome(apoio_qual(i)));
     return b;
   }
   return textoLeitura(op);

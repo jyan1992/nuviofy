@@ -83,6 +83,9 @@ static atomic_int ativo = ATOMIC_VAR_INIT(1);
 // profile.
 static int escolhido;      // 1 after the user decided in THIS session
 static int gravado;        // 1 when perfil.txt existed at launch
+// Casa (2026-12-14): from Nuvio Legacy 2.0.9 (Namer03, GPL-3.0). Opt-in of this TV: start on the saved profile.
+static int lembrarUltimo;
+void perfis_lembrar_ultimo_configurar(int ligado) { lembrarUltimo = ligado != 0; }
 
 // Existing isolated fixtures omit sessao.c. A complete app always captures
 // both fields locally, without refreshing or doing HTTP on the UI thread.
@@ -529,11 +532,15 @@ void perfis_manter_ativo(void) { escolhido = 1; }
 
 int perfis_sem_escolha(void) {
   if (n <= 0) return 1;
-  if (n == 1) return !lista[0].temPin;
+  if (n == 1) return !lista[0].temPin &&
+      !(lembrarUltimo && gravado && !perfis_item_ativo());
   return 0;
 }
 
 int perfis_precisa_escolher(void) {
+  // Casa (2026-12-14): the session stays unconfirmed, so a later list from the server that removes or locks the
+  // saved profile still opens the chooser. "Switch profile" uses perfis_sem_escolha() and is not affected.
+  if (!escolhido && lembrarUltimo && gravado && perfis_pode_dispensar()) return 0;
   return !escolhido && !perfis_sem_escolha();
 }
 

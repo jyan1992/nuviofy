@@ -107,8 +107,8 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     // Time left, at the right end of the line above the bar. Same place on films and series.
     if (ci->restanteMin > 0 && ci->progresso > 0) {
       int h = ci->restanteMin / 60, min = ci->restanteMin % 60;
-      if (h) snprintf(linha, sizeof linha, "%dh %02dm", h, min);
-      else snprintf(linha, sizeof linha, "%d min", min);
+      if (h) snprintf(linha, sizeof linha, i18n("%dh %dmin"), h, min);
+      else snprintf(linha, sizeof linha, i18n("%d min"), min);
       TxtLinha t = txt_linha(TXT_ILHA_SEG, linha, 214, 217, 224, 255);
       txt_desenhar_alpha(t, r.x + r.w - pad - t.w, base - (chipH + t.h) * .5f, 1);
       livreL -= t.w + 14.0f * esc;

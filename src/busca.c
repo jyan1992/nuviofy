@@ -136,6 +136,12 @@ static float buTopoEsq(void) {
 #define BU_CARTAZ_H    (270.0f * gfx_poster_k())
 #define BU_NOME_ALT     (buTecladoNativo() ? 50.0f : 30.0f)
 #define BU_SECAO_GAP    34.0f
+// Casa (2026-12-14): the focus of a result (Gianluca: "zoom a bit more, more fluid, and a white outline"). The same
+// white ring on the best result, a person and a poster, so the three read as one gesture.
+#define BU_MOLA_RES     16.0f
+#define BU_ZOOM_FOCO    0.08f
+#define BU_ANEL_FOLGA   3.0f
+#define BU_ANEL_ESP     3.0f
 
 // --- Recent searches (empty field; rules in buscasrec.h) ---------------------
 // Chips of 56 (the mockup's .chip) starting at BU_RES_Y + 34, in LINES that wrap at the right edge,
@@ -164,7 +170,17 @@ static struct {
   int n;
   int melhor;              // 1 = a entrada do MELHOR RESULTADO (1 item, tile grande)
   int pessoas;             // 1 = PEOPLE row: itens[] indexes pess[], not the catalog
+  int filtro;              // Casa (2026-12-14): 1 = the filter chips of the unified layout; itens[] = chip number
+  int grade;               // Casa (2026-12-14): 1 = one line of the unified grid: no header, up/down keep the column
 } fil[BU_MAX_FILEIRAS];
+// Casa (2026-12-14): UNIFIED LAYOUT (ajustes_busca_estilo). Instead of one row per catalog: the filter chips,
+// the best result, the people, and every other title in ONE grid ordered by how well the title answers the
+// text (busca_pontuar), each title once. The chips keep to one kind. The classic layout only gains the
+// scored best result. A row that is not a list of catalog titles is "special" for whoever reads itens[].
+enum { BU_F_TUDO = 0, BU_F_FILMES, BU_F_SERIES, BU_F_PESSOAS, BU_F_N };
+static int   filtroSel = BU_F_TUDO;
+static float filtX[BU_F_N], filtW[BU_F_N];   // filled in by the drawing, as pessX/pessW
+#define filEspecial(r) (fil[r].pessoas || fil[r].filtro)
 // PEOPLE: actors and directors matching the query. The cast of the titles already loaded comes first;
 // TMDB (spotpessoa.h, the same search as Spotlight) completes it when its answer arrives. Opening a
 // person returns the SAME request that Spotlight returns (SpotPedido), and the app opens the filmography by the same path.
@@ -391,7 +407,7 @@ static void montarSugestoes(void) {
     fil[nFil].titulo = nFil == 0 ? i18n("Populares") : cf->titulo;
     fil[nFil].origem = NULL;
     fil[nFil].n = achou;
-    fil[nFil].melhor = 0; fil[nFil].pessoas = 0;
+    fil[nFil].melhor = 0; fil[nFil].pessoas = 0; fil[nFil].filtro = 0; fil[nFil].grade = 0;
     nFil++;
   }
 }
@@ -416,6 +432,7 @@ static int    nVelho;
 static Uint32 ultimoRefiltro;
 
 static void refiltrar(void);
+static int  buGradeCols(void);
 static void refiltrarJa(void) { redeImediata = 1; refiltrar(); redeImediata = 0; }
 
 static void redeDisparar(void) {
@@ -427,10 +444,17 @@ static void redeDisparar(void) {
 static void refiltrar(void) {
   char alvo[BU_MAX_CONSULTA * 2];
   int anterior = -1, mesmaConsulta = !strcmp(consultaFiltrada, consulta);
-  if (mesmaConsulta && painel == 1 && focoRes.fileira < nFil && !fil[focoRes.fileira].pessoas &&
+  // Casa (2026-12-14): the focus was on a filter chip: keep it there.
+  int chipAntes = -1;
+  if (mesmaConsulta && painel == 1 && focoRes.fileira < nFil && fil[focoRes.fileira].filtro)
+    chipAntes = focoRes.coluna;
+  if (mesmaConsulta && painel == 1 && focoRes.fileira < nFil && !filEspecial(focoRes.fileira) &&
       focoRes.coluna < fil[focoRes.fileira].n)
     anterior = fil[focoRes.fileira].itens[focoRes.coluna];
   snprintf(consultaFiltrada, sizeof consultaFiltrada, "%s", consulta);
+  // Casa (2026-12-14): a changed text starts unfiltered, or "People" kept from the last search would leave
+  // the new one looking empty with nothing on screen explaining why.
+  if (!mesmaConsulta) filtroSel = BU_F_TUDO;
   normalizar(consulta, alvo, sizeof alvo);
   nFil = 0; nPess = 0;
   // Fewer than 2 characters = empty state, as on the web ("Digite ao menos 2 caracteres", type at least 2 characters). Searching
@@ -439,6 +463,7 @@ static void refiltrar(void) {
   if (busca_codepoints(alvo) < 2) {
     if (painel == 1 && !sugestao) painel = 0;
     sugestao = 1;
+    filtroSel = BU_F_TUDO;   // Casa (2026-12-14): a new search starts unfiltered
     redePend = 0; nVelho = 0; redeDisparado[0] = 0;
     montarSugestoes();
     goto montado;
@@ -580,31 +605,134 @@ static void refiltrar(void) {
     nFil++;
   }
 
-  // THE BEST RESULT (mockup): the first title of the first row leaves that row and becomes an entry of its own, of one item, drawn like the large tile.
+  // THE BEST RESULT (mockup): one title leaves its row and becomes an entry of its own, of one item, drawn like the large tile.
   // Focus, opening and wave treat this entry like any row.
-  for (int i = 0; i < nFil; i++) { fil[i].melhor = 0; fil[i].pessoas = 0; }
-  if (nFil > 0 && nFil < BU_MAX_FILEIRAS && fil[0].n > 0) {
-    int melhorIdx = fil[0].itens[0];
-    memmove(&fil[1], &fil[0], (size_t)nFil * sizeof fil[0]);
-    nFil++;
-    fil[0].titulo = NULL; fil[0].origem = NULL;
-    fil[0].itens[0] = melhorIdx; fil[0].n = 1; fil[0].melhor = 1;
-    memmove(&fil[1].itens[0], &fil[1].itens[1], (size_t)(fil[1].n - 1) * sizeof(int));
-    if (--fil[1].n == 0) { memmove(&fil[1], &fil[2], (size_t)(nFil - 2) * sizeof fil[0]); nFil--; }
-  }
+  // Casa (2026-12-14): it used to be the first title of the first row, whatever it was. Now every title is scored against the
+  // text (same text, starts with it, a word starts with it...) and the best one wins; a tie goes to whoever its addon listed
+  // first, which is the addon's own relevance. With no title matching the text (the addon matched on something else) that is
+  // again the first title of the first row.
+  for (int i = 0; i < nFil; i++) { fil[i].melhor = 0; fil[i].pessoas = 0; fil[i].filtro = 0; fil[i].grade = 0; }
+  if (!ajustes_busca_estilo()) {
+    int br = -1, bc = 0, bp = -1;
+    filtroSel = BU_F_TUDO;
+    for (int r = 0; r < nFil; r++)
+      for (int c = 0; c < fil[r].n; c++) {
+        const CatItem *ci = cat_item(fil[r].itens[c]);
+        char titulo[320];
+        int p;
+        if (!ci) continue;
+        normalizar(ci->titulo, titulo, sizeof titulo);
+        p = busca_pontuar(titulo, alvo) * 100000 - c * 100 - r;
+        if (br < 0 || p > bp) { br = r; bc = c; bp = p; }
+      }
+    if (br >= 0 && nFil < BU_MAX_FILEIRAS) {
+      int melhorIdx = fil[br].itens[bc], w = 1;
+      memmove(&fil[1], &fil[0], (size_t)nFil * sizeof fil[0]);
+      nFil++;
+      memset(&fil[0], 0, sizeof fil[0]);
+      fil[0].itens[0] = melhorIdx; fil[0].n = 1; fil[0].melhor = 1;
+      // The chosen title leaves EVERY row it was in, and a row left empty goes away.
+      for (int r = 1; r < nFil; r++) {
+        int k = 0;
+        for (int c = 0; c < fil[r].n; c++)
+          if (fil[r].itens[c] != melhorIdx) fil[r].itens[k++] = fil[r].itens[c];
+        fil[r].n = k;
+        if (k > 0) { if (w != r) fil[w] = fil[r]; w++; }
+      }
+      nFil = w;
+    }
 
-  // PEOPLE (mockup): the row comes in right after the first titles row.
-  montarPessoas(alvo);
-  if (nPess > 0 && nFil < BU_MAX_FILEIRAS) {
-    int pos = nFil < (fil[0].melhor ? 2 : 1) ? nFil : (fil[0].melhor ? 2 : 1);
-    if (nFil == 0) pos = 0;
-    memmove(&fil[pos + 1], &fil[pos], (size_t)(nFil - pos) * sizeof fil[0]);
-    nFil++;
-    memset(&fil[pos], 0, sizeof fil[pos]);
-    fil[pos].titulo = i18n("Pessoas");
-    fil[pos].pessoas = 1;
-    fil[pos].n = nPess;
-    for (int i = 0; i < nPess; i++) fil[pos].itens[i] = i;
+    // PEOPLE (mockup): the row comes in right after the first titles row.
+    montarPessoas(alvo);
+    if (nPess > 0 && nFil < BU_MAX_FILEIRAS) {
+      int pos = nFil < (fil[0].melhor ? 2 : 1) ? nFil : (fil[0].melhor ? 2 : 1);
+      if (nFil == 0) pos = 0;
+      memmove(&fil[pos + 1], &fil[pos], (size_t)(nFil - pos) * sizeof fil[0]);
+      nFil++;
+      memset(&fil[pos], 0, sizeof fil[pos]);
+      fil[pos].titulo = i18n("Pessoas");
+      fil[pos].pessoas = 1;
+      fil[pos].n = nPess;
+      for (int i = 0; i < nPess; i++) fil[pos].itens[i] = i;
+    }
+  } else {
+    // UNIFIED: flatten the rows into one list (each catalog index once), keep the chosen kind, order by score.
+    static int plano[BU_MAX_FILEIRAS * BU_MAX_POR_FIL], pontos[BU_MAX_FILEIRAS * BU_MAX_POR_FIL];
+    // Casa (2026-12-14): the same film arrives from two addons under two ids ("tt1160419" and "tmdb:438631") and so as
+    // two catalog entries: "dune" showed the 2021 film four times. What was kept, in arrival order, for
+    // busca_mesma_obra (cautious on purpose: see buscanorm.h). vistoTit is the normalised title.
+    static int vistoIdx[BU_MAX_FILEIRAS * BU_MAX_POR_FIL], vistoAno[BU_MAX_FILEIRAS * BU_MAX_POR_FIL];
+    static char vistoTit[BU_MAX_FILEIRAS * BU_MAX_POR_FIL][160];
+    int nPl = 0, cols, pl;
+    if (filtroSel < 0 || filtroSel >= BU_F_N) filtroSel = BU_F_TUDO;
+    if (filtroSel != BU_F_PESSOAS)
+      for (int r = 0; r < nFil; r++)
+        for (int c = 0; c < fil[r].n; c++) {
+          int idx = fil[r].itens[c], k, p;
+          const CatItem *ci = cat_item(idx);
+          char titulo[320];
+          if (!ci) continue;
+          if (filtroSel == BU_F_FILMES && strcmp(ci->tipo, "movie")) continue;
+          if (filtroSel == BU_F_SERIES && strcmp(ci->tipo, "series") && strcmp(ci->tipo, "anime")) continue;
+          for (k = 0; k < nPl; k++) if (plano[k] == idx) break;
+          if (k < nPl) continue;
+          normalizar(ci->titulo, titulo, sizeof titulo);
+          { int ano = busca_ano(ci->meta), j;
+            for (j = 0; j < nPl; j++) {
+              const CatItem *cj = cat_item(vistoIdx[j]);
+              if (cj && busca_mesma_obra(cj->imdb, cj->tipo, cj->tmdb, vistoTit[j], vistoAno[j],
+                                         ci->imdb, ci->tipo, ci->tmdb, titulo, ano)) break;
+            }
+            if (j < nPl) {
+              // The copy with an IMDb id wins the place of the one without: it is the id every addon answers to, so
+              // the detail and the sources open best from it. The position (the score) stays that of the first.
+              const CatItem *cj = cat_item(vistoIdx[j]);
+              if (cj && strncmp(cj->imdb, "tt", 2) && !strncmp(ci->imdb, "tt", 2)) {
+                for (k = 0; k < nPl; k++) if (plano[k] == vistoIdx[j]) { plano[k] = idx; break; }
+                vistoIdx[j] = idx;
+              }
+              continue;
+            }
+            vistoIdx[nPl] = idx; vistoAno[nPl] = ano;
+            snprintf(vistoTit[nPl], sizeof vistoTit[nPl], "%s", titulo); }
+          p = busca_pontuar(titulo, alvo) * 100000 - c * 100 - r;
+          // Insertion keeps the list ordered; equal scores cannot happen (row and column are in the score).
+          for (k = nPl; k > 0 && pontos[k - 1] < p; k--) { plano[k] = plano[k - 1]; pontos[k] = pontos[k - 1]; }
+          plano[k] = idx; pontos[k] = p;
+          nPl++;
+        }
+    montarPessoas(alvo);
+    nFil = 0;
+    // Nothing at all and no filter chosen: the empty state of the screen, as in the classic layout. With a filter chosen
+    // the chips stay, or there would be no way back to "Tudo".
+    if (nPl > 0 || nPess > 0 || filtroSel != BU_F_TUDO) {
+      memset(&fil[0], 0, sizeof fil[0]);
+      fil[0].filtro = 1; fil[0].n = BU_F_N;
+      for (int i = 0; i < BU_F_N; i++) fil[0].itens[i] = i;
+      nFil = 1;
+      pl = 0;
+      if (nPl > 0) {
+        memset(&fil[nFil], 0, sizeof fil[nFil]);
+        fil[nFil].itens[0] = plano[pl++]; fil[nFil].n = 1; fil[nFil].melhor = 1;
+        nFil++;
+      }
+      if (nPess > 0 && (filtroSel == BU_F_TUDO || filtroSel == BU_F_PESSOAS)) {
+        memset(&fil[nFil], 0, sizeof fil[nFil]);
+        fil[nFil].titulo = i18n("Pessoas");
+        fil[nFil].pessoas = 1; fil[nFil].n = nPess;
+        for (int i = 0; i < nPess; i++) fil[nFil].itens[i] = i;
+        nFil++;
+      }
+      cols = buGradeCols();
+      while (pl < nPl && nFil < BU_MAX_FILEIRAS) {
+        int k = 0;
+        memset(&fil[nFil], 0, sizeof fil[nFil]);
+        fil[nFil].grade = 1;
+        while (k < cols && pl < nPl) fil[nFil].itens[k++] = plano[pl++];
+        fil[nFil].n = k;
+        nFil++;
+      }
+    }
   }
 montado:
   // Whoever was already on screen inherits the wave state; whoever was not is new.
@@ -624,6 +752,11 @@ montado:
     for (int r = 0; r < BU_MAX_FILEIRAS; r++) {
       filChave[r][0] = 0; filNova[r] = 0; filEntraEm[r] = 0;
       if (r >= nFil) continue;
+      // Casa (2026-12-14): the chips and the grid lines have no title; they get a key of their own so a line already on
+      // screen does not enter again on every letter.
+      if (fil[r].filtro) snprintf(filChave[r], sizeof filChave[r], "#chips");
+      else if (fil[r].grade) snprintf(filChave[r], sizeof filChave[r], "#grade%d", r);
+      else
       snprintf(filChave[r], sizeof filChave[r], "%s|%s",
                fil[r].titulo ? fil[r].titulo : "", fil[r].origem ? fil[r].origem : "");
       filNova[r] = 1;
@@ -652,6 +785,14 @@ montado:
           focoRes.colunaLembrada[r] = c;
           encontrado = 1; break;
         }
+  }
+  // Casa (2026-12-14): unified layout. The focus that was on a chip stays on it; otherwise the first time the chips
+  // show up the focus waits on the row below them, so coming from the keyboard lands on the best result, not on a filter.
+  if (nFil > 0 && fil[0].filtro) {
+    if (chipAntes >= 0) { focoRes.fileira = 0; focoRes.coluna = chipAntes < fil[0].n ? chipAntes : 0; }
+    else if (focoRes.fileira == 0 && nFil > 1) { focoRes.fileira = 1; focoRes.coluna = 0; }
+    // Going back up to the chips lands on the one that is selected.
+    focoRes.colunaLembrada[0] = chipAntes >= 0 ? focoRes.coluna : filtroSel;
   }
   if (nFil == 0 && painel == 1) painel = 0;
   memset(animRes, 0, sizeof animRes); memset(revRes, 0, sizeof revRes);
@@ -954,7 +1095,7 @@ int busca_pediu_pessoa(SpotPedido *p) {
 
 int busca_item_focado(HomeItem *out) {
   if (!out || painel != 1 || focoRes.fileira < 0 || focoRes.fileira >= nFil ||
-      fil[focoRes.fileira].pessoas || focoRes.coluna < 0 ||
+      filEspecial(focoRes.fileira) || focoRes.coluna < 0 ||
       focoRes.coluna >= fil[focoRes.fileira].n) return 0;
   int i = fil[focoRes.fileira].itens[focoRes.coluna];
   const CatItem *ci = cat_item(i);
@@ -973,6 +1114,15 @@ int busca_item_focado(HomeItem *out) {
 // The OK on a result (short touch). Title: the index request; person: their filmography, which app.c opens.
 static void abrirResultado(void) {
   if (focoRes.fileira < nFil && focoRes.coluna < fil[focoRes.fileira].n) {
+    // Casa (2026-12-14): OK on a filter chip only changes what the grid shows.
+    if (fil[focoRes.fileira].filtro) {
+      if (filtroSel != focoRes.coluna) {
+        filtroSel = focoRes.coluna;
+        refiltrar();
+        scrollAlvo = 0.0f;
+      }
+      return;
+    }
     registrarConsulta();
     if (fil[focoRes.fileira].pessoas) {
       int q = fil[focoRes.fileira].itens[focoRes.coluna];
@@ -987,10 +1137,19 @@ static void abrirResultado(void) {
   }
 }
 
+// Casa (2026-12-14): up and down in the results. Between two lines of the unified grid the column is kept (a grid);
+// everywhere else each row remembers its own column, as before.
+static int buVertical(int dy) {
+  int r = focoRes.fileira, d = r + dy;
+  if (r >= 0 && r < nFil && d >= 0 && d < nFil && fil[r].grade && fil[d].grade)
+    return focus_mover_grade(&focoRes, 0, dy);
+  return focus_mover(&focoRes, 0, dy);
+}
+
 // O resultado em foco aceita o menu do cartaz?
 static int resultadoAceitaMenu(void) {
   return painel == 1 && temItemFoco && focoRes.fileira >= 0 && focoRes.fileira < nFil &&
-         !fil[focoRes.fileira].pessoas && focoRes.coluna < fil[focoRes.fileira].n &&
+         !filEspecial(focoRes.fileira) && focoRes.coluna < fil[focoRes.fileira].n &&
          itemFoco.indice >= 0 && itemFoco.indice < cat_n();
 }
 static int menuNoResultado(void) {
@@ -1183,7 +1342,7 @@ static void busca_evento_(const SDL_Event *e) {
       }
       break;
     case SDLK_UP: {
-      int moveu = focus_mover(&focoRes, 0, -1);
+      int moveu = buVertical(-1);
       if (!moveu && sugestao && focoRes.fileira == 0 && recentesVisiveis()) {
         // From the first Populares back to the pills: the nearest in x.
         float cx = BU_RES_X + focoRes.coluna * buPasso() - scrollX[0] + buCartazW() * 0.5f;
@@ -1201,7 +1360,7 @@ static void busca_evento_(const SDL_Event *e) {
       else if (!moveu) { if (ajustes_menu_topo()) sair = 1; }
       break;
     }
-    case SDLK_DOWN: focus_mover(&focoRes, 0,  1); break;
+    case SDLK_DOWN: buVertical(1); break;
     case SDLK_RETURN: case SDLK_KP_ENTER: abrirResultado(); break;
     default: break;
   }
@@ -1240,6 +1399,14 @@ static float buCartazW(void) {
   float w = buPasso() - 22.0f;
   return buTecladoNativo() || w < BU_CARTAZ_W ? w : BU_CARTAZ_W;
 }
+// Casa (2026-12-14): how many posters fit side by side: the width of one line of the unified grid.
+static int buGradeCols(void) {
+  float larg = BU_DIR - BU_RES_X, passo = buPasso();
+  int cols = passo > 1.0f ? (int)((larg + 22.0f + 0.5f) / passo) : 1;
+  if (cols < 1) cols = 1;
+  if (cols > BU_MAX_POR_FIL) cols = BU_MAX_POR_FIL;
+  return cols;
+}
 // PESSOAS: avatar 64 + 14 + nome (18), vao 26 entre pessoas (o .av do mockup).
 #define BU_PESS_AV     (buTecladoNativo() ? 96.0f : 64.0f)
 #define BU_PESS_GAP    26.0f
@@ -1247,6 +1414,7 @@ static float buCartazW(void) {
 // x (relative to the column) and width of each person, filled in by the drawing (the name's width comes from the rasterized text) and read by the scrolling.
 static float pessX[BU_MAX_PESS], pessW[BU_MAX_PESS];
 static float filKickH(int r) {
+  if (fil[r].filtro || fil[r].grade) return 0.0f;   // Casa (2026-12-14): no header above the chips or a grid line
   if (buTelefone()) {
     int origem = !fil[r].melhor && fil[r].origem && fil[r].origem[0];
     if (origem && (buRetrato() || BU_DIR - BU_RES_X < 760.0f))
@@ -1257,6 +1425,7 @@ static float filKickH(int r) {
 }
 static float filAlt(int r) {
   // The target and the focus pill arrive 8px below the avatar on the phone.
+  if (fil[r].filtro) return BU_REC_H;
   if (fil[r].pessoas) return filKickH(r) + BU_PESS_AV + (buTelefone() ? 8.0f : 0.0f);
   if (fil[r].melhor) return filKickH(r) + BU_MELHOR_H;
   return filKickH(r) + buCartazW() * 1.5f + BU_NOME_ALT;
@@ -1276,7 +1445,7 @@ static float toqueBuscaMaxY(void) {
 static float toqueBuscaMaxX(int r) {
   int n = fil[r].n;
   float fim;
-  if (n < 1 || fil[r].melhor) return 0.0f;
+  if (n < 1 || fil[r].melhor || fil[r].filtro || fil[r].grade) return 0.0f;
   fim = fil[r].pessoas ? pessX[n - 1] + pessW[n - 1]
                       : (n - 1) * buPasso() + buCartazW();
   return fmaxf(0.0f, fim - (BU_DIR - BU_RES_X));
@@ -1396,8 +1565,9 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   for (int r = 0; r < BU_MAX_FILEIRAS; r++)
     for (int c = 0; c < BU_MAX_POR_FIL; c++) {
       float alvo = (painel == 1 && focus_indice(&focoRes, r, c)) ? 1.0f : 0.0f;
-      animRes[r][c] = anim_mola(animRes[r][c], alvo, dt,
-                                alvo > animRes[r][c] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
+      // Casa (2026-12-14): Gianluca asked for a more fluid focus on the results. The poster now grows 8% and gets a
+      // white ring, and at the 120 ms of NV_MOLA_FOCO that read as a jump: BU_MOLA_RES settles in about 190 ms.
+      animRes[r][c] = anim_mola(animRes[r][c], alvo, dt, BU_MOLA_RES);
     }
   animCampo = anim_mola(animCampo, painel == 0 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   if (painel != 0) campoFoco = 0;
@@ -1437,6 +1607,9 @@ static void busca_atualizar_(float dt, Uint32 agora) {
     float dir = esq + buCartazW();
     if (fil[r].pessoas && focoRes.coluna < BU_MAX_PESS) {
       esq = pessX[focoRes.coluna]; dir = esq + pessW[focoRes.coluna];
+    }
+    if (fil[r].filtro && focoRes.coluna < BU_F_N) {
+      esq = filtX[focoRes.coluna]; dir = esq + filtW[focoRes.coluna];
     }
     float alvoX = scrollX[r];
     if (dir - alvoX > util) alvoX = dir - util;
@@ -1487,6 +1660,7 @@ static void buAlvoResultado(GfxRect r, PonteiroFn focar, int a, int b) {
 
 static void buCabecalho(int r, float y, float larg) {
   const char *titulo = fil[r].melhor ? i18n("Melhor resultado") : fil[r].titulo;
+  if (fil[r].filtro || fil[r].grade || !titulo) return;   // Casa (2026-12-14): rows without a header
 #ifdef NV_TOUCH_UI
   if (buTelefone()) {
   int origem = !fil[r].melhor && fil[r].origem && fil[r].origem[0];
@@ -1510,7 +1684,8 @@ static void buCabecalho(int r, float y, float larg) {
   }
 #endif
   {
-  float kw = ajustes_ui_kicker(titulo, BU_RES_X, y, 1.0f);
+  // Casa (2026-12-14): 19 bold instead of the 15 of Settings: "Miglior risultato" and "Persone" were hard to read from the sofa.
+  float kw = ajustes_ui_kicker_grande(titulo, BU_RES_X, y - 3.0f, 1.0f);
   if (!fil[r].melhor && fil[r].origem) {
     char org[96];
     snprintf(org, sizeof org, i18n("de %s"), fil[r].origem);
@@ -1743,7 +1918,8 @@ static void desenhaResultados(Uint32 agora) {
   // Mobile: drawing, gesture and targets share the same results window.
   movel = buTelefone();
   if (movel) {
-    gfx_recorte(BU_RES_X, BU_RES_Y - 20.0f, BU_DIR - BU_RES_X, BU_RES_AREA_H + 20.0f);
+    // Casa (2026-12-14): 14 px each side and above, the room of the focus ring and of the poster zoom.
+    gfx_recorte(BU_RES_X - 14.0f, BU_RES_Y - 34.0f, BU_DIR - BU_RES_X + 28.0f, BU_RES_AREA_H + 34.0f);
     scrollY = anim_clamp(scrollY, 0.0f, toqueBuscaMaxY());
     scrollAlvo = anim_clamp(scrollAlvo, 0.0f, toqueBuscaMaxY());
     for (int r = 0; r < nFil; r++) scrollX[r] = anim_clamp(scrollX[r], 0.0f, toqueBuscaMaxX(r));
@@ -1763,8 +1939,10 @@ static void desenhaResultados(Uint32 agora) {
   }
 
   if (!movel)
-    gfx_recorte(BU_RES_X - 30.0f, BU_RES_Y - 20.0f,
-                (BU_DIR - BU_RES_X) + 60.0f, BU_RES_AREA_H + 40.0f);
+    // Casa (2026-12-14): 34 above instead of 20: a focused poster of the line at the top grows 22 px upwards
+    // and its ring takes 6 more, and they were cut.
+    gfx_recorte(BU_RES_X - 30.0f, BU_RES_Y - 34.0f,
+                (BU_DIR - BU_RES_X) + 60.0f, BU_RES_AREA_H + 54.0f);
   // EMPTY FIELD: the recent-search pills at the top and the Populares just below, in the same column and the same scrolling.
   if (sugestao && recentesVisiveis()) desenhaRecentes(agora, -scrollY);
   else sugDesloc = 0.0f;
@@ -1791,6 +1969,36 @@ static void desenhaResultados(Uint32 agora) {
     gfx_opacidade_grupo = grupo;
     float cy = ry + filKickH(r);
 
+    if (fil[r].filtro) {
+      // Casa (2026-12-14): FILTER CHIPS of the unified layout, the same pill as the recent searches. The chosen one is
+      // the bright pill; the focus is the accent pill. Widths come from the words alone, so nothing moves while typing.
+      static const char *const ROT[BU_F_N] = { "Tudo", "Filmes", "Séries", "Pessoas" };
+      float x = 0.0f;
+      for (int c = 0; c < BU_F_N; c++) {
+        float f = animRes[r][c];
+        int sel = c == filtroSel;
+        int tinta = f > 0.5f ? ajustes_tinta_foco() : 235;
+        TxtLinha l = txt_linha(TXT_AJ_SEG, i18n(ROT[c]), tinta, tinta, tinta, 255);
+        float w = (float)l.w + 2.0f * BU_REC_PADX;
+        GfxRect pil = { BU_RES_X + x - scrollX[r], cy, w, BU_REC_H };
+        filtX[c] = x; filtW[c] = w;
+        x += w + BU_REC_GAP;
+        buAlvoResultado(pil, ponteiroResultado, r, c);
+        buNeutro(pil, 28.0f, sel ? 0.24f : 0.08f, 1.0f - f);
+        buPilulaAcento(pil, 28.0f, f);
+        txt_desenhar_alpha(l, pil.x + BU_REC_PADX, pil.y + (BU_REC_H - l.h) * 0.5f,
+                           sel || f > 0.5f ? 1.0f : 0.70f);
+      }
+      // The chosen kind has nothing (yet): say so under the chips, so the screen is not just four pills.
+      if (nFil == 1) {
+        const int cerca = redePend || desc_buscando();
+        TxtLinha v = txt_linha(TXT_ILHA_CORPO, i18n(cerca ? "Procurando…" : "Nenhum título recebido"), BU_TX);
+        txt_desenhar_alpha(v, BU_RES_X, cy + BU_REC_H + BU_SECAO_GAP, 0.72f);
+      }
+      gfx_opacidade_grupo = grupo;
+      continue;
+    }
+
     if (fil[r].pessoas) {
       // PEOPLE (mockup): round avatar of 64, name 18 to 14 beside it, gap 26.
       // The focus is the pill of a lighter surface around the group.
@@ -1799,7 +2007,8 @@ static void desenhaResultados(Uint32 agora) {
         int q = fil[r].itens[c];
         float f = animRes[r][c];
         float entra = filEntraEm[r] ? revela_entra(filEntraEm[r], revela_onda_atraso(c, 0), agora) : 1.0f;
-        TxtLinha nm = txt_linha_corta(buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_META,
+        // Casa (2026-12-14): the name at 24 instead of 19 (hard to read on the TV).
+        TxtLinha nm = txt_linha_corta(buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_CORPO,
                                      pess[q].nome, BU_TX, BU_PESS_NOMEMAX);
         float w = BU_PESS_AV + 14.0f + (float)nm.w;
         float px = BU_RES_X + x - scrollX[r];
@@ -1814,6 +2023,7 @@ static void desenhaResultados(Uint32 agora) {
           GfxRect pil = { av.x - 12.0f, av.y - 8.0f, w + 30.0f, BU_PESS_AV + 16.0f };
           gfx_opacidade_grupo = grupo * entra * f;
           ajustes_ui_foco_linha(pil, pil.h * 0.5f);
+          gfx_anel_fora(pil, 0.5f, BU_ANEL_FOLGA, BU_ANEL_ESP, 1, 1, 1, 0.95f);
           gfx_opacidade_grupo = grupo * entra;
         }
         if (pess[q].foto[0] && !tex_falhou(pess[q].foto)) buArte(av, pess[q].foto, BU_PESS_AV * 0.5f, 1.0f);
@@ -1824,7 +2034,7 @@ static void desenhaResultados(Uint32 agora) {
                     "aj_user-round", 0.78f, 0.79f, 0.82f, 1.0f);
         }
         txt_desenhar_alpha(nm, av.x + BU_PESS_AV + 14.0f, av.y + (BU_PESS_AV - nm.h) * 0.5f,
-                           anim_mistura(0.75f, 1.0f, f));
+                           anim_mistura(0.85f, 1.0f, f));
       }
       gfx_opacidade_grupo = grupo;
       continue;
@@ -1843,6 +2053,7 @@ static void desenhaResultados(Uint32 agora) {
       if (f > 0.01f) {
         gfx_opacidade_grupo = grupo * entra * f;
         ajustes_ui_foco_linha(t, 26.0f);
+        gfx_anel_fora(t, 26.0f / t.h, BU_ANEL_FOLGA, BU_ANEL_ESP, 1, 1, 1, 0.95f);
         gfx_opacidade_grupo = grupo * entra;
       }
       { const char *url = ci->backdrop[0] ? ci->backdrop : ci->poster;
@@ -1855,15 +2066,16 @@ static void desenhaResultados(Uint32 agora) {
         tx = art.x + art.w + 28.0f;
         { float tw = t.x + t.w - tx - 26.0f;
           TxtLinha nome = txt_linha_corta(TXT_ILHA_TITULO, ci->titulo, BU_TX, tw);
-          TxtLinha meta = txt_linha_corta(TXT_ILHA_META, ci->meta, BU_TX, tw);
+          // Casa (2026-12-14): year and genres at 24 and 19 instead of 19 and 17, and less faded.
+          TxtLinha meta = txt_linha_corta(TXT_ILHA_CORPO, ci->meta, BU_TX, tw);
           TxtLinha gen = { 0, 0, 0 };
-          if (ci->genero[0]) gen = txt_linha_corta(TXT_ILHA_GENERO, ci->genero, BU_TX, tw);
+          if (ci->genero[0]) gen = txt_linha_corta(TXT_ILHA_META, ci->genero, BU_TX, tw);
           bloco = nome.h + 6.0f + (ci->meta[0] ? meta.h + 6.0f : 0.0f) + gen.h;
           ty = t.y + (t.h - bloco) * 0.5f;
           txt_desenhar(nome, tx, ty);
           ty += nome.h + 6.0f;
-          if (ci->meta[0]) { txt_desenhar_alpha(meta, tx, ty, 0.62f); ty += meta.h + 6.0f; }
-          if (gen.h) txt_desenhar_alpha(gen, tx, ty, 0.42f); }
+          if (ci->meta[0]) { txt_desenhar_alpha(meta, tx, ty, 0.75f); ty += meta.h + 6.0f; }
+          if (gen.h) txt_desenhar_alpha(gen, tx, ty, 0.60f); }
         if (painel == 1 && focus_indice(&focoRes, r, 0)) {
           itemFoco.indice = fil[r].itens[0];
           itemFoco.rect   = art;
@@ -1899,8 +2111,12 @@ static void desenhaResultados(Uint32 agora) {
           }
           float entra = filEntraEm[r]
                       ? revela_entra(filEntraEm[r], revela_onda_atraso(c - c0, 0), agora) : 1.0f;
-          float esc = 1.0f + 0.05f * f;
-          GfxRect p = { px - cw * (esc - 1.0f) * 0.5f, cy - ch * (esc - 1.0f) * 0.5f - 6.0f * f
+          // Casa (2026-12-14): the poster grows UPWARDS and to the sides, from its bottom edge: the title under it
+          // stays where it is (it used to slide with the poster) and the neighbours do not move. 8% of 270 is 22 px,
+          // inside the 34 of BU_SECAO_GAP, so it never reaches the title of the line above; capped in pixels
+          // because larger posters (gfx_poster_k) keep the same gap.
+          float esc = 1.0f + fminf(BU_ZOOM_FOCO, 22.0f / ch) * f;
+          GfxRect p = { px - cw * (esc - 1.0f) * 0.5f, cy - ch * (esc - 1.0f)
                           + (1.0f - entra) * NV_ENTRA_DY, cw * esc, ch * esc };
           float raio = 14.0f / p.h;
           gfx_opacidade_grupo = grupo * entra;
@@ -1926,9 +2142,11 @@ static void desenhaResultados(Uint32 agora) {
               gfx_esqueleto(p, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f);
             else
               gfx_cor(p, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f); }
-          { TxtLinha tn = txt_linha_corta(buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_GENERO,
+          if (f > 0.01f) gfx_anel_fora(p, raio, BU_ANEL_FOLGA, BU_ANEL_ESP, 1, 1, 1, 0.95f * f);
+          // Casa (2026-12-14): the title at 19 instead of 17, at a fixed place (see the zoom above).
+          { TxtLinha tn = txt_linha_corta(buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_META,
                                          ci->titulo, BU_TX, cw);
-            txt_desenhar_alpha(tn, p.x, p.y + p.h + 10.0f, anim_mistura(0.62f, 1.0f, f)); }
+            txt_desenhar_alpha(tn, px, cy + ch + (1.0f - entra) * NV_ENTRA_DY + 10.0f, anim_mistura(0.72f, 1.0f, f)); }
           if (painel == 1 && focus_indice(&focoRes, r, c)) {
             itemFoco.indice = fil[r].itens[c];
             itemFoco.rect   = p;
@@ -1969,7 +2187,7 @@ void busca_desenhar(Uint32 agora) { TXT_INI(); busca_desenhar_(agora); TXT_FIM()
 // Test hook (tests/busca_debounce.sh): sum of the items of the title rows.
 int busca_teste_itens(void) {
   int i, t = 0;
-  for (i = 0; i < nFil; i++) if (!fil[i].pessoas) t += fil[i].n;
+  for (i = 0; i < nFil; i++) if (!filEspecial(i)) t += fil[i].n;
   return t;
 }
 #endif
