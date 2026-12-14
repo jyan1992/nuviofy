@@ -1124,11 +1124,26 @@ class NuvioActivity : SDLActivity() {
             }
             c.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            val ok = imm.showSoftInput(c, InputMethodManager.SHOW_IMPLICIT)
+            // Casa (2026-12-14): explicit request (flag 0, like SDL's own text field) instead of
+            // SHOW_IMPLICIT. Android can drop an implicit request when the device reports a hardware
+            // keyboard, and a Fire TV remote counts as one (likely cause, no Fire TV here to confirm):
+            // on a Fire TV Stick (Fire OS 8) the "TV keyboard" button opened nothing. Reported by Marty_Tyler.
+            val ok = imm.showSoftInput(c, 0)
             log("teclado pedido (showSoftInput=$ok)")
             // Right after requestFocus the IME is sometimes not yet attached to the field, and showSoftInput
             // returns false: try again in a moment.
-            if (!ok) c.postDelayed({ if (campoAberto) imm.showSoftInput(c, InputMethodManager.SHOW_IMPLICIT) }, 150)
+            if (!ok) c.postDelayed({ if (campoAberto) imm.showSoftInput(c, 0) }, 150)
+            // Still nothing on screen after a while (Android 11+ can tell through the insets): ask once
+            // more with SHOW_FORCED and leave a line in the log for whoever reports it.
+            if (Build.VERSION.SDK_INT >= 30) c.postDelayed({
+                if (campoAberto && !campoImeVisto &&
+                    c.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true) {
+                    c.requestFocus()
+                    @Suppress("DEPRECATION")
+                    val ok2 = imm.showSoftInput(c, InputMethodManager.SHOW_FORCED)
+                    log("teclado nao apareceu em 700 ms: novo pedido forcado (showSoftInput=$ok2)")
+                }
+            }, 700)
         }
         return true
     }

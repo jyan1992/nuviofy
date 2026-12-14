@@ -1535,6 +1535,14 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   if (redePend && agora - redePendDesde >= BU_ESPERA_REDE_MS) {
     redeDisparar();
   }
+  // Casa (2026-12-14): fil[] keeps indices of the global catalog, and a swap of the whole catalog (cat_revisao) makes
+  // every one of them point at another title. Seen on the Mi Box: searching "dune" right after choosing the profile,
+  // the account's Continue watching arrived, the catalog was swapped and the best result became a series of the
+  // library. Rebuild the list from the new catalog.
+  // The rows kept from the previous answer (velho[]) hold old indices too: drop them.
+  { static unsigned ultimaRev;
+    unsigned rev = cat_revisao();
+    if (rev != ultimaRev) { ultimaRev = rev; nVelho = 0; refiltrar(); } }
   { static int ultimoCat = -1;
     spotpessoa_atualizar(agora);
     if (!sugestao && spotpessoa_geracao() != gerPessoa) refiltrar();

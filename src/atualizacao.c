@@ -515,6 +515,37 @@ static int acharSo(const char *corpo, char *dst, size_t tam, char *hash, size_t 
 }
 #endif
 
+// Casa (2026-12-14): THE NOTES IN THE PERSON'S LANGUAGE (Gianluca asked for it). The body of the release is
+// in English. A release may also carry one small text asset per language, "notes-<iso>.md" ("notes-it.md",
+// "notes-de.md"...), with the same Markdown as the top of the body. The url of the one for `iso` goes to `dst`;
+// 0 when the release has none, and then the English body stays. The match is on "/notes-<iso>.md" at the END
+// of the url, so "release-notes-it.md" or "notes-it.md.sig" never pass.
+static int acharNotas(const char *corpo, const char *iso, char *dst, size_t tam) {
+  const char *p = corpo;
+  const char *chave = "\"browser_download_url\":";
+  char sufixo[32];
+  size_t k;
+  dst[0] = 0;
+  if (!corpo || !iso || !iso[0] || !strcmp(iso, "en")) return 0;
+  k = (size_t)snprintf(sufixo, sizeof sufixo, "/notes-%s.md", iso);
+  if (k >= sizeof sufixo) return 0;
+  while ((p = strstr(p, chave)) != NULL) {
+    const char *ini;
+    size_t n;
+    p += strlen(chave);
+    while (*p == ' ') p++;
+    if (*p != '"') continue;
+    ini = ++p;
+    while (*p && *p != '"') p++;
+    n = (size_t)(p - ini);
+    if (n > k && n < tam && !strncmp(ini, "https://", 8) && !strncmp(ini + n - k, sufixo, k)) {
+      memcpy(dst, ini, n); dst[n] = 0;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Markdown of the notes -> screen lines. Returns them in `dst`, lines separated by \n.
 static void limparNotas(const char *md, char *dst, size_t tam) {
   size_t k = 0;
@@ -601,6 +632,18 @@ static int fioConsulta(void *arg) {
   else {
     textoJson(corpo, "tag_name", tag, sizeof tag);
     textoJson(corpo, "body", body, sizeof body);
+    // Casa (2026-12-14): the notes in the language of the interface, when the release has them (acharNotas).
+    // Anything wrong (no asset, no answer, an HTML error page, a file too big) keeps the English body.
+    { char lNotas[512];
+      if (acharNotas(corpo, idioma_iso(ajustes_idioma()), lNotas, sizeof lNotas)) {
+        char *t = rede_baixar(lNotas, 8);
+        size_t n = t ? strlen(t) : 0;
+        if (n > 0 && n < sizeof body && t[0] != '<') { memcpy(body, t, n + 1); }
+        printf("[atualizacao] notas em %s: %s\n", idioma_iso(ajustes_idioma()),
+               n > 0 && n < sizeof body && t[0] != '<' ? "usadas" : "nao servem, fica o ingles");
+        fflush(stdout);
+        free(t);
+      } }
     // Without an asset for this build's variant, ipkUrl stays empty and podeInstalar() returns
     // 0: the card appears only with the page URL.
     if (AT_INSTALA) acharIpk(corpo, lIpk, sizeof lIpk, lIpkH, sizeof lIpkH, AT_SUFIXO);
