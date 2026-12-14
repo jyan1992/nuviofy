@@ -1361,8 +1361,18 @@ object NvPlayer {
     // from behind the Home. `antes` = the film has not shown a frame yet, so it can be held.
     private fun pedirTaxaDoFilme(fpsDado: Float = -1f, antes: Boolean = false) {
         if (!taxaFilmeSempre || telaDaInterface() || modoTentado) return
-        val fps = if (fpsDado >= MODO_FPS_MIN) fpsDado else player?.videoFormat?.frameRate ?: -1f
-        if (fps < MODO_FPS_MIN) { Log.i(TAG, "[quadro] o arquivo nao informa a taxa (${fps}): a tela fica como esta"); return }
+        var fps = if (fpsDado >= MODO_FPS_MIN) fpsDado else player?.videoFormat?.frameRate ?: -1f
+        if (fps < MODO_FPS_MIN) fps = taxaMedidaFps
+        if (fps < MODO_FPS_MIN) {
+            // Casa (2026-12-14): issue #2, "set to always, everything stays at 60, no black screen at all". Many MKV
+            // and TS files declare no frame rate (seen on the Mi Box: video=-1.0fps), and the request stopped here.
+            // The rate is now measured from the timestamps of the first frames (quadroMeta), then asked again.
+            if (!medidaPedida) {
+                medidaPedida = true; medN = 0; medirTaxa = true
+                Log.i(TAG, "[quadro] o arquivo nao informa a taxa: mede pelos primeiros ${MED_QUADROS} quadros")
+            }
+            return
+        }
         val act = activity ?: return
         modoTentado = true
         try {
@@ -1382,6 +1392,38 @@ object NvPlayer {
                 principal.postDelayed(sondarModo, MODO_SONDA_MS)
             }
         } catch (e: Exception) { Log.w(TAG, "pedirTaxaDoFilme: $e") }
+    }
+    // Casa (2026-12-14): frame rate measured from presentation timestamps, for files that declare none.
+    @Volatile private var medirTaxa = false
+    private var medidaPedida = false
+    private var taxaMedidaFps = -1f
+    private const val MED_QUADROS = 25
+    private val medPts = LongArray(MED_QUADROS)
+    private var medN = 0                 // playback thread only while medirTaxa is on
+    private val TAXAS_PADRAO = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 50f, 59.94f, 60f)
+    // Median interval picks the family; containers that round to the millisecond (MKV) cannot tell 23.976 from
+    // 24 in one second, so the mean decides only when it is clearly on one side, and film rates win a tie.
+    private fun taxaDosQuadros(pts: LongArray): Float {
+        val t = pts.sortedArray()
+        val d = LongArray(t.size - 1) { t[it + 1] - t[it] }
+        val med = d.sortedArray()[d.size / 2]
+        if (med <= 0L) return -1f
+        val bruto = 1_000_000f / med
+        val perto = TAXAS_PADRAO.minByOrNull { Math.abs(it - bruto) } ?: return -1f
+        if (Math.abs(perto - bruto) > perto * 0.04f) return -1f
+        val par = when (perto) { 23.976f, 24f -> floatArrayOf(23.976f, 24f); 29.97f, 30f -> floatArrayOf(29.97f, 30f)
+                                 59.94f, 60f -> floatArrayOf(59.94f, 60f); else -> return perto }
+        val limpo = d.all { Math.abs(it - med) <= med * 3 / 10 }
+        if (!limpo) return par[0]
+        val media = 1_000_000f * (t.size - 1) / (t[t.size - 1] - t[0])
+        val meio = (par[0] + par[1]) / 2f
+        return if (media > meio + (par[1] - par[0]) * 0.3f) par[1] else par[0]
+    }
+    private fun aoMedirTaxa(fps: Float) {
+        Log.i(TAG, "[quadro] taxa medida pelos quadros: ${fps}fps")
+        if (fps < MODO_FPS_MIN || !taxaFilmeSempre) return
+        taxaMedidaFps = fps
+        pedirTaxaDoFilme(fps, true)
     }
     private fun soltarTaxaDoFilme() {
         cancelarEsperaModo(true)
@@ -1735,6 +1777,7 @@ object NvPlayer {
             // Casa (2026-12-14): with "always" the vote is ours (pedirTaxaDoFilme); Media3's own would overwrite it.
             taxaFilmeSempre = !trailerPedido && nativeTaxaFilme()
             cancelarEsperaModo(false); modoTentado = false
+            medirTaxa = false; medidaPedida = false; taxaMedidaFps = -1f
             if (!taxaFilmeSempre) soltarTaxaDoFilme()
             p.setVideoChangeFrameRateStrategy(if (trailerPedido || taxaFilmeSempre) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                                               else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
@@ -2715,7 +2758,16 @@ object NvPlayer {
     // MediaFormat when the codec hands a new one, and hops to the main thread on a change.
     private fun quadroMeta(minha: Int): VideoFrameMetadataListener {
         var ultFormato: android.media.MediaFormat? = null
-        return VideoFrameMetadataListener { _, _, _, mf ->
+        return VideoFrameMetadataListener { pts, _, _, mf ->
+            // Casa (2026-12-14): see pedirTaxaDoFilme, files that declare no frame rate.
+            if (medirTaxa) {
+                if (medN < MED_QUADROS) medPts[medN++] = pts
+                if (medN >= MED_QUADROS) {
+                    medirTaxa = false
+                    val fps = try { taxaDosQuadros(medPts.copyOf()) } catch (_: Exception) { -1f }
+                    principal.post { if (minha == sessao) aoMedirTaxa(fps) }
+                }
+            }
             if (mf == null || mf === ultFormato) return@VideoFrameMetadataListener
             ultFormato = mf
             val t = try {
