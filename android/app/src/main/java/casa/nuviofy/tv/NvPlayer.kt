@@ -1335,10 +1335,10 @@ object NvPlayer {
             val passou = SystemClock.elapsedRealtime() - esperaModoDesde
             if (atual == modoFilme && modoFilme != 0) esperaModoBons++ else esperaModoBons = 0
             if (esperaModoBons >= 2) {
-                Log.i(TAG, "[quadro] a tela entrou no modo $modoFilme em ${passou}ms; espera ${MODO_ASSENTA_MS}ms o sinal firmar")
+                logTaxa("[quadro] a tela entrou no modo $modoFilme em ${passou}ms; espera ${MODO_ASSENTA_MS}ms o sinal firmar")
                 principal.postDelayed(fimEsperaModo, MODO_ASSENTA_MS)
             } else if (passou >= MODO_PRAZO_MS) {
-                Log.w(TAG, "[quadro] a tela nao confirmou o modo $modoFilme em ${passou}ms (esta em $atual): o filme comeca assim mesmo")
+                logTaxa("[quadro] a tela nao confirmou o modo $modoFilme em ${passou}ms (esta em $atual): o filme comeca assim mesmo")
                 fimEsperaModo.run()
             } else principal.postDelayed(this, MODO_SONDA_MS)
         }
@@ -1347,7 +1347,7 @@ object NvPlayer {
         if (esperaModo) {
             esperaModo = false
             player?.playWhenReady = querTocar()
-            Log.i(TAG, "[quadro] filme liberado para tocar (pausa pedida=$pausaPedida)")
+            logTaxa("[quadro] filme liberado para tocar (pausa pedida=$pausaPedida)")
         }
     }
     // A new opening, a close, the film hidden behind the Home: nothing may stay held.
@@ -1369,7 +1369,7 @@ object NvPlayer {
             // The rate is now measured from the timestamps of the first frames (quadroMeta), then asked again.
             if (!medidaPedida) {
                 medidaPedida = true; medN = 0; medirTaxa = true
-                Log.i(TAG, "[quadro] o arquivo nao informa a taxa: mede pelos primeiros ${MED_QUADROS} quadros")
+                logTaxa("[quadro] o arquivo nao informa a taxa: mede pelos primeiros ${MED_QUADROS} quadros")
             }
             return
         }
@@ -1378,13 +1378,13 @@ object NvPlayer {
         try {
             val d = act.windowManager.defaultDisplay
             val m = modoParaFps(d, fps)
-            if (m == null) { Log.i(TAG, "[quadro] nenhum modo da tela serve para ${fps}fps"); return }
-            if (m.modeId == d.mode.modeId) { Log.i(TAG, "[quadro] filme ${fps}fps: a tela ja esta em ${m.refreshRate} Hz"); return }
+            if (m == null) { logTaxa("[quadro] nenhum modo da tela serve para ${fps}fps"); return }
+            if (m.modeId == d.mode.modeId) { logTaxa("[quadro] filme ${fps}fps: a tela ja esta em ${m.refreshRate} Hz"); return }
             val lp = act.window.attributes
             lp.preferredDisplayModeId = m.modeId
             act.window.attributes = lp
             modoFilme = m.modeId
-            Log.i(TAG, "[quadro] filme ${fps}fps: janela pede o modo ${m.modeId}@${m.refreshRate}, antes de tocar=$antes")
+            logTaxa("[quadro] filme ${fps}fps: janela pede o modo ${m.modeId}@${m.refreshRate}, antes de tocar=$antes")
             if (antes) {
                 esperaModo = true; esperaModoDesde = SystemClock.elapsedRealtime(); esperaModoBons = 0
                 player?.playWhenReady = false
@@ -1420,10 +1420,16 @@ object NvPlayer {
         return if (media > meio + (par[1] - par[0]) * 0.3f) par[1] else par[0]
     }
     private fun aoMedirTaxa(fps: Float) {
-        Log.i(TAG, "[quadro] taxa medida pelos quadros: ${fps}fps")
+        logTaxa("[quadro] taxa medida pelos quadros: ${fps}fps")
         if (fps < MODO_FPS_MIN || !taxaFilmeSempre) return
         taxaMedidaFps = fps
         pedirTaxaDoFilme(fps, true)
+    }
+    // Casa (2026-12-14): the frame rate lines also go to the app's own log (the one a user can send from
+    // the settings), so a report from a TV I do not own shows what the display was asked and what it did.
+    private fun logTaxa(s: String) {
+        Log.i(TAG, s)
+        try { nativeAudioLog(s) } catch (_: UnsatisfiedLinkError) { }
     }
     private fun soltarTaxaDoFilme() {
         cancelarEsperaModo(true)
@@ -1434,7 +1440,7 @@ object NvPlayer {
             val lp = act.window.attributes
             lp.preferredDisplayModeId = 0
             act.window.attributes = lp
-            Log.i(TAG, "[quadro] janela devolve o modo da tela")
+            logTaxa("[quadro] janela devolve o modo da tela")
         } catch (e: Exception) { Log.w(TAG, "soltarTaxaDoFilme: $e") }
     }
     private fun taxaDaInterface(segura: Boolean) {
@@ -2277,7 +2283,7 @@ object NvPlayer {
             val fps = player?.videoFormat?.frameRate ?: -1f
             val d = activity?.windowManager?.defaultDisplay ?: return
             val modos = d.supportedModes.joinToString(",") { "${it.modeId}:${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate}" }
-            Log.i(TAG, "[quadro] video=${fps}fps tela=${d.mode.modeId}@${d.refreshRate} modos=[$modos]")
+            logTaxa("[quadro] sempre=$taxaFilmeSempre video=${fps}fps tela=${d.mode.modeId}@${d.refreshRate} modos=[$modos]")
             val a = player?.audioFormat
             Log.i(TAG, "[audio] ${a?.sampleMimeType} ${a?.channelCount}ch ${a?.sampleRate}Hz atraso=${atrasoMs}ms")
         } catch (e: Exception) { Log.w(TAG, "logTaxaDeQuadros: $e") }

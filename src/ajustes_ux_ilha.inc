@@ -831,6 +831,9 @@ static void desenhaVinculo(const char *servico, const char *codigo,
   { TxtLinha l = ajTxt(TXT_AJ_TEXTO, "Aponte a câmera do celular, ou abra:"); txt_desenhar_alpha(l, x, y, 0.6f); y += l.h + 6; }
   { char e[200]; const char *p = endereco ? strstr(endereco, "://") : NULL;
     snprintf(e, sizeof e, "%s", p ? p + 3 : endereco ? endereco : "-");
+    // Casa (2026-12-14): the QR carries the whole address (Simkl's has the code already filled in), the text only
+    // the page to type: the query made the line too long and it was drawn cut ("simkl.com/pin?user_code=2...").
+    { char *q = strchr(e, '?'); if (q) *q = 0; }
     { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, e, m.x + m.w - 56 - x); txt_desenhar(l, x, y); y += l.h + 26; } }
   { TxtLinha l = ajTxt(TXT_AJ_TEXTO, "e informe o código:"); txt_desenhar_alpha(l, x, y, 0.6f); y += l.h + 4; }
   txt_tracking(TXT_AJ_NUM64, codigo, 243, 242, 239, x, y, 1.0f, 14.0f);

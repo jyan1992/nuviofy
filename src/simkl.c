@@ -409,8 +409,8 @@ const char *simkl_rota_historico(int visto) {
 // One request to the api. `consulta` goes AFTER the three mandatory parameters. `metodo`: 'G' GET, 'P' POST, 'D' DELETE. The token goes only in the header, and nothing here prints the URL: the client_id is not a secret, but the app's habit is to log only the path (see rede_url_publica).
 static char *pedirComToken(char metodo, const char *caminho, const char *consulta,
                            const char *corpo, int *st, const char *tk) {
-  char url[640], cid[200], nome[120], aut[400];
-  const char *cab[3];
+  char url[640], cid[200], nome[120], aut[1100];
+  const char *cab[4];   // Casa (2026-12-14): +1 for the User-Agent Simkl asks for in api-rules
   char *r;
   *st = 0;
   if (!tk[0] || !nuvem_simkl_cliente()[0]) return NULL;
@@ -421,7 +421,8 @@ static char *pedirComToken(char metodo, const char *caminho, const char *consult
   snprintf(aut, sizeof aut, "Authorization: Bearer %s", tk);
   cab[0] = aut;
   cab[1] = "Accept: application/json";
-  cab[2] = NULL;
+  cab[2] = SMK_USER_AGENT;
+  cab[3] = NULL;
   if (metodo == 'P')      r = rede_postar_st(url, 20, cab, corpo ? corpo : "", st);
   else if (metodo == 'D') r = rede_apagar(url, 20, cab, st);
   else                    r = provedorBaixarSt(url, 25, cab, st);
@@ -462,7 +463,7 @@ static int pedidoAtual(SmkPedido p) {
 static char *pedir(SmkPedido pedido, char metodo, const char *caminho, const char *consulta,
                    const char *corpo, int *st) {
   char url[640];
-  const char *cab[3];
+  const char *cab[4];   // Casa (2026-12-14): +1 for the User-Agent
   char *r;
   *st = 0;
   if (!pedido.aut[0] || (metodo == 'G' && !pedidoAtual(pedido))) return NULL;
@@ -470,7 +471,8 @@ static char *pedir(SmkPedido pedido, char metodo, const char *caminho, const cha
            SMK_API, caminho, pedido.cid, pedido.nome, consulta ? "&" : "", consulta ? consulta : "");
   cab[0] = pedido.aut;
   cab[1] = "Accept: application/json";
-  cab[2] = NULL;
+  cab[2] = SMK_USER_AGENT;   // Casa (2026-12-14): api-rules asks every request to name the app
+  cab[3] = NULL;
   if (metodo == 'P')      r = rede_postar_st(url, 20, cab, corpo ? corpo : "", st);
   else if (metodo == 'D') r = rede_apagar(url, 20, cab, st);
   else {
@@ -514,6 +516,9 @@ static char *pegar(SmkPedido pedido, const char *caminho, const char *consulta, 
   if (r && (*st < 200 || *st >= 300 || !pedidoAtual(pedido))) {
     printf("[simkl] %s -> HTTP %d\n", caminho, *st);
     fflush(stdout);
+    // Casa (2026-12-14): a 401 on a V2 token usually means it expired; ask simklauth_passo to renew it (no network
+    // here, no unlinking: the next sync goes out with the new token). A V1 token has nothing to renew with.
+    if (*st == 401) simklauth_renovar_apos_401(simklauth_credencial_copiar(NULL, 0));
     free(r);
     return NULL;
   }
@@ -664,7 +669,7 @@ int simkl_perfil_ler(const char *settings, const char *itens,
 }
 
 int simkl_perfil(PerfilDados *d) {
-  char inicio[48], consulta[256], tk[300];
+  char inicio[48], consulta[256], tk[1024];
   unsigned long long credencial;
   char *settings = NULL, *itens = NULL;
   time_t agora = time(NULL), limite;
@@ -1118,7 +1123,7 @@ static pthread_mutex_t travaScr = PTHREAD_MUTEX_INITIALIZER;
 static ScrobbleEstado scrEstado;
 typedef struct {
   int acao, tem;
-  char id[64], jornal[64], token[400];
+  char id[64], jornal[64], token[1024];
   double pct;
   unsigned long long cred, ger;
 } ScrPedido;
@@ -1214,7 +1219,7 @@ static void scrobbleEnviar(const ScrPedido *p) {
   int acao = p->acao;
   const char *id = p->id;
   double pct = p->pct;
-  char caminho[32], corpo[400], tk[400], *r;
+  char caminho[32], corpo[400], tk[1024], *r;
   int st = 0, ok, espera = 0;
   unsigned long long agora = agoraMs(), cred, ger, livre, ultimo;
   // The credential is copied out NOW: the 401 and the wait window apply to it, not to the profile that is connected when the response arrives.
@@ -1263,15 +1268,17 @@ static void scrobbleEnviar(const ScrPedido *p) {
     free(r);
     return;
   }
-  if (st == 401) {
+  // Casa (2026-12-14): with a V2 refresh token a 401 is most likely an expired access token: keep the link, ask for a
+  // renewal, and let the wait window below hold the next scrobbles. Without one (V1 token) it is as before.
+  if (st == 401 && !simklauth_renovar_apos_401(cred)) {
     // Token refused: the link is dead. Nothing else goes out until linking again.
     if (simklauth_invalidar_se(cred)) simkl_esquecer();
     free(r);
     return;
   }
   // Window: 429, 5xx, st 0 (network/timeout) and the 400 RATE_LIMIT from the 20 s lock. Doubles with each consecutive failure up to 5 min; any good response resets it.
-  if (st == 429 || st >= 500 || st == 0 || (st == 400 && r && strstr(r, "RATE_LIMIT")))
-    espera = 1;
+  if (st == 429 || st >= 500 || st == 0 || st == 401 || (st == 400 && r && strstr(r, "RATE_LIMIT")))
+    espera = 1;   // Casa (2026-12-14): st 401 gets here only while a renewal is pending
   pthread_mutex_lock(&travaScr);
   if (ger == scrGer) {   // a forget in mid-flight reset the window: it does not reopen
     if (espera) {
@@ -1344,7 +1351,7 @@ static int scrobbleDecidir(int evento, const char *id, double pct) {
 int simkl_scrobble(int evento, const char *id, double posSeg, double durSeg, double assistidoSeg,
                    int assistiu) {
   int acao, t, e;
-  char tk[400];
+  char tk[1024];
   ScrPedido pedido = {0};
   double pct;
   pthread_t th;
@@ -1390,7 +1397,7 @@ int simkl_scrobble(int evento, const char *id, double posSeg, double durSeg, dou
 }
 
 void simkl_scrobble_retentar(void) {
-  char tk[400], nome[64], id[64], *b;
+  char tk[1024], nome[64], id[64], *b;
   unsigned long long cred = simklauth_credencial_copiar(tk, sizeof tk);
   unsigned long long agora = agoraMs();
   if (!tk[0]) return;

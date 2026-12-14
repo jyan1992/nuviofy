@@ -154,7 +154,7 @@ const char *simkl_rota_historico(int visto);
 // SYNCHRONOUS, block up to 20 s: only from a thread (visto.c). 1 = 2xx without
 // not_found; 0 without a link, without body or refused.
 typedef struct {
-  uint64_t sessao, geracao; char aut[400], cid[200], nome[120];
+  uint64_t sessao, geracao; char aut[1100], cid[200], nome[120];
 } SimklDestino;
 int simkl_destino_capturar(SimklDestino *);
 int simkl_episodios_marcar_destino(const SimklDestino *, const char *, const VistoPar *, int, int);

@@ -1,35 +1,41 @@
-// Link Simkl on the TV itself, through the Simkl PIN flow.
+// Link Simkl on the TV itself, through the Simkl device flow (AUTH V2, RFC 8628).
 //
-// FLOW (the same as the web app, in js/data/repository/simklAuthService.js),
-// and it is NOT the same as Trakt's: they are GETs, and there is no
-// client_secret:
-//   GET https://api.simkl.com/oauth/pin?client_id=..&app-name=..&app-version=..
-//     -> {"result":"OK","user_code":"ABC123","verification_url":"...",
-//         "expires_in":900}
-//   GET /oauth/pin/<user_code>?client_id=..   (same query)
-//     -> {"result":"KO"}                        not authorized yet
-//     -> {"result":"OK","access_token":"..."}   ready
+// Casa (2026-12-14): the app key is now an "AUTH V2" key. The old PIN flow (GET /oauth/pin, AUTH V1) is
+// refused for it with HTTP 400 "use POST /oauth2/device instead of /oauth/pin". FLOW:
+//   POST https://api.simkl.com/oauth2/device   (form: client_id, scope="media:read media:write")
+//     -> {"device_code":"..","user_code":"ABCD-EFGH","verification_uri":"https://simkl.com/pin",
+//         "verification_uri_complete":"https://simkl.com/pin?user_code=ABCD-EFGH","expires_in":900,"interval":5}
+//   POST /oauth2/token (form: grant_type=urn:ietf:params:oauth:grant-type:device_code, client_id, device_code)
+//     -> 200 {"access_token","refresh_token","expires_in":604800,"scope":".."}  ready
+//     -> 400 {"error":"authorization_pending"}  keep polling; "slow_down" = +5 s; "expired_token" = stop
+//     -> 401 {"error":"invalid_client"}         stop (the key is not a V2 key)
+//   The access token lives 7 days, the refresh token 180 days (sliding, non-rotating). Renewal:
+//   POST /oauth2/token (form: grant_type=refresh_token, client_id, refresh_token); see fioRenovar.
+// device_code, access_token and refresh_token are secrets: they are never printed or logged.
+// There is no "denied" answer in this flow (the user saying no looks like "pending"), so the deadline
+// (expires_in) is the only way out.
 //
-// WHAT CONSUMES THIS TODAY: the "Listas" tab of the Library (src/listas.c),
-// which reads the FIVE Simkl watch states (/sync/all-items/<type>/<state>) with
-// the token from here. Simkl has no named lists in its API (there is no
-// equivalent of Trakt's /users/me/lists), so "Simkl lists" means those five
-// states, and the screen says so instead of pretending otherwise. Since issue
-// #110 the token also feeds src/simkl.c: the "Continuar assistindo" row (source
-// "Simkl", or "Ambas" (Both) with the link) and the "+" with "Onde o + salva"
-// set to "Plan to Watch do Simkl".
-// Linking here still serves to get the CREDENTIAL to the account, and from
-// there to the web app and the phone.
-// KNOWN LIMIT, which differs from Trakt: here the pending request does NOT
-// survive an app restart. The PIN lives only in memory. Trakt got that fixed
-// because it actually bit (the owner authorized and the app had restarted in
-// the middle); here it is noted instead of implemented. When it was written,
-// nothing in this app consumed Simkl; today there are consumers (see above),
-// but a pending PIN is still rare. If it becomes a problem, it is the same fix
-// as in traktauth.c.
+// FILE OF A PROFILE (simkl-p<N>.txt): line 1 is the access token alone (so a file written by the old V1 flow, a
+// single line, still loads: no expiry, used as it is); then optional lines "renova <refresh token>" and
+// "expira <epoch seconds>". "!" alone means "disconnected on purpose".
+//
+// WHAT CONSUMES THIS TODAY: the "Listas" tab of the Library (src/listas.c), which reads the FIVE Simkl watch
+// states (/sync/all-items/<type>/<state>) with the token from here. Simkl has no named lists in its API (there is
+// no equivalent of Trakt's /users/me/lists), so "Simkl lists" means those five states, and the screen says so
+// instead of pretending otherwise. Since issue #110 the token also feeds src/simkl.c: the "Continuar assistindo"
+// row (source "Simkl", or "Ambas" (Both) with the link) and the "+" with "Onde o + salva" set to "Plan to Watch
+// do Simkl".
+// KNOWN LIMIT, which differs from Trakt: here the pending request does NOT survive an app restart. The device
+// code lives only in memory. If it becomes a problem, it is the same fix as in traktauth.c.
 #ifndef NV_SIMKLAUTH_H
 #define NV_SIMKLAUTH_H
 #include <stddef.h>
+
+// Casa (2026-12-14): Simkl asks every request for a User-Agent that names the app (api-rules).
+#ifndef NV_VERSAO
+#define NV_VERSAO "dev"
+#endif
+#define SMK_USER_AGENT "User-Agent: nuviofy/" NV_VERSAO
 
 typedef enum {
   SMK_PARADO = 0,
@@ -62,6 +68,12 @@ const char *simklauth_token(void);
 // accounts. dst NULL only reads the generation; zero is not used. Never store
 // or log the copy.
 unsigned long long simklauth_credencial_copiar(char *dst, size_t tam);
+// Casa (2026-12-14): the access token of AUTH V2 lasts 7 days. simklauth_passo renews it by itself (a thread,
+// never the UI) when less than 24 h are left. A caller that got a 401 with the credential of generation `cred`
+// calls this: it returns 1 when the link has a refresh token and a renewal was asked for (keep the link, try
+// again later), 0 when there is nothing to renew with (V1 token, or another credential): then the caller does
+// what it did before (simklauth_invalidar_se). Never blocks, never touches the network.
+int simklauth_renovar_apos_401(unsigned long long cred);
 // Esquece o vinculo de TODOS os perfis (logout).
 void simklauth_esquecer(void);
 // Disconnect only the active profile.

@@ -706,7 +706,7 @@ static char     itEstado[16], itMidia[8];
 typedef struct {
   unsigned geracao;
   uint64_t sessao;
-  char estado[16], midia[8], cid[200], nome[120], token[400];
+  char estado[16], midia[8], cid[200], nome[120], token[1024];
 } SimklTarefa;
 
 static char *fioSimklBaixar(const char *caminho, const SimklTarefa *t,
@@ -721,7 +721,7 @@ static char *fioSimklBaixar(const char *caminho, const SimklTarefa *t,
 
 static void *fioSimkl(void *u) {
   SimklTarefa *t = u;
-  char url[40], aut[430];
+  char url[40], aut[1100];
   const char *cab[3];
   CatItem *lote = NULL;
   int n = 0, serie = !strcasecmp(t->midia, "TV");
