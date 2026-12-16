@@ -59,6 +59,8 @@ Streaming platforms get their own cards, with a wall of their titles behind the 
 
 ![Platforms in the hero carousel and in their own row](docs/img/platforms.jpg)
 
+![Upcoming films with their release date on the poster](docs/img/upcoming.jpg)
+
 **Discover.** Can't decide? You get one suggestion at a time, with the reason for it. Save it, skip it, or say you have already seen it: every answer shapes the next ones.
 
 <img src="docs/img/discover.gif" width="720" alt="Discover: a title saved with the pink heart flies off to the right and the next card comes up from underneath">
