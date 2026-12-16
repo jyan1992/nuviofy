@@ -51,7 +51,18 @@ enum { CWO_PADRAO = 0, CWO_STREAMING = 1, CWO_SEPARAR = 2 };
 typedef struct {
   int aSeguir;          // 1 = "a seguir" (progresso 0, proximo episodio)
   long long estreiaMs;  // episode release date, CWO_SEM_DATA if not known
+  // Casa (2026-12-15): 1 = a NEW episode came out in the last CWO_NOVIDADE_DIAS (cwo_novidade). Last
+  // field on purpose: the tests that write { aSeguir, estreiaMs } get 0 here.
+  int novo;
 } CwoItem;
+
+// Casa (2026-12-15): THE NEW EPISODE GOES TO THE TOP OF THE ROW (owner's request, item 16). A series whose
+// next episode aired AFTER the last one watched comes back with retomadoMs equal to the premiere
+// (montarContinuar), so `estreiaMs == retomadoMs` is the sign. For this many days from the premiere it
+// goes first in the row, ahead of the paused items, and the card says "New episode" / "New season";
+// after that it keeps only its place by date. One window for both, so badge and position never disagree.
+#define CWO_NOVIDADE_DIAS 7
+int cwo_novidade(long long estreiaMs, long long retomadoMs, long long agoraMs);
 
 // 1 when the item is upcoming: "up next" with a known release date AFTER now.
 // With no date it counts as shown, like the web's `hasAired !== false`.
@@ -59,6 +70,8 @@ int cwo_futuro(const CwoItem *it, long long agoraMs);
 
 // Reorders `perm` (indices into `v`, which arrive in instant order) according to the mode.
 // Paused first; within each group the received recency is kept.
+// Casa (2026-12-15): in the streaming/split modes the `novo` items go before the paused ones (in the
+// default mode montarContinuar already put them first).
 // In the streaming/split modes the upcoming items go at the end. Returns how many items
 // stayed in the main part: the rest, from perm[principal] onward, are the upcoming ones.
 // In the default mode the return is `n`.
@@ -83,7 +96,10 @@ void cwo_corte(int principal, int nFut, int max, int *nPrincipal, int *nFuturos)
 // `id` is the composite "tt123:2:5". Called from several threads at the same time
 // (the decoration); protected by a lock.
 void      cwo_marcar_estreia(const char *id, long long ms);
+// Casa (2026-12-14): the i-th registered date, for whoever saves them; 0 when there are no more.
+int       cwo_estreia_em(int i, char *id, size_t cap, long long *ms);
 long long cwo_estreia(const char *id);   // CWO_SEM_DATA if not registered
+void      cwo_teste_novidade(const char *serie, long long ms);   // Casa (2026-12-16): test hook, see cwordem.c
 
 // --- Who is in the upcoming row (written by descoberta.c, read by the home)
 // montarContinuar decides ONCE who is upcoming and publishes the ids here before it

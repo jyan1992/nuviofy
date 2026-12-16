@@ -97,6 +97,10 @@ typedef struct {
   char nome[140], id[80], base[600], cabs[512];
   int  xt, alturaNome;
   int  semFonte;          // addon: nenhuma fonte
+  // Casa (2026-12-16): libcurl code of a manifest probe made when the addon gave no source
+  // (0 = the addon answered, so it really had nothing). Reddit: "the addon sent no source" for every
+  // addon, when the device's network was what failed.
+  int  semFonteCurl;
   LtdFormato f[2];
   int  pronto;
 } LtdItem;
@@ -292,11 +296,30 @@ static void medirVelocidade(const char *url, const char *const *cabs) {
 
 // The best source of an addon channel: the one of the main resolution, otherwise the first (the addon's
 // order is its ranking).
+// Casa (2026-12-16): no source can mean "the addon had none" or "the addon was never reached". The
+// search runs on other threads and keeps no transport code, so ask the manifest once, here.
+static void sondarAddon(LtdItem *it) {
+  char url[NV_ADDON_PEDIDO_MAX];
+  long n = 0;
+  int st = 0, er = 0;
+  char *b;
+  it->semFonteCurl = 0;
+  if (L.cancelado) return;
+  if (!it->base[0] || !nv_addon_pedido_coube(it->nome,
+        nv_addon_url(url, sizeof url, it->base, "/manifest.json"), sizeof url)) return;
+  b = rede_baixar_trecho_st(url, 8, 0, 4095, &n, &st, &er, NULL, 0);
+  free(b);
+  // Only transport failures that mean "never reached": a cut or empty reply came from a live server.
+  if (!st && (er == 5 || er == 6 || er == 7 || er == 28 || er == 35 || er == 51 || er == 58 || er == 60))
+    it->semFonteCurl = er;
+  printf("[livetv-diag] addon sem fonte: manifesto HTTP %d curl %d\n", st, er);
+}
+
 static void fonteDoAddon(LtdItem *it) {
   Stream *lista = NULL;
   int n = addons_consultar(it->id, "tv", it->base, 2, NULL, NULL, &lista), i, k = 0;
   int alvo = nv_res_opcao_altura(ajustes_livetv_resolucao());
-  if (n <= 0 || !lista) { it->semFonte = 1; free(lista); return; }
+  if (n <= 0 || !lista) { it->semFonte = 1; free(lista); sondarAddon(it); return; }
   for (i = 0; i < n; i++) {
     int a = lista[i].altura ? lista[i].altura : nv_res_do_texto(lista[i].rotulo);
     if (lista[i].url[0] && nv_res_preferida(a, alvo)) { k = i; break; }
@@ -312,21 +335,34 @@ static void fonteDoAddon(LtdItem *it) {
   free(lista);
 }
 
+static void lerConta(void) {
+  L.contaLida = xtream_conta_ler(&L.conta);
+  if (L.conta.valido)
+    printf("[livetv-diag] conta: status=%s formatos=%s%s telas=%d/%d vence=%lld\n", L.conta.status,
+           L.conta.formatosDeclarados ? (L.conta.temM3u8 ? "m3u8 " : "") : "nao declarados",
+           L.conta.formatosDeclarados ? (L.conta.temTs ? "ts" : "") : "",
+           L.conta.conexoes, L.conta.maxConexoes, L.conta.expira);
+  else printf("[livetv-diag] conta: sem user_info (HTTP %d curl %d)\n", L.conta.http, L.conta.curl);
+}
+
+// Casa (2026-12-16): with no channel to test (the guide never loaded one) the account was never asked, and
+// the panel still said "the server did not return the account (HTTP 0)". Reddit: a user whose channels did
+// not download at all got exactly that. Read the account alone, so the panel tells the real story.
+static void *fioSoConta(void *u) {
+  (void)u;
+  lerConta();
+  fflush(stdout);
+  atomic_store(&L.fioOcupado, 0);
+  return NULL;
+}
+
 static void *fioRede(void *u) {
   LtdItem *it = u;
   char copia[512];
   const char *v[8];
   const char *const *cabs;
   int f;
-  if (it == &L.it[0] && L.xtConfig) {
-    L.contaLida = xtream_conta_ler(&L.conta);
-    if (L.conta.valido)
-      printf("[livetv-diag] conta: status=%s formatos=%s%s telas=%d/%d vence=%lld\n", L.conta.status,
-             L.conta.formatosDeclarados ? (L.conta.temM3u8 ? "m3u8 " : "") : "nao declarados",
-             L.conta.formatosDeclarados ? (L.conta.temTs ? "ts" : "") : "",
-             L.conta.conexoes, L.conta.maxConexoes, L.conta.expira);
-    else printf("[livetv-diag] conta: sem user_info (HTTP %d)\n", L.conta.http);
-  }
+  if (it == &L.it[0] && L.xtConfig) lerConta();
   if (it->xt) {
     // BOTH FORMATS, always: this is how you know whether the provider serves .m3u8 while the account
     // declares only .ts.
@@ -646,6 +682,14 @@ static void comecar(void) {
   fflush(stdout);
   L.botao = 0;
   if (L.n > 0) iniciarRede(0);
+  else if (L.xtConfig) {
+    juntarFio();
+    atomic_store(&L.fioOcupado, 1);
+    L.estado = E_REDE;
+    L.atual = 0;
+    if (pthread_create(&L.fio, NULL, fioSoConta, NULL) == 0) L.fioCriado = 1;
+    else { atomic_store(&L.fioOcupado, 0); L.estado = E_PRONTO; }
+  }
   else L.estado = E_PRONTO;
 }
 
@@ -673,11 +717,12 @@ void livetvdiag_atualizar(float dt, Uint32 agora) {
     LtdItem *it = &L.it[L.atual];
     int f;
     juntarFio();
-    if (L.cancelado) { L.estado = E_PRONTO; return; }
+    // L.n == 0: only the account was read, nothing was measured, so there is nothing to recommend.
+    if (L.cancelado || L.n == 0) { L.estado = E_PRONTO; return; }
     f = proximoFormato(it);
     if (f < 0) {
       printf("[livetv-diag] player %s: nada para tocar (%s)\n", it->nome,
-             it->semFonte ? "addon sem fonte" : "a rede nao trouxe video em nenhum formato");
+             it->semFonte ? (it->semFonteCurl ? "addon fora de alcance" : "addon sem fonte") : "a rede nao trouxe video em nenhum formato");
       L.pausaAte = agora + LTD_PAUSA_MS;
       avancar();
       return;
@@ -698,11 +743,37 @@ void livetvdiag_atualizar(float dt, Uint32 agora) {
 
 // --- teclas --------------------------------------------------------------------
 enum { B_APLICAR, B_ENVIAR, B_DENOVO, B_N };
+// Casa (2026-12-15): "HTTP 0" alone told a user nothing. With no HTTP answer at all, say what the network did.
+static const char *motivoCurl(int curl) {
+  switch (curl) {
+    case 5: case 6: return i18n("o nome do servidor não foi encontrado (DNS)");
+    case 7: return i18n("a conexão foi recusada");
+    case 28: return i18n("o servidor demorou demais");
+    case 35: case 51: case 58: case 60: return i18n("falha na conexão segura (TLS)");
+  }
+  return NULL;
+}
+
+static void contaErro(char *dst, size_t n) {
+  const char *m;
+  if (L.conta.http || !L.conta.curl) {
+    snprintf(dst, n, i18n("O servidor não respondeu a conta (HTTP %d)."), L.conta.http);
+    return;
+  }
+  m = motivoCurl(L.conta.curl);
+  if (m) snprintf(dst, n, i18n("Sem resposta do servidor: %s (curl %d)."), m, L.conta.curl);
+  else snprintf(dst, n, i18n("Sem resposta do servidor (curl %d)."), L.conta.curl);
+}
+
 static int botoes(int *lista) {
   int n = 0;
   if (L.estado != E_PRONTO) return 0;
   if (L.rec.confianca > 0 || L.redeMedida || L.recModo >= 0 || L.tocouModo[M_P]) lista[n++] = B_APLICAR;
+#ifndef NV_NUVIOFY
+  // Casa (2026-12-15): Nuviofy has no log server (avisos.c), so "Send log" here could only ever fail: a user on
+  // Reddit read that as one more broken thing. The log is downloaded from the local network page instead.
   lista[n++] = B_ENVIAR;
+#endif
   lista[n++] = B_DENOVO;
   return n;
 }
@@ -854,7 +925,7 @@ static void desenharConta(GfxRect r, float ar, float ag, float ab) {
     return;
   }
   if (!L.conta.valido) {
-    snprintf(a, sizeof a, i18n("O servidor não respondeu a conta (HTTP %d)."), L.conta.http);
+    contaErro(a, sizeof a);
     txt_bloco(TXT_CAPTION, a, 244, 196, 150, r.x + 28.0f, r.y + 76.0f, r.w - 56.0f, 30.0f, 1, 3);
     return;
   }
@@ -913,7 +984,12 @@ static void textoResultado(const LtdItem *it, char *res, size_t nr, char *det, s
     if (it->xt && xtream_conexoes_limitadas())
       for (f = 0; f < 2; f++)
         if (it->f[f].http == 403 || it->f[f].http == 458 || it->f[f].http == 509) linhaOcupada = 1;
-    if (it->semFonte) snprintf(res, nr, "%s", i18n("O addon não mandou fonte"));
+    if (it->semFonte && it->semFonteCurl) {
+      const char *m = motivoCurl(it->semFonteCurl);
+      if (m) snprintf(res, nr, i18n("Addon fora de alcance: %s (curl %d)"), m, it->semFonteCurl);
+      else snprintf(res, nr, i18n("Addon fora de alcance (curl %d)"), it->semFonteCurl);
+    }
+    else if (it->semFonte) snprintf(res, nr, "%s", i18n("O addon não mandou fonte"));
     else if (linhaOcupada) snprintf(res, nr, "%s", i18n("Esta linha está em uso em outra tela"));
     else if (p && p->falha == LTD_SEM_TESTE) { snprintf(res, nr, "%s", i18n("Responde; o player só é testado na TV")); *cor = 3; }
     else if (p && p->falha == LTD_SEM_DECODER) snprintf(res, nr, "%s", i18n("Os dados chegam, mas a TV não decodifica"));
@@ -1059,7 +1135,8 @@ static void desenharRecomendacoes(GfxRect r, float ar, float ag, float ab) {
   titulo(r, "Recomendações", NULL);
   if (L.estado != E_PRONTO) {
     float pct = L.n ? (float)L.atual / (float)L.n : 0.0f;
-    snprintf(a, sizeof a, i18n("Testando %d de %d…"), L.atual + 1, L.n);
+    if (L.n) snprintf(a, sizeof a, i18n("Testando %d de %d…"), L.atual + 1, L.n);
+    else snprintf(a, sizeof a, "%s", i18n("Lendo a conta…"));   // Casa (2026-12-16): account-only run, see fioSoConta
     txt_desenhar(txt_linha_corta(TXT_ILHA_NOME, a, 243, 242, 239, 255, r.w - 64.0f), r.x + 32.0f, r.y + 62.0f);
     gfx_cor((GfxRect){ r.x + 32.0f, r.y + 106.0f, r.w - 64.0f, 8 }, 0.5f, 1, 1, 1, 0.07f);
     if (pct > 0) gfx_cor((GfxRect){ r.x + 32.0f, r.y + 106.0f, (r.w - 64.0f) * pct, 8 }, 0.5f, ar, ag, ab, 1);
@@ -1225,7 +1302,7 @@ static float ltdPhoneCorpo(float x, float y, float w, float a) {
   else if (!L.contaLida && L.estado != E_PRONTO && L.atual == 0)
     y += ltdPhoneTexto(TXT_CAPTION, i18n("Lendo a conta…"), x, y, w, a) + 18;
   else if (!L.conta.valido) {
-    snprintf(b, sizeof b, i18n("O servidor não respondeu a conta (HTTP %d)."), L.conta.http);
+    contaErro(b, sizeof b);
     y += ltdPhoneTexto(TXT_CAPTION, b, x, y, w, a) + 18;
   } else {
     y += ltdPhoneCampo("Situação", L.conta.status, x, y, w, a);
@@ -1253,7 +1330,8 @@ static float ltdPhoneCorpo(float x, float y, float w, float a) {
   }
   if (L.estado != E_PRONTO) {
     y += ltdPhoneSecao("Recomendações", x, y, w, a);
-    snprintf(b, sizeof b, i18n("Testando %d de %d…"), L.n ? L.atual + 1 : 0, L.n);
+    if (L.n) snprintf(b, sizeof b, i18n("Testando %d de %d…"), L.atual + 1, L.n);
+    else snprintf(b, sizeof b, "%s", i18n("Lendo a conta…"));   // Casa (2026-12-16): account-only run
     y += ltdPhoneTexto(TXT_ILHA_ITEM, b, x, y, w, a) + 14;
     float pct = L.n ? (float)L.atual / L.n : 0;
     if (a > 0) {

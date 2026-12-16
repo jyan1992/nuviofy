@@ -51,36 +51,52 @@ static void pedirEpisodios(int idx, const char *imdb) {
   desc_episodios(idx, 0);
 }
 
-void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
-  CatItem copia;
+// What a card of the row announces. Episode already finished (Watched percentage setting): the card
+// starts to announce the NEXT one (prox_seguinte, proximo.h). The decision only changes what the card
+// WRITES: no new row, no extra poster to decode.
+//
+// The copy WITH episodes, when there is one (cat_indice_titulo): the card's copy usually has no list, and
+// the one from the detail opened earlier does.
+const CatItem *continuar_efetivo(const CatItem *ci, CatItem *copia) {
   ProxSugestao prox;
-  int idx;
-  if (!ci) return;
-  // Episode already finished (Watched percentage setting): the card starts
-  // to announce the NEXT one (prox_seguinte, proximo.h). The decision lives here, and not
-  // on the home, because it only changes what this card WRITES: no new row,
-  // no extra poster to decode.
-  //
-  // The copy WITH episodes, when there is one (cat_indice_titulo): the card's copy
-  // usually has no list, and the one from the detail opened earlier does.
-  idx = cat_indice_titulo(ci->imdb, cat_indice_por_imdb(ci->imdb));
+  int idx = cat_indice_titulo(ci->imdb, cat_indice_por_imdb(ci->imdb));
   if (idx >= 0 && !strcmp(ci->tipo, "series") && ci->temporada > 0 &&
       ci->episodio > 0 && ci->progresso >= ajustes_cw_concluido()) {
     if (cat_n_episodios(idx) <= 0) pedirEpisodios(idx, ci->imdb);
     else if (prox_seguinte(ci, cat_episodio(idx, 0), cat_n_episodios(idx),
                            ajustes_cw_concluido(),
                            (long long)time(NULL) * 1000LL, &prox)) {
-      copia = *ci;
-      copia.temporada = prox.temporada;
-      copia.episodio  = prox.episodio;
-      snprintf(copia.nomeEpisodio, sizeof copia.nomeEpisodio, "%s", prox.nome);
+      *copia = *ci;
+      copia->temporada = prox.temporada;
+      copia->episodio  = prox.episodio;
+      snprintf(copia->nomeEpisodio, sizeof copia->nomeEpisodio, "%s", prox.nome);
       // The "N min left" badge belongs to the duration of the PREVIOUS episode and the bar
       // is its progress; neither describes an episode that has not started.
-      copia.restanteMin = 0;
-      copia.progresso = 0;
-      ci = &copia;
+      copia->restanteMin = 0;
+      copia->progresso = 0;
+      return copia;
     }
   }
+  return ci;
+}
+
+// Casa (2026-12-14): an episode that came out after the last one watched. montarContinuar brings those
+// series back with the instant of the premiere, so the two dates being the same IS the sign. Only for a
+// month: after that it is just the next episode.
+// Casa (2026-12-15): the window is now CWO_NOVIDADE_DIAS (7) and not a month, the same one that puts the
+// card at the top of the row (cwo_novidade): a badge on a card that no longer leads the row said "new" about
+// an episode out for weeks.
+int continuar_novidade(const CatItem *ci) {
+  long long agora = (long long)time(NULL) * 1000LL;
+  if (!ci || ci->progresso > 0 || ci->episodio <= 0 || strcmp(ci->tipo, "series")) return 0;
+  if (!cwo_novidade(cwo_estreia(ci->imdb), ci->retomadoMs, agora)) return 0;
+  return ci->episodio == 1 && ci->temporada > 1 ? 2 : 1;
+}
+
+void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
+  CatItem copia;
+  if (!ci) return;
+  ci = continuar_efetivo(ci, &copia);
 
   {
   float esc = r.w / NV_DESTAQUE_W;

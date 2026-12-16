@@ -24,6 +24,7 @@
 //   3. Parado alguns segundos, eles somem sozinhos — mas nao enquanto o video
 //      esta pausado. Pausado sem controles o usuario fica olhando um quadro
 //      congelado sem saber o que houve.
+#include "teclach.h"
 #include "mediaurl.h"
 #include "horafmt.h"
 #include "player.h"
@@ -379,6 +380,10 @@ static void corFocoPlayer(float *r, float *g, float *b) { ajustes_acento(r, g, b
 // outra ha a busca de fonte, que pode levar segundos). Zero enquanto nao houve.
 // A guia parental se apoia nisto para aparecer UMA vez, no comeco, e sumir.
 static Uint32 inicioImagem = 0;
+// Casa (2026-12-15): app.c gave up reconnecting a film that HAD a picture and is fetching a fresh URL
+// (player_queda_renovar). Until the new source shows a frame, this is still a drop, not an opening:
+// no logo, no backdrop, no source card, only the small plasma in the middle.
+static int quedaRenovando = 0;
 static int memQuadroPendente; // Um primeiro quadro por load, nao por volta da ilha.
 // MEDIDA DO RETOMAR (05/10): desde player_abrir ate o pronto e ate o primeiro
 // "tocando" depois de aplicada a retomada. E o numero para comparar, na TV, o
@@ -891,6 +896,7 @@ static int duracaoReal, durCurtaAvisado, durPassouAvisado;
 static int concluiuAgora(double cred);
 static double duracaoCatalogo(void);
 static int introIdx=-1, introT=-1, introE=-1;
+static int introTesteLido;   // Casa (2026-12-16): intro-teste.txt read once per title
 // Com que id o TheIntroDB foi perguntado (0 = imdb). Muda quando o TMDB do
 // episodio chega depois da abertura (2.0.3): pede de novo por tmdb_id.
 static long introTmdb;
@@ -1055,7 +1061,14 @@ static void erroCausaDoPlayer(void) {
   if (causa == FS_CAUSA_NENHUMA) return;
   printf("[fonte] causa do erro: %d http=%d\n", causa, http);
   fflush(stdout);
-  if (causa == FS_CAUSA_HTTP) {
+  // Casa (2026-12-16): a LIVE channel has no add-on, debrid or Sources list behind it: the card sent the
+  // person to "open Sources" for a channel of an M3U/Xtream list (seen on the TV with a 404 test channel).
+  // For a channel the advice is the list's provider and the next channel.
+  if (causa == FS_CAUSA_HTTP && ehCanal()) {
+    if (http) snprintf(erroTitulo, sizeof erroTitulo, i18n("O canal não respondeu (HTTP %d)."), http);
+    else snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("O canal não respondeu."));
+    snprintf(erroDica, sizeof erroDica, "%s", i18n("O problema é do fornecedor da lista, não do app. Tente mais tarde ou mude de canal."));
+  } else if (causa == FS_CAUSA_HTTP) {
     if (http) snprintf(erroTitulo, sizeof erroTitulo, i18n("O servidor da fonte recusou o link (HTTP %d)."), http);
     else snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("O servidor da fonte recusou o link."));
     snprintf(erroDica, sizeof erroDica, "%s", i18n("O problema é do add-on ou do debrid, não do app. Abra Fontes e tente outra fonte."));
@@ -1977,6 +1990,9 @@ void player_abrir(int indiceCatalogo, const char *url) {
     audioTitulo();
     artehero_logo_sessao_iniciar(temFixo ? &itemFixo : NULL);
     canalSessao = ci && nv_tipo_canal(ci->tipo);
+    // Casa (2026-12-15): a film or episode never opens on a channel zap's still frame (a guide zap whose channel
+    // failed leaves it up to 12 s): quadro(9) drops only that picture, the warm-resume one stays.
+    if (!canalSessao) cacheboost_backend_quadro(9);
     stream_folha_canal(canalSessao);
     if (canalSessao) itemCanal = *ci;
     // So o CH+/- feito dentro do PiP (player_manter_mini) mantem a miniatura
@@ -2002,6 +2018,7 @@ void player_abrir(int indiceCatalogo, const char *url) {
   avGravado = 0; avAlvo = 0; avBarra = avBarraFica; avBarraFica = 0; pedRetomar = pedAoVivo = 0; avPausaEm = 0; okCanalDesde = 0; avLimpo = canalSessao && ajustes_home_nuviofy(); avLimpoDesde = SDL_GetTicks(); if (avLimpo) visivel = 0;
   entrada = 0.0f; soBarra = 0; cheio = 1.0f; fileira = 1.0f;
   pedFontes = erroFonte = pedFaixas = pedProxT = pedProxE = trocaEpisodio = 0; inicioImagem = 0;
+  quedaRenovando = 0;   // Casa (2026-12-15): a new opening is an opening
   durFonteAvisada = durFontePulou = pedProximaFonte = durFonteCurta = durFonteForaCache = 0;
   durFonteAcaoAte = 0; durFonteSkipEm = 0; durFonteManter = 0;
   abrindoExp = 0; abrindoT = 0.0f; abrindoDesde = 0;
@@ -2419,7 +2436,12 @@ void player_voltar_a_esperar(void) {
   esperandoFonte = 1; erroFonte = 0; tocando = 1; pausaPessoa = 0;
   erroTitulo[0] = erroDica[0] = 0;
   retomadaAplicada = 0; inicioImagem = 0;
+  quedaRenovando = 0;   // Casa (2026-12-15): the caller sets it again right after, when it is a drop
 }
+
+// Casa (2026-12-15): see quedaRenovando. Called by app.c right after player_voltar_a_esperar() when it
+// renews the URL of a film that dropped mid-way.
+void player_queda_renovar(void) { if (aberto && !ehCanal()) quedaRenovando = 1; }
 
 // Consome o pedido de abrir a folha de faixas: quem le, zera.
 int  player_pediu_faixas(void) { int v = pedFaixas; pedFaixas = 0; return v; }
@@ -2448,6 +2470,24 @@ int player_duracao_midia(double *seg) {
 
 // Esta abrindo o fluxo: ha video pedido, mas ainda nao ha imagem.
 int  player_carregando(void) { return esperandoFonte || (comVideo && !video_pronto()); }
+// Casa (2026-12-14): the network dropped in the middle of a film that already had a picture. It is NOT an
+// opening: the last frame stays, with the small loading mark over it (the opening screen made it look as if
+// the whole film were starting again).
+static int quedaNoFilme(void) {
+#ifndef NV_ANDROID
+  return 0;   // the other players reopen from zero and lose the picture
+#endif
+  // Casa (2026-12-15): also while app.c renews the URL after the reconnection gave up (quedaRenovando):
+  // that path stops the video and waits for a source, and it brought back the full opening screen.
+  if (ehCanal() || erroFonte || saindo) return 0;
+  if (quedaRenovando) return 1;
+  return comVideo && inicioImagem && !esperandoFonte && video_reconectando();
+}
+static int transporteToque(void);
+static int abrindoTela(void) { return player_carregando() && !quedaNoFilme(); }
+// Casa (2026-12-14): the pause sheet comes up together with the controls instead of replacing them.
+static int pausaComControles(void) { return ajustes_home_nuviofy() && !ehCanal() && !transporteToque(); }
+static int pausadoNoFilme(void) { return pausaComControles() && !tocando && (pausaPessoa || !video_bufferando_ms()) && !scrubbing && !quedaNoFilme() && !player_carregando(); }
 int  player_controles_visiveis(void) { return visivel; }
 int   player_foco_na_barra(void) { return barraFoco; }
 // UP belongs to the player while controls are up (button row -> seek bar, bar ->
@@ -2948,7 +2988,7 @@ static void fecharSessao(int manter, int trocaFonte) {
     pausao_fechar();
     reacao_fechar();
     episodios_fechar();
-    if (!manter) { intro_desligar(); introIdx=introT=introE=-1; }
+    if (!manter) { intro_desligar(); introIdx=introT=introE=-1; introTesteLido=0; }
     seekr_desligar();
     seekr_soltar_todas();   // Casa: as texturas do episodio inteiro
     // Antes do legenda_desligar: o fio do mkvass ainda entregaria um lote ao
@@ -2978,6 +3018,7 @@ static void fecharSessao(int manter, int trocaFonte) {
   // corrido — o aviso simplesmente nao entraria, sem nada no log dizendo por
   // que. Ver a nota no desenho da guia parental.
   inicioImagem = 0; pgDesde = 0;
+  quedaRenovando = 0;   // Casa (2026-12-15)
 }
 
 void player_encerrar(void) {
@@ -3005,6 +3046,10 @@ static int podeReter(void) {
   // Desligado; nunca no perfil seguro). Sem ele a saida fecha a sessao na hora
   // e o Retomar reabre pela fonte guardada (fontevolta.h) — exceto o voo da
   // saida no Android, que segura o quadro parado ate pousar (reterSoVoo).
+  // Casa (2026-12-14): "Retomar agora" off in Nuviofy: no mini window to resume from, so the paused session is not kept
+  // (it would wait for nobody and hold the decoder, and the Home trailers would stay silent meanwhile).
+  // Casa (2026-12-15): any Home, since the clock card is gone too when the switch is off.
+  if (!ajustes_retomar_agora()) return 0;
   return !xtream_url_limitada(video_url_atual()) && 
          (ajustes_manter_video() || ajustes_manter_video_curto() || reterSoVoo()) &&
          comVideo && !ehCanal() && c && c->imdb[0] && !erroFonte &&
@@ -3210,6 +3255,8 @@ int  player_minimizavel(void) {
   return canalSessao && comVideo && !(xtream_e_id(player_id_canal()) && xtream_conexoes_limitadas());
 }
 int  player_mini_ativo(void)  { return mini; }
+// Casa (2026-12-15): the video fills the screen (no mini window, no guide preview): the zap's still frame (app.c) is full screen.
+int  player_video_tela_cheia(void) { return !mini && !janAtiva; }
 void player_manter_mini(void) {
   querMini = !(xtream_e_id(player_id_canal()) && xtream_conexoes_limitadas());
 }
@@ -3421,7 +3468,9 @@ void player_mini_desenhar(Uint32 agora) {
         "Azul",
 #endif
         "Voltar" }, *rt[2] = { "Tela cheia", "Fechar" };
-      plrui_dicas_video(k, rt, 2, il.x + 20.0f, yc + 14.0f + 8.0f + 15.0f, 0, 1.0f); } }
+      // Casa (2026-12-14): without CH+ only "Back" is offered (teclach.h).
+      { int s = teclach_existe() ? 0 : 1;
+        plrui_dicas_video(k + s, rt + s, 2 - s, il.x + 20.0f, yc + 14.0f + 8.0f + 15.0f, 0, 1.0f); } } }
 }
 
 // O ultimo botao da fileira: "Episodios" numa serie, "Relacionados" num filme
@@ -3451,21 +3500,63 @@ int player_recarregar_fonte(unsigned contexto) {
 // NESTE EPISODIO: painel da ilha com o elenco convidado (TMDB), sem sincronia.
 static int nesteAberto, nesteT, nesteE;
 static char nesteImdb[16];
+// Casa (2026-12-16): the owner saw only names in this panel ("only the names come out"), and the names, in the
+// 36 px confirmation-question font, were cut after a few letters. Each row is now a round face (TMDB profile,
+// initial while it loads or when there is none) with the name in 24 bold and the role under it in 20, both on
+// the full width beside the face. Fixed row height, so the panel never changes size while faces arrive.
+#define NESTE_LINHA 58.0f
+#define NESTE_FOTO  50.0f
+static void nesteLinha(float x, float y, float w, const char *nome, const char *papel, const char *foto, float a) {
+  GfxRect av = { x, y + (NESTE_LINHA - NESTE_FOTO) * 0.5f - 2.0f, NESTE_FOTO, NESTE_FOTO };
+  GLuint tf = foto && foto[0] ? tex_obter_larg(foto, NESTE_FOTO) : 0;
+  float tx = x + NESTE_FOTO + 16.0f, tw = w - NESTE_FOTO - 16.0f;
+  gfx_cor((GfxRect){ av.x - 2.0f, av.y - 2.0f, av.w + 4.0f, av.h + 4.0f }, 0.5f, 1, 1, 1, a * 0.40f);
+  if (tf) {
+    gfx_tex_aspect_atual = tex_aspecto(foto);
+    gfx_rect(av, tf, GFX_AVATAR, 0, 0, 0, 0.0f, 0, 0, 0, a);
+    gfx_tex_aspect_atual = 0.0f;
+  } else {
+    char ini[5] = {0};
+    gfx_cor(av, 0.5f, 0.133f, 0.133f, 0.133f, a);
+    for (int q = 0; q < 4 && nome[q] && (unsigned char)nome[q] >= 0x20; q++) {
+      ini[q] = nome[q];
+      if ((nome[q] & 0xC0) != 0x80 && q) { ini[q] = 0; break; }
+    }
+    { TxtLinha li = txt_linha(TXT_W20_24B, ini, 210, 212, 220, 255);
+      txt_desenhar_alpha(li, av.x + (av.w - li.w) * 0.5f, av.y + (av.h - li.h) * 0.5f, a * 0.9f); }
+  }
+  { TxtLinha ln = txt_linha_corta(TXT_W20_24B, nome, 243, 242, 239, 255, tw);
+    txt_desenhar_alpha(ln, tx, y + 2.0f, a); }
+  if (papel && papel[0]) {
+    TxtLinha lp = txt_linha_corta(TXT_ILHA_TEXTO, papel, 158, 157, 155, 255, tw);
+    txt_desenhar_alpha(lp, tx, y + 31.0f, a);
+  }
+}
 static void corpoNeste(GfxRect r, float a, void *u) {
   NesteElenco el;
-  float x = r.x + 36.0f, w = r.w - 72.0f, y = r.y + 18.0f;
+  float x = r.x + 32.0f, w = r.w - 64.0f, y = r.y + 14.0f;
   NesteEstado st = neste_estado(nesteImdb, nesteT, nesteE, &el);
   (void)u;
+  // Casa (2026-12-15): THE CAST PANEL (owner, 15/12: "in the player, the actors in place of the social"). A film,
+  // or an episode with no guest stars listed, shows the title's own cast from the catalog (CatItem.elenco), so
+  // the button is never an empty "no guest stars" window.
+  if (nesteE <= 0 || st == NESTE_VAZIO || st == NESTE_ERRO) {
+    const CatItem *ci = item();
+    int n = ci ? ci->nElenco : 0;
+    if (n > NESTE_MAX) n = NESTE_MAX;
+    if (n > 0) {
+      for (int i = 0; i < n; i++, y += NESTE_LINHA)
+        nesteLinha(x, y, w, ci->elenco[i].nome, ci->elenco[i].papel, ci->elenco[i].foto, a);
+      return;
+    }
+  }
   if (st != NESTE_PRONTO) {
     txt_bloco_corta(TXT_ILHA_TEXTO, i18n(st == NESTE_CARREGANDO || st == NESTE_NADA ? "Carregando…" : "Sem elenco convidado listado."),
                     158, 157, 155, x, y + 8.0f, w, 30.0f, a, 2);
     return;
   }
-  for (int i = 0; i < el.n; i++) {
-    y += txt_bloco_corta(TXT_ILHA_PERGUNTA, el.p[i].nome, 243, 242, 239, x, y, w * 0.5f - 12.0f, 30.0f, a, 1);
-    txt_bloco_corta(TXT_ILHA_TEXTO, el.p[i].personagem, 158, 157, 155, x + w * 0.5f, y - 30.0f + 3.0f, w * 0.5f, 30.0f, a, 1);
-    y += 4.0f;
-  }
+  for (int i = 0; i < el.n; i++, y += NESTE_LINHA)
+    nesteLinha(x, y, w, el.p[i].nome, el.p[i].personagem, el.p[i].foto, a);
 }
 
 typedef struct { int id, habilitada; } PlrAcao;
@@ -3482,7 +3573,9 @@ static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
   a[n++] = (PlrAcao){PLR_ASPECTO, 1};
   a[n++] = (PlrAcao){PLR_FONTES, 1};
   if (temUltimoBotao()) a[n++] = (PlrAcao){PLR_EPISODIOS, 1};
-  if (serie) a[n++] = (PlrAcao){PLR_NESTE, 1};
+  // Casa (2026-12-15): the cast button also for films that carry a cast (see corpoNeste).
+  { const CatItem *ci = item();
+    if (serie || (!ehCanal() && ci && ci->nElenco > 0)) a[n++] = (PlrAcao){PLR_NESTE, 1}; }
   return n;
 }
 static int transporteHabilitado(int id) {
@@ -4569,13 +4662,23 @@ void player_evento(const SDL_Event *e) {
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE) {
     // Back dismisses exactly one layer. Loading/buffering keeps its exit path.
+    // Casa (2026-12-14): on a paused film Back takes the sheet AND the controls away at once and leaves the
+    // still picture clean; with nothing on screen it leaves the player.
+    if (!erroFonte && pausadoNoFilme()) {
+      if (skipFoco) { skipFoco = 0; return; }
+      if (visivel || pausao_visivel()) {
+        pausao_dispensar(); esconderControles();
+        intro_botao_esconder(monoSeg());
+        return;
+      }
+      saindo = 1; pediuSair = 1;
+      printf("[sair] tecla Voltar sym=%d tipo=%u (pausado)\n", (int)k, (unsigned)e->type);
+      return;
+    }
     if (pausao_visivel()) { pausao_fechar(); acordar(); return; }
     if (!erroFonte && !player_carregando() && !video_bufferando_ms()) {
       if (skipFoco) { skipFoco = 0; return; }
-      // Casa (2026-12-13): on a paused film Back took three presses (pause sheet, controls, exit).
-      // Hiding the controls over a still picture is no use to anybody: the second one leaves.
-      int sairJa = ajustes_home_nuviofy() && !tocando && !scrubbing && !ehCanal();
-      if ((visivel || anim > 0.004f) && !sairJa) {
+      if (visivel || anim > 0.004f) {
         if (scrubbing) cancelarSalto();
         esconderControles(); anim = 0.0f;
         intro_botao_esconder(monoSeg());
@@ -4611,7 +4714,7 @@ void player_evento(const SDL_Event *e) {
   // (anim = 0): a tecla nao fazia nada visivel. Voltar continua cancelando (acima)
   // e o OK/Fontes nao mudam. Com a folha de Fontes aberta a tecla e dela
   // (app.c nem chega aqui). Canal sintonizando fica de fora.
-  if (player_carregando() && !ehCanal() && !stream_folha_aberta()) {
+  if (abrindoTela() && !ehCanal() && !stream_folha_aberta()) {
     // Na CINEMA, Para cima/Para baixo primeiro mostra a detalhada (#205).
     if (abrecine_tecla(&cine, k)) return;
     if (k == SDLK_DOWN) { abrindoExp = 1; return; }
@@ -4638,7 +4741,8 @@ void player_evento(const SDL_Event *e) {
     alternarTocando(); botao = PLR_PLAY; barraFoco = 0; skipFoco = 0;
     acordar(); return;
   }
-  if (pausao_visivel()) {
+  // Casa (2026-12-14): with the controls on screen the keys are theirs and the sheet stays where it is.
+  if (pausao_visivel() && !pausaComControles()) {
     int r = pausao_evento(e);
     if (r == PAUSAO_RETOMAR) { alternarTocando(); acordar(); return; }
     if (r == PAUSAO_CONSUMIU) { acordar(); return; }
@@ -4671,6 +4775,18 @@ void player_evento(const SDL_Event *e) {
     if (sc == NV_SCANCODE_CH_UP   || k == SDLK_PAGEUP)   { avZap(1);  return; }
     if (sc == NV_SCANCODE_CH_DOWN || k == SDLK_PAGEDOWN) { avZap(-1); return; }
     if (k == SDLK_F10 || k == SDLK_MENU) { avLimpo = 0; pedGuiaCheio = 1; return; }
+    // Casa (2026-12-15): "Up and down on a live channel: open the list" (Reddit request): both arrows open the same guide
+    // band as a held OK, in every Home, so channels can be browsed without zapping on each press.
+    // Casa (2026-12-15): on the "channel did not open" card the Mi Box remote has no CH+/CH-, so in Nuviofy
+    // Up/Down zap from there too (the card's hint names them); Left/Right/OK stay the card's buttons.
+    if (ajustes_home_nuviofy() && erroFonte && (k == SDLK_UP || k == SDLK_DOWN)) {
+      avZap(k == SDLK_UP ? 1 : -1);
+      return;
+    }
+    if (ajustes_live_setas_lista() && !visivel && !erroFonte && (k == SDLK_UP || k == SDLK_DOWN)) {
+      if (!e->key.repeat) { avLimpo = 0; pedGuia = 1; }
+      return;
+    }
     if (ajustes_home_nuviofy() && !visivel && !erroFonte && (k == SDLK_UP || k == SDLK_DOWN)) {
       avZap(k == SDLK_UP ? 1 : -1);
       return;
@@ -4782,7 +4898,7 @@ void player_evento(const SDL_Event *e) {
     if (!barraFoco && transporteMoverLinha(-1)) { acordar(); return; }
     if (!barraFoco) barraFoco = 1;
     else if (trechoPulavel(NULL)) skipFoco = 1;
-    else { esconderControles(); return; }   // #305: CIMA no topo tira a interface da frente
+    else if (!pausadoNoFilme()) { esconderControles(); return; }   // #305: CIMA no topo tira a interface da frente
     acordar();
     return;
   }
@@ -4814,6 +4930,8 @@ void player_evento(const SDL_Event *e) {
     // BAIXO a partir da fileira significa "tirar os controles da frente".
     // Nao chama acordar(): isso recolocaria a barra no mesmo evento e faria o
     // comando parecer quebrado. O proximo toque direcional a revela de novo.
+    // Casa (2026-12-14): paused, only Back clears the screen.
+    if (pausadoNoFilme()) { acordar(); return; }
     esconderControles();
     return;
   }
@@ -4933,8 +5051,11 @@ void player_atualizar(float dt, Uint32 agora) {
     memQuadroPendente = 0;
     memlog_evento("primeiro-quadro");
   }
+  // Casa (2026-12-15): the renewed source failed for good: the error card takes over, not the drop mark.
+  if (quedaRenovando && erroFonte) quedaRenovando = 0;
   if (!inicioImagem && comVideo && video_pronto()) {
     inicioImagem = agora;
+    quedaRenovando = 0;   // Casa (2026-12-15): the picture is back, the drop is over
     if (avLimpo) avLimpoDesde = agora; else acordar();
     if (medirAbertura && !ehCanal()) {
       printf("[player] pronto em %u ms desde a abertura (retomada %d%%)\n",
@@ -5333,6 +5454,19 @@ void player_atualizar(float dt, Uint32 agora) {
     desc_episodios_pendente(); }
 
   if (comVideo) creditosauto_fonte(&creditosAuto, video_url_atual());
+  // Casa (2026-12-16): test hook for the skip pill (an episode with a marker, mid-episode, without touching
+  // the real markers). dados "intro-teste.txt" starting with r/a/c: a recap/opening/credits stretch that
+  // already holds the resume point (so the pill shows in the first seconds, as with a recap at 0:00), 90 s long. Read once per title; no file, nothing happens.
+  if (!introTesteLido && !ehCanal() && comVideo && retomadaAplicada && duracaoReal && video_pronto()) {
+    char *t = dados_ler("intro-teste.txt");
+    introTesteLido = 1;
+    if (t && (t[0] == 'r' || t[0] == 'a' || t[0] == 'c')) {
+      int tp = t[0] == 'a' ? INTRO_ABERTURA : t[0] == 'c' ? INTRO_CREDITOS : INTRO_RESUMO;
+      intro_teste_trecho(posSeg - 5.0, posSeg + 85.0, tp);
+      printf("[intro] teste: tipo=%d %.0f-%.0fs\n", tp, posSeg - 5.0, posSeg + 85.0); fflush(stdout);
+    }
+    free(t);
+  }
   // PULAR SOZINHO (#329/#331): abertura/resumo/creditos com marcador e ajuste ligado. Uma vez por
   // trecho (voltar de proposito para dentro dele nao pula de novo), so tocando de verdade.
   if (!ehCanal() && comVideo && tocando && video_ativo() && video_pronto() && !partesAtiva() &&
@@ -5447,7 +5581,7 @@ void player_atualizar(float dt, Uint32 agora) {
                    // longo — o "componente que aparece quando ta pausado
                    // piscando" do relato.
                    !ehCanal() && !abrecine_osd_calado(&cine) && !tocando && !scrubbing && !retomandoSalto && !saindo && !erroFonte &&
-                   !player_carregando() &&
+                   !player_carregando() && !quedaNoFilme() &&
                    // O preroll do caminho proprio (DV/DTS) nao e pausa: o
                    // fluxo carregou e o primeiro quadro ainda nao veio. Era o
                    // "comeca pausado" do Dolby Vision em MKV (video_iniciando).
@@ -5462,7 +5596,9 @@ void player_atualizar(float dt, Uint32 agora) {
   // formas: com os controles visiveis o dono achou pior e pediu de volta o
   // comportamento original, com o painel ocupando o rodape sozinho, so que
   // ancorado mais abaixo — onde a barra ficaria. Um lugar, um conteudo.
-  if (pausao_visivel()) visivel = 0;
+  // Casa (2026-12-14): the owner wants play and the 10 s jumps to stay in front, paused, also when the cast
+  // comes in: the two share the screen (PausaoCena.barraY) and Back takes both away.
+  if (pausao_visivel()) { if (pausaComControles()) { visivel = 1; soBarra = 0; } else visivel = 0; }
   // ABERTURA SEM OSD (dono, 14/10): o filme entra suave, sem controles, ate a
   // primeira tecla — tambem no Dolby Vision que comeca pausado.
   if (abrecine_osd_calado(&cine) && !ehCanal() && !erroFonte) visivel = 0;
@@ -5483,7 +5619,7 @@ void player_atualizar(float dt, Uint32 agora) {
   // primeira imagem os controles entram pela mola e somem no prazo normal.
   // O erro nao passa aqui (o modal da ilha e a saida), nem o canal, cujo
   // banner de zapping e o OSD proprio contam a troca.
-  if (player_carregando() && !erroFonte && !ehCanal()) { anim = 0.0f; ultimoInput = agora; }
+  if (abrindoTela() && !erroFonte && !ehCanal()) { anim = 0.0f; ultimoInput = agora; }
   carregaPasso(dt, agora);
   // Com os controles apagando, `cheio` NAO volta a 1: o resto nao pode
   // reaparecer no meio do fade-out da barra. Ele so sobe quando alguem pediu
@@ -5584,7 +5720,7 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
   double cue[3] = { -1, -1, -1 };
   int fita, n, k, est;
   const float w = 320.0f, h = 180.0f, ws = 176.0f, hs = 99.0f, vao = 14.0f, pilH = 44.0f, raio = 12.0f;
-  float cx, x0, y, tot, qx[3];
+  float cx, x0, y, qx[3];
   Uint32 agora = SDL_GetTicks();
   if (ehCanal() || !(scrubbing || posVisSolto) || a < 0.05f || !ajustes_seekr_habilitado()) return;
   est = seekr_tem_chave() ? seekr_estado() : SEEKR_DESLIGADO;
@@ -5601,12 +5737,20 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
   // a posicao com o mesmo ajuste.
   if (cue[n == 1 ? 0 : 1] < 0.0) cue[n == 1 ? 0 : 1] = pv + ajustes_seekr_ajuste_s(); }
   cx = bx + bw * frac;
-  tot = fita ? ws * 2.0f + w + vao * 2.0f : w;
-  x0 = cx - tot * 0.5f;
-  if (x0 < bx) x0 = bx;
-  if (x0 + tot > bx + bw) x0 = bx + bw - tot;
+  // Casa (2026-12-15): the owner saw the thumbnails stop following the cursor near the start and the end ("it stays
+  // more to the right at the start, more to the left at the end"): the whole strip (176+14+320+14+176 = 700 px) was
+  // clamped inside the bar, so the CURRENT frame was pushed off the cursor for the first and last ~350 px of the bar.
+  // Netflix style instead: the current frame is always centred on the cursor and the neighbours hang off it at fixed
+  // offsets; whatever does not fit is simply cut by the screen edge (or skipped when wholly off it). Only the current
+  // frame itself is clamped, to a small screen margin, when the cursor is practically at 0 or at the end. No size
+  // change: the frames keep 320x180 / 176x99 everywhere. The neighbours outside the video (before the first cue, after
+  // the last) are never drawn: seekr_quadros leaves their cue at -1.
+  { const float bordaMin = 24.0f;
+    x0 = cx - w * 0.5f;
+    if (x0 < bordaMin) x0 = bordaMin;
+    if (x0 + w > NV_VTELA_W - bordaMin) x0 = NV_VTELA_W - bordaMin - w; }
   y = yBarra - 22.0f - pilH - 10.0f - h;
-  if (fita) { qx[0] = x0; qx[1] = x0 + ws + vao; qx[2] = qx[1] + w + vao; }
+  if (fita) { qx[1] = x0; qx[0] = x0 - vao - ws; qx[2] = x0 + w + vao; }
   else qx[0] = x0;
   // the hairline from the frame down to the cursor: the frame may be clamped, the line never is
   gfx_cor((GfxRect){ cx - 1.0f, y + h, 2.0f, yBarra - 8.0f - (y + h) }, 0.0f, 1, 1, 1, 0.35f * a);
@@ -5615,6 +5759,9 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
     float qw = atual ? w : ws, qh = atual ? h : hs, qy = y + (h - qh), ca = atual ? 1.0f : 0.45f;
     GfxRect q = { qx[k], qy, qw, qh };
     if (cue[k] < 0.0) continue;
+    // Casa (2026-12-15): a neighbour wholly past the screen edge (shadow included) costs nothing; partly past, the
+    // viewport cuts it.
+    if (q.x + q.w + 6.0f <= 0.0f || q.x - 6.0f >= NV_VTELA_W) continue;
     gfx_cor((GfxRect){ q.x - 6.0f, q.y - 2.0f, q.w + 12.0f, q.h + 14.0f }, (raio + 6.0f) / (qh + 14.0f), 0, 0, 0, 0.35f * a * ca);
     if (atual) gfx_cor((GfxRect){ q.x - 2.0f, q.y - 2.0f, q.w + 4.0f, q.h + 4.0f }, (raio + 2.0f) / (qh + 4.0f), 1, 1, 1, 0.9f * a);
     if (t[k]) {
@@ -5629,6 +5776,17 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
       if (atual) plrui_anel(q.x + qw * 0.5f, q.y + qh * 0.5f, 36.0f, 1, agora, a);
     }
   }
+  // Casa (2026-12-15): a small notch under the current frame, above the cursor (clamped to the frame near the screen edges, where the hairline alone links them), so the frame reads as pointing at it even
+  // when it is clamped at the screen edge. Eight 1 px rows (16 px down to 2 px): a triangle with the plain rect
+  // primitive, no texture, no rotation state. It stays inside the frame's straight bottom edge (off the rounded corners). Drawn after the frames, so their shadow does not grey it.
+  { float tx = cx, lo = x0 + raio + 8.0f, hi = x0 + w - raio - 8.0f;
+    int r;
+    if (tx < lo) tx = lo;
+    if (tx > hi) tx = hi;
+    for (r = 0; r < 8; r++) {
+      float lw = 16.0f - 2.0f * (float)r;
+      gfx_cor((GfxRect){ tx - lw * 0.5f, y + h + 2.0f + (float)r, lw, 1.0f }, 0.0f, 1, 1, 1, 0.9f * a);
+    } }
   // the time pill, centred under the current frame: "1:02:15  −41:20"
   { int ia = n == 1 ? 0 : 1;
     char rot[32], r[32], d[24];
@@ -5696,7 +5854,7 @@ static const char *rotuloBotao(int i) {
     case PLR_FONTES:    return "Fontes";
     case PLR_PROXIMO:   return "Próximo episódio";
     case PLR_REINICIAR: return "Assistir do começo";
-    case PLR_NESTE:     return "Neste episódio";
+    case PLR_NESTE:     return epE > 0 ? "Neste episódio" : "Elenco";
     default:            return ehCanal() ? "Guia" : epE > 0 ? "Epis\xc3\xb3""dios" : "Relacionados";
   }
 }
@@ -6075,7 +6233,7 @@ static int ponteiroNoPlayer(void) {
   // "O que achou?" com os controles escondidos e dono das teclas
   // (reacao_evento): o alvo de tela inteira do player cobriria as pilulas dele.
   return ponteiro_ativo() && aberto && !saindo &&
-         !posplay_visivel() && !pausao_visivel() && !(reacao_visivel() && !visivel);
+         !posplay_visivel() && (!pausao_visivel() || pausaComControles()) && !(reacao_visivel() && !visivel);
 }
 // DEDO (#216): tocar no video com os controles escondidos so os mostra (o
 // gesto de todo player de celular); com eles na tela, tocar no video os
@@ -6538,7 +6696,8 @@ static float alturaErro(void) {
   const char *dica = erroDica[0] ? erroDica : "Abra Fontes para escolher outra opção ou recarregar.";
   h += txt_bloco_corta(TXT_ILHA_PERGUNTA, tit, 0, 0, 0, 0, 0, erroLargura() - 72.0f, (float)t.h + 7.0f, 0.0f, 3);
   h += 14.0f + txt_bloco_corta(TXT_ILHA_TEXTO, dica, 0, 0, 0, 0, 0, erroLargura() - 72.0f, 30.0f, 0.0f, 3);
-  return h + 28.0f + (telefoneui_ativo() ? 76 : 60) + 34.0f;
+  // Casa (2026-12-15): + one fixed line under the buttons on the TV, where to report the problem.
+  return h + 28.0f + (telefoneui_ativo() ? 76 : 60) + 34.0f + (telefoneui_ativo() ? 0.0f : 44.0f);
 }
 static void corpoErro(GfxRect r, float a, void *u) {
   float x = r.x + 36.0f, w = r.w - 72.0f, y = r.y + 18.0f + 4.0f;
@@ -6571,6 +6730,10 @@ static void corpoErro(GfxRect r, float a, void *u) {
 #endif
   x += plrui_botao_video(x, y, "Abrir Fontes", "pl_layers", erroBotao == 0 ? 1.0f : 0.0f, a) + 12.0f;
   plrui_botao_video(x, y, "Voltar", NULL, erroBotao == 1 ? 1.0f : 0.0f, a);
+  // Casa (2026-12-15): where the short report for a bug message lives (Settings "Report a problem"), one dim
+  // line cut to the width, below the buttons: the title, the hint and the buttons keep their places.
+  { TxtLinha l = txt_linha_corta(TXT_ILHA_TEXTO, "Relatar um problema: Ajustes › Sobre e ajuda", 158, 157, 155, 255, w);
+    txt_desenhar_alpha(l, r.x + 36.0f, y + 60.0f + 14.0f, 0.8f * a); }
 }
 
 static void corpoDurFonte(GfxRect r, float a, void *u) {
@@ -6590,7 +6753,7 @@ static void corpoDurFonte(GfxRect r, float a, void *u) {
 }
 
 static void desenharOsd(Uint32 agora, float a, float ac, const CatItem *c);
-static int aquecerOsd(Uint32 agora, const CatItem *c);
+static void aquecerOsd(Uint32 agora, const CatItem *c);
 // O QUE FICA FORA DO FURO. Video em tela cheia com barras (Original, 2.39:1,
 // 4:3...): PRETO de verdade, (0,0,0,1). O Glass UI (5a058b6c) trocou o chapado
 // por #0B0C0E para todo caso, e na TCL (Android TV) as barras viraram cinza.
@@ -6658,7 +6821,11 @@ static void cinemaLinha(GfxRect r, int pct, float a) {
 static float carregaAnim;
 static Uint32 carregaDesde;
 static int carregandoNoVideo(void) {
-  return comVideo && !erroFonte && !saindo && video_bufferando_ms() >= 600 && cine.veu <= 0.01f;
+  // Casa (2026-12-15): a drop being renewed has no comVideo for a while (the old pipeline is stopped),
+  // and it still gets the small plasma and nothing else.
+  // Casa (2026-12-15): no plasma while a channel zap holds the old picture (quadro 7): it covered the hand-over.
+  if (player_id_canal()[0] && cacheboost_backend_quadro(7)) return 0;
+  return !erroFonte && !saindo && cine.veu <= 0.01f && ((comVideo && video_bufferando_ms() >= 600) || quedaNoFilme());
 }
 static void carregaPasso(float dt, Uint32 agora) {
   int on = aberto && carregandoNoVideo();
@@ -6690,7 +6857,28 @@ static void desenharPlasma(float X, float Y, float e, float t, float a) {
     }
 }
 static void desenharCarrega(Uint32 agora, float a) {
-  desenharPlasma(NV_TELA_W * 0.5f, NV_TELA_H * 0.5f, 1.0f, (float)(Uint32)(agora - carregaDesde) / 1000.0f, a);
+  // Casa (2026-12-14): 0.6 of the first size, which the owner found too big.
+  // Casa (2026-12-15): another ~25% smaller (0.6 -> 0.45); the shader works in box units, so proportions hold.
+  desenharPlasma(NV_TELA_W * 0.5f, NV_TELA_H * 0.5f, 0.45f, (float)(Uint32)(agora - carregaDesde) / 1000.0f, a);
+}
+
+static void desenharPausao(Uint32 agora) {
+  PausaoCena cena;
+  cena.pos = posSeg; cena.dur = ehCanal() ? 0.0f : duracaoSeg;
+  cena.barraY = cena.vaoCentro = 0.0f;
+  cena.semComentario = nesteAberto;   // Casa (2026-12-16): the owner saw the Trakt card through the cast panel
+  if (pausaComControles()) {
+    // Casa (2026-12-16): the OSD draws with its own extra scale (osdReforco), so its bar sits higher than
+    // transporteBarraY() says (861 instead of 902 on the Mi Box): the synopsis ended on the bar and the comment
+    // card on the +10 icon. Distances from the bottom and from the centre grow by the same factor here.
+    float k = osdReforco();
+    if (k < 1.0f) k = 1.0f;
+    cena.barraY = NV_VTELA_H - (NV_VTELA_H - transporteBarraY()) * k;
+    // 210 to the icons of the 10 s jumps, 38 of half icon (desenharOsdCorpo).
+    if (ajustes_plr_estilo() == PLR_ESTILO_NETFLIX && !transporteCompacto()) cena.vaoCentro = 248.0f * k;
+  }
+  corFocoPlayer(&cena.fr, &cena.fg, &cena.fb);
+  pausao_desenhar(agora, &cena);
 }
 
 static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
@@ -6715,11 +6903,11 @@ static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
   int canto = ajustes_abertura_estilo();
   float sc = canto ? 0.744f : 1.0f, lx = 96.0f, gap = canto ? 40.0f : 64.0f;
   // Casa (2026-12-12): in the centred style the Play pill shrinks into the Plasma rings (150 x 150, the
-  // same mark as the buffering one, 3/4 of its size). The logo sits 69 px higher to make room, the
-  // lines of text below stay where they were. "Glowing edge" alone keeps the still line.
+  // same mark as the buffering one). The logo sits higher to make room, the lines of text below stay where
+  // they were. (2026-12-14: 110 x 110 instead of 150, the owner found it too big.) "Glowing edge" alone keeps the still line.
   int aneis = !canto && ajustes_abertura_anim() != 2;
   GfxRect anel = canto ? (GfxRect){ lx, 940.0f, 44.0f, 44.0f }
-               : aneis ? (GfxRect){ cx - 75.0f, 667.0f, 150.0f, 150.0f } : (GfxRect){ cx - 280.0f, 782.0f, 560.0f, 3.0f }, ra = anel;
+               : aneis ? (GfxRect){ cx - 55.0f, 690.0f, 110.0f, 110.0f } : (GfxRect){ cx - 280.0f, 782.0f, 560.0f, 3.0f }, ra = anel;
   if (aneis) gap = 18.0f;
   if (v <= 0.0f) return;
   if (morphDe != cine.desde) {
@@ -6729,7 +6917,7 @@ static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
   tm = !morph || t >= 0.9f ? 1.0f : t > 0.0f ? t / 0.9f : 0.0f;
   k = tm >= 1.0f ? 1.0f : 1.0f - powf(2.0f, -10.0f * tm);
   entra = morph || reduz ? 1.0f : (t < 0.4f ? t / 0.4f : 1.0f);
-  if (furou || !player_carregando()) gfx_cor(tela, 0.0f, 0, 0, 0, v);
+  if (furou || !abrindoTela()) gfx_cor(tela, 0.0f, 0, 0, 0, v);
   if (tb) tb = gfx_desfocado(tb, arte);
   gfx_tex_aspect_atual = arte ? tex_aspecto(arte) : 0.0f;
   // ARTE (o padrao): o backdrop NITIDO, sem desfoque nem recuo, e o veu da
@@ -6801,7 +6989,8 @@ static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
     pct = !esperandoFonte && stats.bufferPct >= 0 && stats.bufferPct <= 100 ? stats.bufferPct : -1;
     // O arco leva a cor do logo, como a Imersiva (dono, 14/10); sem paleta, o realce.
     if (!corviva_logo_acento(&r, &g, &b)) corFocoPlayer(&r, &g, &b);
-    if (aneis) desenharPlasma(ra.x + ra.w * 0.5f, ra.y + ra.h * 0.5f, 0.75f, t, v * entra * (morph ? fmaxf(0.0f, fminf(1.0f, (tm - 0.35f) / 0.4f)) : 1.0f));
+    // Casa (2026-12-15): ~25% smaller (0.55 -> 0.41); the ring box keeps its place so the logo above does not move.
+    if (aneis) desenharPlasma(ra.x + ra.w * 0.5f, ra.y + ra.h * 0.5f, 0.41f, t, v * entra * (morph ? fmaxf(0.0f, fminf(1.0f, (tm - 0.35f) / 0.4f)) : 1.0f));
     else if (!canto) cinemaLinha(ra, pct, v * entra * (morph ? fminf(1.0f, tm / 0.45f) : 1.0f));
     else if (aa > 0.0f) {
       if (pct > 0) gfx_arco(ra, 3.0f, 0.0f, pct / 100.0f, r, g, b, 0.9f * aa);
@@ -6932,8 +7121,10 @@ void player_desenhar(Uint32 agora) {
   // raio 0 e o quad de tela inteira: o recorte (cover) do shader e o que impede
   // a arte 16:9 de esticar quando a tela nao for exatamente 16:9.
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
-  int quadroMorno = player_carregando() && !erroFonte && cacheboost_backend_quadro(3);
-  int furar = (player_com_video() && !esperandoFonte) || quadroMorno;   // abrindo a fonte: sem furo, so preto
+  int quadroMorno = abrindoTela() && !erroFonte && cacheboost_backend_quadro(3);
+  // Casa (2026-12-15): the hole only while THIS source has shown a picture (inicioImagem); a drop being
+  // renewed with the old pipeline stopped stays black under the plasma.
+  int furar = (player_com_video() && !esperandoFonte) || quadroMorno || (quedaNoFilme() && comVideo && inicioImagem);   // abrindo a fonte: sem furo, so preto
 #ifdef NV_SHOT_HOOKS
   if (shotSemFuro && encolhe > 0.999f) furar = 0;   // capturas: a arte faz de video
 #endif
@@ -6970,7 +7161,7 @@ void player_desenhar(Uint32 agora) {
     if (!player_com_video()) imagem = 1;
     cineUlt = agora;
     // The DV screen keeps the opening alive: it only falls with the real frame, DV or not.
-    abrecine_passo(&cine, (player_carregando() || dvtela_ativa()) && !ehCanal(), imagem, ajustes_abertura_detalhada(),
+    abrecine_passo(&cine, (abrindoTela() || dvtela_ativa()) && !ehCanal(), imagem, ajustes_abertura_detalhada(),
                    agora, dtc, ajustes_animacoes_reduzidas());
     if (erroFonte || saindo || ehCanal()) cine.veu = 0.0f; }
   // Live video below (hardware plane): the glass of the frame is translucent
@@ -7082,7 +7273,7 @@ void player_desenhar(Uint32 agora) {
     if (dtf > 0.1f) dtf = 0.1f;
     // A CINEMA tem o proprio crossfade (o veu dela), que espera o quadro real.
     if (quadroMorno || abrecine_cinema(&cine)) abrindoFundo = 0.0f;
-    else if (player_carregando() && !ehCanal()) abrindoFundo = 1.0f;
+    else if (abrindoTela() && !ehCanal()) abrindoFundo = 1.0f;
     else if (abrindoFundo > 0.0f) {
       abrindoFundo = ajustes_animacoes_reduzidas() ? 0.0f : anim_mola(abrindoFundo, 0.0f, dtf, 12.0f);
       if (abrindoFundo < 0.01f) abrindoFundo = 0.0f;
@@ -7093,7 +7284,7 @@ void player_desenhar(Uint32 agora) {
   // Uma abertura NOVA (a anterior acabou, ou o player reabriu): volta ao compacto
   // e zera o relogio. Ao acabar, o estado fica como esta para o cartao sair com o
   // mesmo conteudo (a saida e a da ilha, plrilha.c).
-  if (player_carregando() && !ehCanal()) {
+  if (abrindoTela() && !ehCanal()) {
     if (!abrindoViva) { abrindoDesde = agora; abrindoExp = 0; abrindoT = 0.0f; abrFitIdx = -2; }
     abrindoViva = 1;
   } else abrindoViva = 0;
@@ -7124,8 +7315,11 @@ void player_desenhar(Uint32 agora) {
         plrilha_pedir(&pd);
       }
     } }
-  if (player_carregando() && ehCanal() && (avLimpo || (zapEst.pend && ajustes_home_nuviofy()))) {
+  if (player_carregando() && ehCanal() && (erroFonte || avLimpo || (zapEst.pend && ajustes_home_nuviofy()))) {
     // Casa (2026-12-12): the clean view says it on its own card, the clock does not grow.
+    // Casa (2026-12-16): nor over the "channel did not open" card: the clock said "Tuning…" next to the
+    // error (seen on the TV with a 404 test channel). It must stay in THIS empty branch: excluded from
+    // the next one, the chain fell to the "Opening source" card, drawn on top of the error.
   } else if (player_carregando() && ehCanal()) {
     // CANAL SINTONIZANDO: a versao COMPACTA, uma linha na propria ilha do
     // relogio (dono, 03/10: "no player do live tv vamos usar a versao compacta
@@ -7139,7 +7333,7 @@ void player_desenhar(Uint32 agora) {
     else snprintf(lin, sizeof lin, "%s", i18n("Sintonizando…"));
     pd.texto = lin; pd.respira = 1; pd.semFim = 1; pd.aberta = 1;
     plrilha_pedir(&pd);
-  } else if (player_carregando() && !stream_folha_aberta() && stream_folha_anim() < 0.05f &&
+  } else if (abrindoTela() && !stream_folha_aberta() && stream_folha_anim() < 0.05f &&
              // A TELA DO DOLBY VISION substitui o cartao: sem ela, o caminho do
              // DV mostrava "Abrindo fonte" DUAS vezes (a TV e depois o demux).
              (!dvtela_visivel() || dvtela_variante() == DVT_VAR_DETALHADA) &&
@@ -7196,11 +7390,14 @@ void player_desenhar(Uint32 agora) {
     PlrIlhaPedido pd;
     const CatItem *c = item();
     snprintf(nesteImdb, sizeof nesteImdb, "%s", c ? c->imdb : "");
-    neste_pedir(nesteImdb, nesteT, nesteE);
+    // Casa (2026-12-15): an episode's item carries "tt…:season:episode" in imdb; TMDB /find wants the bare id
+    // (the TV log showed "tt17491088:1:6 ... id not found", so every episode got "no guest stars").
+    { char *dp = strchr(nesteImdb, ':'); if (dp) *dp = 0; }
+    if (nesteE > 0) neste_pedir(nesteImdb, nesteT, nesteE);   // Casa (2026-12-15): films use the catalog cast
     memset(&pd, 0, sizeof pd);
-    pd.icone = "pl_users"; pd.texto = i18n("Neste episódio");
+    pd.icone = "pl_users"; pd.texto = i18n(epE > 0 ? "Neste episódio" : "Elenco");
     pd.semFim = 1; pd.aberta = 1; pd.video = 1;
-    pd.w = 640.0f; pd.h = 36.0f + 34.0f * NESTE_MAX; pd.corpo = corpoNeste;
+    pd.w = 640.0f; pd.h = 28.0f + NESTE_LINHA * NESTE_MAX; pd.corpo = corpoNeste;   // Casa (2026-12-16): rows with faces
     plrilha_pedir(&pd);
   }
 
@@ -7242,10 +7439,9 @@ void player_desenhar(Uint32 agora) {
   // a ponta, selo no alto, ficha na margem inferior, barra na borda) e por isso
   // nao depende mais de onde o player desenha os controles — que saem de cena
   // enquanto ele esta de pe. Ver pausao.h.
-  { PausaoCena cena;
-    cena.pos = posSeg; cena.dur = ehCanal() ? 0.0f : duracaoSeg;
-    corFocoPlayer(&cena.fr, &cena.fg, &cena.fb);
-    pausao_desenhar(agora, &cena); }
+  // Casa (2026-12-14): together with the controls it is drawn later, over their veil (below).
+  int pausaoDepois = pausaComControles() && anim * entrada > 0.005f;
+  if (!pausaoDepois) desenharPausao(agora);
 
   // O PAINEL DE POS-REPRODUCAO DESENHA AQUI, e o lugar importa.
   //
@@ -7315,7 +7511,10 @@ void player_desenhar(Uint32 agora) {
   // disso nao volta nesta reproducao.
   {
     // Ajustes > Reproducao > Classificacao no player: desligada, nada da guia sobe.
-    int np = ajustes_classif_player() ? parental_n() : 0;
+    // Casa (2026-12-15): never on a live channel. The parental module keeps the lines of
+    // the last title it fetched, so opening Rai 1 after an episode showed that episode's
+    // advisory over the channel logo (seen on the Mi Box).
+    int np = (ajustes_classif_player() && !ehCanal()) ? parental_n() : 0;
     // A JANELA COMECA QUANDO A RESPOSTA CHEGA, e nao no primeiro quadro.
     //
     // Era `tg < PG_SEG_TOTAL`, com tg contado do primeiro quadro: sete
@@ -7449,7 +7648,14 @@ void player_desenhar(Uint32 agora) {
     // e conteudo do filme. Desenha-la antes do retorno preserva ASS/SRT/VTT
     // durante a maior parte da reproducao, quando a barra nao esta na tela.
     desenharLegendaExterna();
-    if (!aquecerOsd(agora, c)) desenharAcoesEpisodio();   // desenharOsd already draws them
+    aquecerOsd(agora, c);
+    // Casa (2026-12-15): the skip pill is drawn here in EVERY frame, at the same scale the controls give it.
+    // The warm-up drew it too, every third frame and at that larger scale: for the first two seconds it
+    // jumped between two places 20 times a second.
+    { float uiAnt = -1.0f, k = osdReforco();
+      if (k > 1.001f) uiAnt = gfx_escala_ui_reforcar(k);
+      desenharAcoesEpisodio();
+      if (uiAnt > 0.0f) gfx_escala_ui_restaurar(uiAnt); }
     return;
   }   // tocando limpo
 
@@ -7476,6 +7682,7 @@ void player_desenhar(Uint32 agora) {
    * quando o chrome some, o retorno acima ja desenhou a legenda sozinha.
    */
   desenharLegendaExterna();
+  if (pausaoDepois) desenharPausao(agora);
   desenharOsd(agora, a, ac, c);
 }
 
@@ -7670,14 +7877,17 @@ static float fileiraFormato(Uint32 agora, float x, float y, float ac, int medir,
 #define PLR_AQUECER_VEZES 40
 static Uint32 aquecidoDe;      // inicioImagem this warm-up belongs to
 static int    aquecidoN;       // frames counted since then
-static int aquecerOsd(Uint32 agora, const CatItem *c) {
+static int    aquecendo;       // inside the invisible drawing
+static void aquecerOsd(Uint32 agora, const CatItem *c) {
   PlrAcao acoes[PLR_NBTNS];
   int n, j;
-  if (!inicioImagem) return 0;
+  if (!inicioImagem) return;
   if (aquecidoDe != inicioImagem) { aquecidoDe = inicioImagem; aquecidoN = 0; }
-  if (aquecidoN >= PLR_AQUECER_VEZES * 3) return 0;
-  if (aquecidoN++ % 3) return 0;
+  if (aquecidoN >= PLR_AQUECER_VEZES * 3) return;
+  if (aquecidoN++ % 3) return;
+  aquecendo = 1;
   desenharOsd(agora, PLR_AQUECER_A, PLR_AQUECER_A, c);
+  aquecendo = 0;
   // What the block does not draw now and the pause needs at once: the other face of play and the labels.
   if (ajustes_plr_estilo() == PLR_ESTILO_NETFLIX) {
     gfx_icone((GfxRect){ 0, 0, 72.0f, 72.0f }, "nf_play", 1, 1, 1, PLR_AQUECER_A);
@@ -7686,7 +7896,6 @@ static int aquecerOsd(Uint32 agora, const CatItem *c) {
     for (j = 0; j < n; j++)
       txt_linha(TXT_G21B, rotuloBotao(acoes[j].id), PLR_ROT_TINTA, PLR_ROT_TINTA, PLR_ROT_TINTA, 255);
   }
-  return 1;
 }
 static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) {
   // O bloco inteiro desliza junto: titulo, barra e botoes sao UM objeto que
@@ -7742,6 +7951,9 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   // claro, GFX_MARCA, como no detalhe.) Embaixo do logo, a linha do episodio
   // ("T1E3 · The Head", o codigo em negrito e o nome apagado) ou, num filme,
   // a meta do catalogo com pontos entre os campos.
+  // Casa (2026-12-14): the pause sheet has the same logo and episode line: this one gives way to it.
+  const float acTodo = ac;
+  if (pausaComControles()) ac *= 1.0f - pausao_anim();
   { float yBase = yBarra - 36.0f;
     const char *marca = (!canalSessao && c) ? artehero_logo_sessao(c) : NULL;
     GLuint logo = marca ? tex_obter_larg_qualquer(marca, 480) : 0;
@@ -7800,6 +8012,7 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
         txt_desenhar_alpha(lt, cx, yBase - (float)lt.h, ac);
       }
     } }
+  ac = acTodo;
   // Depois do titulo: a miniatura fica POR CIMA dele enquanto a pessoa procura.
   seekrMiniatura(bx, bw, frac, yBarra, a);
 
@@ -8011,7 +8224,7 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   // botao nenhum a vista. Visto na C9 em 22/09 (S1E2 de Imperfect Women: o OK
   // que devia pausar deu "seek para 149s", o fim da abertura). A posicao ja
   // acompanha `anim` (sobe acima dos controles), era so a chamada que faltava.
-  desenharAcoesEpisodio();
+  if (!aquecendo) desenharAcoesEpisodio();
 }
 
 #ifdef NV_SHOT_HOOKS

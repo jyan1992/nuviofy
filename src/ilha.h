@@ -130,6 +130,9 @@ typedef struct {
   const char *titulo;
   const char *kicker;
   const char *dica;         // label beside the key in place of "abre"
+  // Casa (2026-12-15): what to say INSTEAD of key + dica when the remote has no CH+/BLUE (teclach.h), e.g. the
+  // Settings path of the update. NULL = nothing, as before (the key alone is hidden on such remotes).
+  const char *dicaSemTecla;
   // 1 = the key (BLUE/CH+, or the click) DELIVERS the notice to whoever placed it, with no
   // modal: ilha_aviso_pediu returns 1 with the key, and the notice leaves the queue.
   int acao;

@@ -260,6 +260,7 @@ const char *i18n(const char *s)            { return s; }
 const char *idioma_mes_data(int mes, const char *nomePt) { (void)mes; return nomePt; }
 int   simkl_ativo(void)                    { return 1; }
 int   trakt_ativo(void)                    { return 0; }   // #199: the account's cw only without Trakt/Simkl
+void simkl_vistos_sincronizar(void) {}
 int   simkl_continuar(CatItem *s, int m)   { (void)s; (void)m; return 0; }
 int   simkl_e_a_seguir(const char *id)     { (void)id; return 0; }
 int   ajustes_salvos_no_simkl(void)        { return 1; }   // para simkl_plantowatch rodar

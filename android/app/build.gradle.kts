@@ -20,6 +20,16 @@ require(ffmpegAar == null || ffmpegAar.isFile) {
 val versao = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
     .find(File(raiz, "deploy/app/appinfo.json").readText())!!.groupValues[1]
 val (vx, vy, vz) = versao.split(".").map { it.toInt() }
+// Casa (2026-12-14): Alpha channel. NUVIO_VERSAO_PRE=alpha.2 (checked in tools/env.sh) makes 2.1.5-alpha.2. The versionCode
+// gets two more digits so that Android and the APK cache see alpha.1 < alpha.2 < beta.1 < final: alpha N = N,
+// beta N = 50 + N, final = 99. Up to 2.1.4 it was x*10000 + y*100 + z (20104), always below the new numbers.
+val pre = System.getenv("NUVIO_VERSAO_PRE").orEmpty()
+val preCodigo = when {
+    pre.isEmpty() -> 99
+    Regex("alpha\\.([1-9]|[1-4][0-9])").matches(pre) -> pre.substringAfter('.').toInt()
+    Regex("beta\\.([1-9]|[1-4][0-9])").matches(pre) -> 50 + pre.substringAfter('.').toInt()
+    else -> error("NUVIO_VERSAO_PRE=$pre: expected alpha.N or beta.N, N from 1 to 49")
+}
 
 android {
     namespace = "casa.nuviofy.tv"
@@ -30,8 +40,8 @@ android {
         applicationId = "casa.nuviofy.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = vx * 10000 + vy * 100 + vz
-        versionName = versao
+        versionCode = (vx * 10000 + vy * 100 + vz) * 100 + preCodigo
+        versionName = if (pre.isEmpty()) versao else "$versao-$pre"
         ndk { if (!lite) abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild {
             cmake {

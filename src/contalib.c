@@ -76,7 +76,10 @@ static long long instante(const char *ini, const char *fim, const char *chave) {
   return (long long)(d < 1e12 ? d * 1000.0 : d);
 }
 
-// "Filme · Drama · Crime". The genres are NOT translated here: desc_genero_pt lives in descoberta.c, and depending on it would drag the whole discovery into this module and the test. Whoever draws the line (the detail) already receives ready text from several sources in English.
+// "Filme · Drama · Crime". The genres are translated through the pointer set by contalib_definir_genero (desc_genero_pt lives in descoberta.c, and calling it directly would drag the whole discovery into this module and the test). Whoever draws the line (the detail) already receives ready text from several sources in English.
+static ContaLibGeneroFn generoFn;
+void contalib_definir_genero(ContaLibGeneroFn f) { generoFn = f; }
+
 static void comporGenero(char *dst, size_t tam, const char *tipo,
                          const char *ini, const char *fim) {
   char cru[600];
@@ -95,7 +98,10 @@ static void comporGenero(char *dst, size_t tam, const char *tipo,
     a = ++p;
     while (*p && *p != '"') { if (*p == '\\' && p[1]) p++; p++; }
     if (p > a) {
-      q = snprintf(dst + k, tam - (size_t)k, " · %.*s", (int)(p - a), a);
+      // Casa (2026-12-15): each genre in the interface language, like the package catalogue (catalogo.c).
+      char g[64];
+      snprintf(g, sizeof g, "%.*s", (int)(p - a), a);
+      q = snprintf(dst + k, tam - (size_t)k, " · %s", generoFn ? generoFn(g) : g);
       if (q < 0 || (size_t)(k + q) + 1 >= tam) { dst[tam - 1] = 0; return; }
       k += q;
     }

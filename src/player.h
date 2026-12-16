@@ -176,6 +176,9 @@ void player_definir_retomada_fonte(double segundos);
 // (fontevolta.h) to the normal search, without the person seeing the player
 // close and open.
 void player_voltar_a_esperar(void);
+// Casa (2026-12-15): right after player_voltar_a_esperar(), when the URL of a film that dropped mid-way is
+// being renewed: until the new picture, the screen shows the drop mark and not the opening screen.
+void player_queda_renovar(void);
 
 int  player_aberto(void);   // 1 while the screen exists, including during the exit fade
 // Requests that exist only with a CHANNEL on air (type "channel"/"tv"):
@@ -242,6 +245,7 @@ void player_ciclo_evento(Uint32 tipo);
 int  player_minimizavel(void);
 void player_minimizar(void);
 int  player_mini_ativo(void);
+int  player_video_tela_cheia(void);
 void player_manter_mini(void);
 void player_restaurar(void);
 void player_fechar_mini(void);

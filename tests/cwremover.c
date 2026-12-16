@@ -125,6 +125,7 @@ int   fil_unir(const char *const *c, int n, int *s, int m) {
 }
 void  marco(const char *n)                 { (void)n; }
 int   simkl_ativo(void)                    { return 0; }
+void simkl_vistos_sincronizar(void) {}
 int   simkl_continuar(CatItem *s, int m)   { (void)s; (void)m; return 0; }
 int   simkl_e_a_seguir(const char *id)     { (void)id; return 0; }
 int   simkl_plantowatch(CatItem *s, int m) { (void)s; (void)m; return 0; }

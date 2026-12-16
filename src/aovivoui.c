@@ -22,6 +22,7 @@
 // GLASS UI (03/10): all of this becomes an island: the channel one in the corner, the time
 // in a pill, Information, the zapping and the error; the bar is the player's and
 // "Loading the stream" goes back to amber, now as a warning state.
+#include "teclach.h"
 #include "horafmt.h"
 #include "aovivo.h"
 #include "ajustes.h"
@@ -674,8 +675,9 @@ static void aovivo_erro_desenharCorpo_(const char *nome, const char *logo, const
   if (a <= 0.004f) return;
   lead = (float)txt_linha(TXT_ILHA_PERGUNTA, "Ag", 0, 0, 0, 255).h + 7.0f;
   hTit = txt_bloco_corta(TXT_ILHA_PERGUNTA, tit, 0, 0, 0, -1.0f, 0.0f, tw, lead, 0.0f, 2);
-  hDica = txt_bloco_corta(TXT_ILHA_TEXTO, dc, 0, 0, 0, -1.0f, 0.0f, tw, 30.0f, 0.0f, 2);
-  h = pad + 38.0f + 8.0f + hTit + 14.0f + hDica + 34.0f + 60.0f + 22.0f + 30.0f + pad;
+  // Casa (2026-12-15): the reason line was 20 px at 62% and "hard to read" from the sofa: 28 px at 80%.
+  hDica = txt_bloco_corta(TXT_G28R, dc, 0, 0, 0, -1.0f, 0.0f, tw, 36.0f, 0.0f, 2);
+  h = pad + 38.0f + 8.0f + hTit + 14.0f + hDica + 34.0f + 60.0f + 22.0f + 40.0f + pad;
 #ifdef NV_TOUCH_UI
   if (telefoneui_ativo()) {
     const float bh = 88, gap = 12, bw = (tw - 2 * gap) / 3;
@@ -719,12 +721,29 @@ static void aovivo_erro_desenharCorpo_(const char *nome, const char *logo, const
   yy += 38.0f + 8.0f;
   txt_bloco_corta(TXT_ILHA_PERGUNTA, tit, 243, 242, 239, x + pad, yy, tw, lead, a, 2);
   yy += hTit + 14.0f;
-  txt_bloco_corta(TXT_ILHA_TEXTO, dc, 243, 242, 239, x + pad, yy, tw, 30.0f, a * 0.62f, 2);
+  txt_bloco_corta(TXT_G28R, dc, 243, 242, 239, x + pad, yy, tw, 36.0f, a * 0.80f, 2);
   yy += hDica + 34.0f;
   { float bx = x + pad;
     for (i = 0; i < 3; i++) bx += plrui_botao(bx, yy, rot[i], ic[i], erroFocoA[i], a) + 12.0f; }
   yy += 60.0f + 22.0f;
-  { const char *k[2] = { "CH+", "CH\xe2\x88\x92" }, *r[2] = { "Próximo canal", "Canal anterior" };
-    plrui_dicas(k, r, 2, x + pad, yy + 15.0f, 0, a); }
+  // Casa (2026-12-15): the zap hint in the keys the remote really has. In Nuviofy Up/Down zap from this card
+  // (player.c), so the arrows are named; elsewhere CH+/CH- only where the key exists (teclach.h). Bigger than
+  // the generic plrui_dicas (14/16 px): key 20 px bold in a 40 px chip, label 22 px.
+  { int setas = ajustes_home_nuviofy();
+    const char *k[2] = { setas ? "\xe2\x86\x91" : "CH+", setas ? "\xe2\x86\x93" : "CH\xe2\x88\x92" };
+    const char *r[2] = { "Próximo canal", "Canal anterior" };
+    if (setas || teclach_existe()) {
+      float xx = x + pad, yc = yy + 20.0f;
+      for (i = 0; i < 2; i++) {
+        TxtLinha kl = txt_linha(TXT_G20B, k[i], 236, 235, 232, 255);
+        TxtLinha rl = txt_linha(TXT_G22M, r[i], 214, 213, 210, 255);
+        float kw = (float)kl.w + 24.0f;
+        if (kw < 44.0f) kw = 44.0f;
+        gfx_cor((GfxRect){ xx, yc - 20.0f, kw, 40.0f }, 0.5f, 1, 1, 1, 0.12f * a);
+        txt_desenhar_alpha(kl, xx + (kw - (float)kl.w) * 0.5f, yc - (float)kl.h * 0.5f, a);
+        txt_desenhar_alpha(rl, xx + kw + 12.0f, yc - (float)rl.h * 0.5f, a);
+        xx += kw + 12.0f + (float)rl.w + 32.0f;
+      }
+    } }
 }
 

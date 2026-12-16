@@ -9,6 +9,12 @@ int cwo_futuro(const CwoItem *it, long long agoraMs) {
   return it && it->aSeguir && it->estreiaMs != CWO_SEM_DATA && it->estreiaMs > agoraMs;
 }
 
+// Casa (2026-12-15): see CWO_NOVIDADE_DIAS in cwordem.h.
+int cwo_novidade(long long estreiaMs, long long retomadoMs, long long agoraMs) {
+  return estreiaMs != CWO_SEM_DATA && estreiaMs > 0 && estreiaMs == retomadoMs &&
+         estreiaMs <= agoraMs && agoraMs - estreiaMs <= CWO_NOVIDADE_DIAS * 86400000LL;
+}
+
 int cwo_ordenar(const CwoItem *v, int n, int modo, long long agoraMs, int *perm) {
   int i, w = 0, principal;
   if (!v || !perm || n <= 0) return 0;
@@ -17,9 +23,11 @@ int cwo_ordenar(const CwoItem *v, int n, int modo, long long agoraMs, int *perm)
     for (i = 0; i < n; i++) perm[i] = i;
     return n;
   }
-  for (i = 0; i < n; i++) if (!v[i].aSeguir) perm[w++] = i;
+  // Casa (2026-12-15): a new episode that just aired opens the row in every mode (cwo_novidade).
+  for (i = 0; i < n; i++) if (v[i].novo && !cwo_futuro(&v[i], agoraMs)) perm[w++] = i;
+  for (i = 0; i < n; i++) if (!v[i].aSeguir && !v[i].novo) perm[w++] = i;
   for (i = 0; i < n; i++)
-    if (v[i].aSeguir && (modo == CWO_PADRAO || !cwo_futuro(&v[i], agoraMs))) perm[w++] = i;
+    if (v[i].aSeguir && !v[i].novo && (modo == CWO_PADRAO || !cwo_futuro(&v[i], agoraMs))) perm[w++] = i;
   principal = w;
   if (modo != CWO_PADRAO)
     for (i = 0; i < n; i++) if (cwo_futuro(&v[i], agoraMs)) perm[w++] = i;
@@ -61,11 +69,40 @@ void cwo_marcar_estreia(const char *id, long long ms) {
   pthread_mutex_unlock(&estTrava);
 }
 
+int cwo_estreia_em(int i, char *id, size_t cap, long long *ms) {
+  int ok;
+  pthread_mutex_lock(&estTrava);
+  ok = i >= 0 && i < nEst;
+  if (ok) { snprintf(id, cap, "%s", est[i].id); *ms = est[i].ms; }
+  pthread_mutex_unlock(&estTrava);
+  return ok;
+}
+
+// Casa (2026-12-16): TEST HOOK for the "new episode" card (item 16). A real case needs an episode that aired
+// in the last 7 days after the one last watched, which the test profile rarely has. With a series id set
+// here (from the optional file cw-novidade-teste.txt, see descoberta.c) every episode of that series reads
+// as released at `testeMs`. Without the file nothing changes.
+static char testePrefixo[32];
+static long long testeMs;
+void cwo_teste_novidade(const char *serie, long long ms) {
+  pthread_mutex_lock(&estTrava);
+  snprintf(testePrefixo, sizeof testePrefixo, "%s", serie ? serie : "");
+  testeMs = ms;
+  pthread_mutex_unlock(&estTrava);
+}
+
 long long cwo_estreia(const char *id) {
   long long ms = CWO_SEM_DATA;
   int i;
+  size_t lp;
   if (!id || !id[0]) return ms;
   pthread_mutex_lock(&estTrava);
+  lp = strlen(testePrefixo);
+  if (lp && !strncmp(id, testePrefixo, lp) && (id[lp] == 0 || id[lp] == ':')) {
+    ms = testeMs;
+    pthread_mutex_unlock(&estTrava);
+    return ms;
+  }
   for (i = 0; i < nEst; i++)
     if (!strcmp(est[i].id, id)) { ms = est[i].ms; break; }
   pthread_mutex_unlock(&estTrava);

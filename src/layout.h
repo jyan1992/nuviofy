@@ -268,6 +268,48 @@ int layout_modo_mobile(void);
 #define NV_NUV_COPY_BASE     540.0f
 #define NV_NUV_LOGO_H        120.0f
 #define NV_NUV_HERO_ARTE_H   820.0f
+// Casa (2026-12-14): the compact hero styles of the Nuviofy home ("Estilo do destaque":
+// floating carousel, horizon, lineup). The owner asked for a hero under half the screen with
+// rows that never move: the art ends at 540, the buttons at 500 and the first row header sits
+// at 590 whatever has the focus. The carousel is a rounded card with the neighbours peeking
+// on each side (second pass, same day: 192 px, the owner could not tell that more titles were coming). The titles rotate every 15 s (owner's choice) in the three compact styles;
+// the full-screen hero keeps its own 7 s.
+#define NV_NUV2_SHELF_TOP    590.0f
+#define NV_NUV2_ARTE_H       540.0f
+#define NV_NUV2_COPY_BASE    514.0f
+#define NV_NUV2_LOGO_H        96.0f
+#define NV_NUV2_CARD_X       220.0f
+#define NV_NUV2_CARD_Y       112.0f
+#define NV_NUV2_CARD_W      1480.0f
+#define NV_NUV2_CARD_H       430.0f
+#define NV_NUV2_CARD_RAIO     28.0f
+#define NV_NUV2_CARD_GAP      28.0f
+#define NV_NUV2_CARD_PAD      52.0f
+// Casa (2026-12-14): the lineup keeps five titles under its buttons, so its text stands higher.
+#define NV_NUV2_GRADE_BASE   408.0f
+#define NV_NUV2_GRADE_Y      432.0f
+// The title change of the compact styles: slow start and slow end (anim_suave), not the 520 ms exit curve.
+#define NV_NUV2_DESLIZA_MS   680.0f
+// Casa (2026-12-15): the carousel card changing row slides vertically in this time (home.c, heroVertDir).
+// Casa (2026-12-15, later): 460 ms with a braking curve read as a hard cut to the owner; 600 ms on a soft
+// critically damped curve (heroCurvaCarta) looks like a card being dealt. While it moves, the old card sinks
+// to NV_NUV2_VERT_ESCALA and darkens up to NV_NUV2_VERT_VEU; the new one casts a soft shadow of
+// NV_NUV2_VERT_SOMBRA px at NV_NUV2_VERT_SOMBRA_A alpha. At rest both are back to 1 and 0.
+#define NV_NUV2_VERT_MS      600.0f
+#define NV_NUV2_VERT_ESCALA    0.95f
+#define NV_NUV2_VERT_VEU       0.60f
+#define NV_NUV2_VERT_SOMBRA   44.0f
+#define NV_NUV2_VERT_SOMBRA_A  0.55f
+#define NV_NUV2_FADE_MS      340.0f   // a change in place: rows, collections, neighbours coming and going
+#define NV_NUV2_COL_MS       480.0f   // a collection's card coming in over the title's, and leaving
+#define NV_NUV2_MOLA_TECLA     7.5f   // the carousel's spring: after a key press (half way in ~0.22 s)
+#define NV_NUV2_MOLA_AUTO      4.8f   // and when it turns by itself, calmer
+#define NV_NUV2_PEQ_W        480.0f   // the small picture, for the neighbours and while the big one loads
+// Width of the copy on the card, and the least height a logo gives up its synopsis lines for.
+#define NV_NUV2_SIN_W        660.0f
+#define NV_NUV2_LOGO_MIN      64.0f
+#define NV_NUV2_INTERVALO_MS 15000
+#define NV_NUV2_TRAILER_MS    3000
 // Casa (07/12/2026): with the focus on the rows (Netflix / Nuvio Arc behaviour) the hero
 // buttons go away and the rows rise by this much, so the focused row header sits at 470, right
 // under the synopsis: logo, data and synopsis of the focused title stay readable on top.
@@ -278,8 +320,18 @@ int layout_modo_mobile(void);
 // Casa (2026-12-13): the focused Continue watching card grows 8%: 16 px a side (24 of gap, 4 of ring)
 // and 9 px up, with the row title 15 px above. 13 rad/s settles in about a third of a second.
 #define NV_NUV_CW_ZOOM       0.08f
-#define NV_NUV_CW_ZOOM_W     13.0f
+#define NV_NUV_CW_ZOOM_W     16.0f   // Casa (2026-12-14): the opening of the new shapes, ~250 ms
 #define NV_NUV_CW_W          400.0f
+// Casa (2026-12-15): the "Zoom" shape of Continue watching (owner's items 22-23): closed 320x180, the focused
+// card grows to 544x306 (1.7x, both 16:9 so the picture is never cropped again while it grows). The cards
+// after it make room on the same spring, so nothing overlaps and nothing jumps.
+#define NV_NUV_CWZ_W         320.0f
+#define NV_NUV_CWZ_H         180.0f
+#define NV_NUV_CWZ_AW        544.0f
+#define NV_NUV_CWZ_AH        306.0f
+#define NV_NUV_CWZ_GAP        24.0f
+#define NV_NUV_CWZ_RAIO       14.0f
+#define NV_NUV_CWZ_ARAIO      20.0f
 #define NV_NUV_CW_H          225.0f
 #define NV_NUV_POSTER_W      200.0f
 #define NV_NUV_POSTER_H      300.0f
@@ -352,7 +404,9 @@ int layout_modo_mobile(void);
 #define NV_DIN_DEST_H     360.0f
 #define NV_DIN_LARGA_W    384.0f   // faixa deitada
 #define NV_DIN_LARGA_H    216.0f
-#define NV_DIN_LARGA_VEU  0.62f    // height of the caption veil on the lying band
+// Casa (2026-12-15): 0.62 -> 0.85. The band's name now takes up to two lines (home.c, desenhaRotuloCard):
+// with the old band its upper line stood where the ramp had almost faded, over raw art.
+#define NV_DIN_LARGA_VEU  0.85f    // height of the caption veil on the lying band
 #define NV_DIN_LARGA_PAD  20.0f    // inset of the caption inside the band
 #define NV_DIN_PAINEL_RAIO 36.0f   // corner of the glass panel of each row
 // Hero A: 372px at the reference width, two lines below logo and metadata.
@@ -482,7 +536,23 @@ int layout_modo_mobile(void);
 // .home-poster-copy { display: none }` (components.css:7334), and that is why the web's Settings screen
 // does not even show the option when the layout is modern (`!isModernLayout` in settingsScreen.js:4050).
 // The port draws the block when the preference is on; see the note in home.c.
-#define NV_POSTER_COPY_H   74.0f
+// Casa (2026-12-15): owner, "the title under some cards is written in a normal font" and in the rows of big
+// cards it could not be read: ONE line of 21/400, cut with an ellipsis. The block under the poster now
+// ALWAYS reserves two lines of the name plus the genre line, in a medium weight, with a larger body on
+// big posters (home.c, rotuloGrande). The height is fixed per row (it depends only on the row's card
+// width, never on the item, the focus or the name arriving), and every row position comes from
+// alturaTotalFil, which adds it, so the vertical scroll stays coherent.
+#define NV_POSTER_COPY_LEAD    25.0f   // TXT_HERO_META (21/500), standard posters
+#define NV_POSTER_COPY_LEAD_G  30.0f   // TXT_BODY (25/500), posters at least NV_POSTER_COPY_W_G wide
+#define NV_POSTER_COPY_W_G     236.0f  // card width (before gfx_poster_k) from which the body grows
+#define NV_POSTER_COPY_SUB_H   24.0f   // genre line (TXT_G18M) under the name
+#define NV_POSTER_COPY_H   (NV_POSTER_COPY_PADT + 2.0f * NV_POSTER_COPY_LEAD + 2.0f + NV_POSTER_COPY_SUB_H)    // 84, was 74
+#define NV_POSTER_COPY_H_G (NV_POSTER_COPY_PADT + 2.0f * NV_POSTER_COPY_LEAD_G + 2.0f + NV_POSTER_COPY_SUB_H)  // 94
+// Casa (2026-12-15): the "episode" shape of Continue watching writes the title UNDER the closed card
+// (home_continua.inc): 12 px gap + two lines of 24 Bold (lead 28) + 10 px margin. Was 48 (one line of 21).
+#define NV_CW_EP_NOME_GAP  12.0f
+#define NV_CW_EP_NOME_LEAD 28.0f   // TXT_W20_24B (24/600), was 21 px in 25
+#define NV_CW_EP_NOME_H    (NV_CW_EP_NOME_GAP + 2.0f * NV_CW_EP_NOME_LEAD + 10.0f)
 #define NV_POSTER_COPY_PADT 8.0f
 #define NV_POSTER_COPY_PADX 2.0f
 

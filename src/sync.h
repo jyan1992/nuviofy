@@ -78,6 +78,9 @@ int  sync_manual_addons_estado(int *add, int *rem, int *mud);
 int  sync_manual_addons_rodando(void);
 
 SyncEstado  sync_estado(void);
+// Casa (2026-12-15): 1 while the cycle in the air is the automatic 5-minute one (sync_periodico), which
+// nothing on screen should announce. 0 for login, profile switch, a manual sync, or no cycle running.
+int  sync_ciclo_silencioso(void);
 const char *sync_resumo(void);   // one line for the settings screen
 
 // Marks a surface as dirty: the next cycle pushes. Call when the user changes something local.

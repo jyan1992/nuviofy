@@ -523,6 +523,25 @@ float badges_check_cartao(GfxRect card, int redondo, float a) {
   return cx - d * 0.5f;
 }
 
+// Casa (2026-12-15): release date pill for the "Upcoming movies" row ("12 Feb"). Top
+// left of the card, same glass style and margin as the watched seal, fixed height,
+// so it never changes size with focus or text. Pure drawing: the caller
+// passes the already formatted date. Returns the right edge of the pill.
+float badges_data_cartao(GfxRect card, const char *txt, float a) {
+  // Casa (2026-12-15): fixed height and margin; scaled from card.w they changed by a couple of pixels as the
+  // focused card grew.
+  float h = 26.0f, m = 10.0f, pw;
+  TxtLinha t;
+  if (!txt || !*txt) return card.x;
+  t = txt_linha(TXT_CAPTION, txt, 240, 240, 245, 255);
+  pw = (float)t.w + h * 0.9f;
+  if (pw > card.w - m * 2) pw = card.w - m * 2;
+  gfx_cor((GfxRect){ card.x + m, card.y + m + 3.0f, pw, h }, 0.5f, 0, 0, 0, 0.28f * a);
+  gfx_vidro_ou_solido((GfxRect){ card.x + m, card.y + m, pw, h }, 0.5f, GFX_VIDRO_DENS, a, 0.05f, 0.055f, 0.067f, 0.80f);
+  txt_desenhar_alpha(t, card.x + m + (pw - (float)t.w) * 0.5f, card.y + m + (h - t.h) * 0.5f, a);
+  return card.x + m + pw;
+}
+
 // Barra fina de "Parou em": rente a base do cartao, trilha escura + acento.
 void badges_progresso(GfxRect card, float frac, float a) {
   float ar, ag, ab, h = 5.0f, m = card.w * 0.06f, w;

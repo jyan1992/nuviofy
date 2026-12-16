@@ -210,6 +210,13 @@ static const char *uxSinonimos(int op) {
     case AJ_PS_CONTINUAR: return "continuar escolha perfil cartao card tela abertura inicial assistindo retomar remover esconder desligar quem esta assistindo continue watching profile picker";
     case AJ_DV_MKV: return "dolby vision dv dovi mkv matroska perfil 8 5 hdr hdr10 experimental imagem cores";
     case AJ_CW_RETIDO_TAMBEM: return "continuar assistindo tambem ilha retomar agora fileira duplicar repetir aparecer dois lugares titulo continue watching also island resume";
+    case AJ_RETOMAR_AGORA: return "retomar agora fileira janelinha janela canto miniatura pip cartao tirar esconder remover desligar duplicado repetido continuar assistindo resume now row mini window hide remove duplicate continue watching";   // Casa (2026-12-14)
+    case AJ_CW_VISUAL: return "formato continuar assistindo zoom pilulas episodio painel continue watching shape pills episode panel continua a guardare pillole pannello nuviofy";   // Casa (2026-12-15: + zoom)
+    case AJ_HERO_CW: return "destaque hero continuar assistindo seguir continue watching follow continua a guardare segue nuviofy";   // Casa
+    case AJ_LIVE_SETAS: return "cima baixo setas canal ao vivo trocar zapping lista canais up down arrows live channel zap list su giu frecce canale diretta elenco";   // Casa (2026-12-15)
+    case AJ_FUNDO_NUV: return "fundo cor destaque esfumado background tint colour color hero sfondo colore sfumato nuviofy amoled oled preto black nero puro quase preto";   // Casa (2026-12-16: + amoled, near black)
+    case AJ_HERO_ESTILO: return "estilo destaque hero topo carrossel suspenso horizonte programacao tela cheia nuviofy formato banner hero style floating carousel horizon lineup full screen";   // Casa (2026-12-14)
+    case AJ_CANAL_ATUAL: return "canal atualizacao atualizar versao beta alfa alpha teste experimental pre lancamento novidades cedo update channel prerelease early access";   // Casa (2026-12-14)
     case AJ_HIST_CONTA: return "historico historico vistos progresso conta nuvio enviar scrobble simkl trakt perfil sincronizar sync history watched";
     case AJ_WETRAKR: return "wetrakr we trakr rastrear scrobble historico vistos assistido conta alternativa trakt tracker watched history";
     case AJ_FLOPPY: return "floppy diario self hosted servidor proprio scrobble historico vistos assistido alternativa trakt diary";
@@ -223,16 +230,20 @@ static const char *uxSinonimos(int op) {
     case AJ_VIDRO_QUALIDADE: return "qualidade vidro automatica desempenho alta fumaca esfumacado desfoque fosco glass quality automatic performance high smoked blur";
     case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR: return "fundo dinamica cinza cor imersivo apple tv background dynamic gray color immersive";
     case AJ_TMDB_CHAVE: return "chave tmdb api key token themoviedb elenco fotos logos trailers";
+    case AJ_SEGNALA: return "relatar problema reportar erro bug registro log qr celular anexar suporte ajuda report problem error bug log qr phone attach support segnala problema errore registro";   // Casa (2026-12-15)
     case AJ_AUDIO_PROVA: return "prova teste audio som sincronia atraso adiantado calibrar labial audio sync test delay lip calibration";
     case AJ_ABERTURA_ANIM: return "animacao carregamento abertura plasma aneis rastro linha borda luminosa brilho loading animation trail edge glow";
     case AJ_ABERTURA_ESTILO: return "estilo tela abertura carregando logo centro canto esquerda anel opening style center corner";
     case AJ_ABERTURA_FUNDO: return "fundo arte backdrop imagem titulo abertura cinema tela carregando desligado nitida borrada desfocada preto opening backdrop blurred sharp off";
     case AJ_TELA_ABERTURA: return "tela abertura abrindo carregando loading cinema detalhada fonte play transicao opening source screen";
+    case AJ_SELO_ICONES: return "icone icones icons ícones conteudo contenuti content violencia sexo linguagem drogas medo violence sex language drugs fear violenza linguaggio droghe paura bollino selo badge";   // Casa (2026-12-15)
+    case AJ_SELO_ESTILO: return "selo bolinha idade classificacao indicativa verde amarelo vermelho tv antiga oficial italiana T 6+ 14+ 18+ avisos conteudo age badge rating official old tv bollino eta bollini verde giallo rosso vietato minori";   // Casa (2026-12-15): item 52
     case AJ_PLR_CLASSIF: return "classificacao indicativa idade faixa etaria 16 12 18 livre guia parental avisos violencia nudez player content rating age parental guide";
     case AJ_APOIAR: return "apoiar apoio doar doacao patreon kofi ko-fi cafe contribuir ajudar projeto qr support donate";
     case AJ_BUSCA_NUVIO: return "busca pesquisa nuvio catalogo resultados primeiro ultimo desligar ocultar mover baixo aiometadata addon search results first last disable";
     case AJ_MDB_VISTO: return "mdblist visto assistido historico scrobble registrar acompanhar andamento watched tracking history progress";
     case AJ_LEMBRAR_PERFIL: return "lembrar ultimo perfil abrir direto sem perguntar quem esta assistindo entrada arranque remember last profile startup auto enter";
+    case AJ_DOWNMIX: return "estereo stereo downmix mixagem surround 5.1 7.1 canais channels dolby dts dialogo dialoghi vozes voci voice fones cuffie headphones soundbar audio som";   // Casa (2026-12-16)
     case AJ_TAXA_FILME: return "frequencia taxa atualizacao hz 24 25 50 60 quadros fps judder tremor filme video tela preta refresh rate frame match afr auto";
     case AJ_BUSCA_ESTILO: return "busca pesquisa estilo classica unificada grade filtros filmes series pessoas netflix search layout unified grid filter";
     case AJ_BUSCA_ORIGEM: return "busca pesquisa fonte origem de from rotulo legenda grupo resultados ocultar esconder mostrar source label caption";

@@ -34,6 +34,18 @@ int main(void) {
   caso("url https://exemplo.test/caminho/longo/com/segredo", "url https://exemplo.test/…");
   // texto normal passa intacto.
   caso("[fonte] tocando agora, 12.5 MB/s", "[fonte] tocando agora, 12.5 MB/s");
+  // Casa (2026-12-15): the "Report a problem" filter keeps errors and useful prefixes, drops frame noise.
+  assert(logrede_segnala_linha("[rede] GET falhou: timeout"));
+  assert(logrede_segnala_linha("[xtream] login HTTP 401"));
+  assert(logrede_segnala_linha("[trakt] sincronizado 12 itens"));
+  assert(logrede_segnala_linha("algo qualquer status=503 no servidor"));
+  assert(logrede_segnala_linha("Exception in thread main"));
+  assert(!logrede_segnala_linha("FPS=59.9 pior=18.2ms janks=0 | pior-quadro: texto 1.0ms em 3 linhas"));
+  assert(!logrede_segnala_linha("[tex] erro ao enviar textura 512x512"));
+  assert(!logrede_segnala_linha("[mem] livre 512 MB"));
+  assert(!logrede_segnala_linha("[home] fileira pronta"));
+  assert(!logrede_segnala_linha("baixado 1404 bytes"));
+  assert(!logrede_segnala_linha(""));
   puts("logrede: ok");
   return 0;
 }

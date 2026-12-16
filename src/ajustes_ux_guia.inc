@@ -19,6 +19,13 @@
 // legenda ASS, o mesmo painel em vidro e solido, o proprio guia, e as cenas
 // das Novidades. Sem imagem propria, a previa da opcao-alvo em Ajustes.
 // Incluido por ajustes_ux_desenho.inc, depois das pecas e das previas.
+//
+// Casa (2026-12-15): rewritten for Nuviofy. The content (7 chapters, 30
+// entries) describes only what exists in this code (each entry carries its
+// proof in guia.json). Type is readable from the couch: index 26, entry titles
+// 26 and lines 24, inspector title 33 and body 28 on the 1080p screen. Every
+// measure is fixed; when the inspector text does not fit, it scrolls (Right
+// enters it, Up/Down scroll in fixed steps) instead of being cut.
 #include "novidades170.h"
 #include "novidades180.h"
 #include "spotlight.h"
@@ -48,21 +55,10 @@ static const char *guiaTxt(const GuiaEnt *g) {
   return g->txt;
 }
 
-// A frase de cada capitulo no inspetor, com o foco no indice.
-static const char *const GUIA_CAP_TXT[GUIA_NCAPS] = {
-  "O controle, a busca, a conta e a atualização: o que vale em qualquer tela do app.",
-  "Como a Home se monta: o layout, quais fileiras entram e em que ordem, o destaque do topo e o Continuar assistindo.",
-  "O que a página de cada filme e série mostra: trailer, notas, frases, comentários e de onde vêm os dados.",
-  "Da folha de Fontes ao player: como o app escolhe o que tocar e o que dá para mudar.",
-  "Legendas, áudio e o idioma do app e do conteúdo.",
-  "A pílula do canto da tela, os avisos que saem dela e a central onde eles ficam.",
-  "O que você guarda, as listas da conta e dos serviços, a agenda das séries e o Explorar.",
-  "Amigos no Nuvio, quem pode te encontrar, Trakt e Simkl, perfis e addons.",
-  "O Guia de TV, os canais dos addons e do seu provedor, e o que fazer quando um canal não abre.",
-  "Vidro ou sólido, a cor de destaque, a fonte e os cartazes.",
-  "Medir esta TV e deixar o app mais leve ou mais bonito, conforme ela aguenta.",
-  "Sem internet, addon fora do ar, Trakt desconectado, canal que não abre e vídeo que trava.",
-};
+// Casa (2026-12-15): the chapter sentence of the inspector is the chapter's own
+// `sub` from guia.json (one translated string per chapter); the old hardcoded
+// GUIA_CAP_TXT described Legacy's twelve chapters.
+#define GUIA_CAP_TXT(c) (GUIA_CAPS[c].sub)
 
 // --- ESTADO ----------------------------------------------------------------------
 #define GI_BUSCA 0
@@ -80,6 +76,18 @@ typedef struct {
 static int guiaExemplo;
 static float guiaExT, guiaRol, guiaRolAlvo, guiaRolV;
 static GuiaVista gv = { GI_CAP0, GC_INDICE, -1, 0, 0, 0 };
+// Casa (2026-12-15): the index item of the entries Nuviofy added or changed (it was
+// "Novo na 2.0", Legacy's version).
+#define GUIA_NOVO_ROT "Novo no Nuviofy"
+// Casa (2026-12-15): inspector scrolling. guiaInspOff is the scroll in px (fixed
+// steps, no animation); total/vis are the content and window heights measured by
+// the last draw, which the keys use; guiaInspDe is the entry they belong to.
+#define GU_INSP_PASSO 120.0f
+static float guiaInspOff, guiaInspTotal, guiaInspVis;
+static int guiaInspDe = -2;
+static float guiaVisAlt;     // height of the focused entry's picture, measured once per entry
+static int guiaVisDe = -2;
+static int guiaInspRola(void) { return guiaInspDe == gv.ent && guiaInspTotal > guiaInspVis + 1.0f; }
 static GfxMini guiaMiniVis, guiaMiniEx;
 static int guiaDesenhandoMini;   // dentro da miniatura do proprio guia: sem FBO aninhado
 #ifdef NV_TOUCH_UI
@@ -160,6 +168,8 @@ static void guiaAbrir(int daNov) {
   if (daNov) { gv.col = GC_LISTA; gv.ent = guiaPrimeira(GI_CAP0); }
   else { gv.col = GC_INDICE; gv.ent = -1; }
   guiaRol = guiaRolAlvo = guiaRolV = 0;
+  guiaInspOff = guiaInspTotal = guiaInspVis = 0;   // Casa (2026-12-15): inspector scroll and picture measured again
+  guiaInspDe = guiaVisDe = -2;
 #ifdef NV_TOUCH_UI
   guiaIdxRol = guiaInspRol = 0;
   ajToqueLivre[AJT_INDICE] = ajToqueLivre[AJT_LISTA] = ajToqueLivre[AJT_EDITOR] = 0;
@@ -195,8 +205,9 @@ static void guiaIrCapitulo(const char *icone) {
 // --- GEOMETRIA --------------------------------------------------------------------
 #define GU_IDX_W   380.0f
 #define GU_INSP_X 1176.0f
-#define GU_GE_H     96.0f
+#define GU_GE_H    116.0f   // Casa (2026-12-15): entry row, was 96 (title 25 -> 26 bold, line 17 -> 24)
 #define GU_GE_GAP    2.0f
+#define GU_IDX_ROW  64.0f   // Casa (2026-12-15): index row, was 56 (text 22 -> 26)
 static int guiaTelefone(void) {
 #ifdef NV_TOUCH_UI
   return !guiaDesenhandoMini && ajTelaCheia();
@@ -271,29 +282,36 @@ static float guiaTrilha(const char *onde, float x, float y, float w, float a) {
       p = q + strlen(" › ");
     }
     if (k) {
-      TxtLinha ou = ajTxt(TXT_ILHA_HORA, "ou");
-      txt_desenhar_alpha(ou, xx, y + 4, 0.35f * a);
+      TxtLinha ou = ajTxt(TXT_V2_24, "ou");
+      txt_desenhar_alpha(ou, xx, y + (32 - ou.h) * 0.5f, 0.45f * a);
       xx += ou.w + 8;
     }
     for (i = 0; i < n; i++) {
       int ult = i == n - 1;
-      TxtLinha t = ult ? ajTxtC(TXT_AJ_SEG, seg[i], x + w - xx) : ajTxtC(TXT_AJ_18, seg[i], x + w - xx);
-      if (xx + t.w > x + w && xx > x) { xx = x; y += 29.0f; }
-      txt_desenhar_alpha(t, xx, y + (21 - t.h) * 0.5f, (ult ? 1.0f : 0.6f) * a);
+      // Casa (2026-12-15): pieces 19 -> 24 and the last one 20 -> 26 bold, lines 29 -> 38.
+      // Casa (2026-12-15): measure the whole piece first; ajTxtC already cuts to the room left,
+      // so wrapping on its width never fired. Wrap when the full piece (plus the " › " after it)
+      // does not fit, then cut only against the whole line.
+      TxtLinha full = ult ? ajTxt(TXT_V2_LN_B, seg[i]) : ajTxt(TXT_V2_24, seg[i]);
+      TxtLinha t;
+      if (xx + full.w + (ult ? 0 : 32) > x + w && xx > x) { xx = x; y += 38.0f; }
+      t = ult ? ajTxtC(TXT_V2_LN_B, seg[i], x + w - xx) : ajTxtC(TXT_V2_24, seg[i], x + w - xx - 32);
+      txt_desenhar_alpha(t, xx, y + (32 - t.h) * 0.5f, (ult ? 1.0f : 0.68f) * a);
       xx += t.w + 8;
       if (!ult) {
-        TxtLinha s = txt_linha(TXT_AJ_18, "›", AJ_TX);
-        txt_desenhar_alpha(s, xx, y + (21 - s.h) * 0.5f, 0.3f * a);
+        TxtLinha s = txt_linha(TXT_V2_24, "›", AJ_TX);
+        txt_desenhar_alpha(s, xx, y + (32 - s.h) * 0.5f, 0.35f * a);
         xx += s.w + 8;
       }
     }
-    y += 29.0f;
+    y += 38.0f;
   }
   return y - y0;
 }
 // Botao 56 do inspetor (.acoes .btn): icone 22, texto 19/600.
 static float guiaBotao(const char *rot, const char *ic, float x, float y, int foco, float a) {
-  TxtLinha t = foco ? ajTxtT(TXT_AJ_SEG, rot) : ajTxt(TXT_AJ_SEG, rot);
+  // Casa (2026-12-15): label 20 -> 25 bold (TXT_V2_SEG), same 56 high button.
+  TxtLinha t = foco ? ajTxtT(TXT_V2_SEG, rot) : ajTxt(TXT_V2_SEG, rot);
   float w = 24 + 22 + 12 + t.w + 24;
   if (foco) ajPilulaAcento((GfxRect){ x, y, w, 56 }, 28, a);
   else ajNeutro((GfxRect){ x, y, w, 56 }, 28, 0.08f, AJ_CHIP_SOL, a);
@@ -546,7 +564,7 @@ static void guiaDesenharTela(const GuiaVista *v, float a);
 static void guiaCenaGuia(int rotulos) {
   GuiaVista m = { GI_CAP0 + 1, GC_LISTA, -1, 0, 0, 0 };
   int i;
-  for (i = 0; i < GUIA_NENT; i++) if (!strcmp(GUIA_ENT[i].id, "h-layout")) m.ent = i;
+  for (i = 0; i < GUIA_NENT; i++) if (!strcmp(GUIA_ENT[i].id, "h-destaque")) m.ent = i;   // Casa (2026-12-15): Nuviofy entry
   { int arte = ajArteFundoN; ajArteFundoN = 12;
     ajFundo();
     ajArteFundoN = arte; }
@@ -624,7 +642,8 @@ static float guiaVisual(int tipo, int ent, float x, float y, float w) {
 }
 static int guiaVisualCap(int c) {
   int i;
-  if (c == 1) return GV_LAYOUTS;
+  // Casa (2026-12-15): no Legacy layout trio for chapter 1 any more; only a chapter
+  // whose entries have their own scene shows one.
   for (i = 0; i < GUIA_NENT; i++) if (GUIA_ENT[i].cap == c && GUIA_ENT[i].visual) return GUIA_ENT[i].visual;
   return GV_NADA;
 }
@@ -638,49 +657,50 @@ static void guiaDesenharIndice(const GuiaVista *v, float a) {
   ajIlha(il, 32, a, 0);
 #ifdef NV_TOUCH_UI
   if (ajTelaCheia() && !guiaDesenhandoMini) {
-    float total = (GI_CAP0 + GUIA_NCAPS) * 56.0f + 43.0f;
-    float alvo = fmaxf(0, v->idx * 56.0f - (il.h - 82.0f) * 0.5f);
+    float total = (GI_CAP0 + GUIA_NCAPS) * GU_IDX_ROW + 43.0f;
+    float alvo = fmaxf(0, v->idx * GU_IDX_ROW - (il.h - 82.0f) * 0.5f);
     y -= ajToqueRegistrar(AJT_INDICE, il, &guiaIdxRol, total - il.h, alvo, 310);
     gfx_recorte(il.x, il.y, il.w, il.h);
   }
 #endif
+  // Casa (2026-12-15): rows 56 -> GU_IDX_ROW and names 22 -> 26 px (TXT_V2_LN), readable from the couch.
   for (j = 0; j < GI_CAP0 + GUIA_NCAPS; j++) {
     int sel = j == v->idx, foco = sel && v->col == GC_INDICE, at = sel && !foco;
-    const char *t = j == GI_BUSCA ? "Buscar no guia" : j == GI_NOVO ? "Novo na 2.0" : GUIA_CAPS[j - GI_CAP0].titulo;
+    const char *t = j == GI_BUSCA ? "Buscar no guia" : j == GI_NOVO ? GUIA_NOVO_ROT : GUIA_CAPS[j - GI_CAP0].titulo;
     const char *ic = j == GI_BUSCA ? "aj_search" : j == GI_NOVO ? "aj_sparkles" : GUIA_CAPS[j - GI_CAP0].icone;
     GfxRect r;
     float al = foco || at ? 1.0f : 0.66f;
     if (j == GI_CAP0) { gfx_cor((GfxRect){ il.x + 30, y + 6, il.w - 60, 1 }, 0, 1, 1, 1, 0.08f * a); y += 15; }
-    r = (GfxRect){ il.x + 14, y, il.w - 28, 54 };
+    r = (GfxRect){ il.x + 14, y, il.w - 28, GU_IDX_ROW - 2 };
 #ifdef NV_TOUCH_UI
     if (ajTelaCheia() && !guiaDesenhandoMini)
       ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, il.y, il.y + il.h,
                           guiaPontIndice, guiaPontIndiceAbrir, j, 0);
 #endif
-    if (foco) { if (!gfx_foco_placa(r, .5f, 1, a)) ajNeutro(r, 27, 0.14f, 0.169f, 0.176f, 0.204f, a); }
-    else if (at) gfx_cor((GfxRect){ r.x + 7, r.y + 24.5f, 5, 5 }, 0.5f, ar, ag, ab, a);
-    ajIcone(ic, r.x + 18, r.y + 15, 24, (foco || at ? 1.0f : 0.55f) * a);
+    if (foco) { if (!gfx_foco_placa(r, .5f, 1, a)) ajNeutro(r, 31, 0.14f, 0.169f, 0.176f, 0.204f, a); }
+    else if (at) gfx_cor((GfxRect){ r.x + 7, r.y + r.h * 0.5f - 2.5f, 5, 5 }, 0.5f, ar, ag, ab, a);
+    ajIcone(ic, r.x + 18, r.y + (r.h - 26) * 0.5f, 26, (foco || at ? 1.0f : 0.55f) * a);
     { char n[16];
       TxtLinha q = { 0 }, l;
       float qx, lmax;
       int r8, g8, b8;
       ajAcento8(&r8, &g8, &b8);
-      if (j == GI_NOVO) { snprintf(n, sizeof n, "%d", guiaNovos()); q = txt_linha(TXT_AJ_16B, n, r8, g8, b8, 255); }
-      else if (j >= GI_CAP0) { snprintf(n, sizeof n, "%d", guiaNoCap(j - GI_CAP0)); q = ajTxt(TXT_ILHA_GENERO, n); }
+      if (j == GI_NOVO) { snprintf(n, sizeof n, "%d", guiaNovos()); q = txt_linha(TXT_V2_CHIP, n, r8, g8, b8, 255); }
+      else if (j >= GI_CAP0) { snprintf(n, sizeof n, "%d", guiaNoCap(j - GI_CAP0)); q = ajTxt(TXT_V2_24, n); }
       // O nome inteiro sempre que couber: a contagem anda para a direita (o
       // flex do mockup), e so corta com reticencias quando nem assim cabe.
       lmax = r.w - 56 - (q.w ? q.w + (j == GI_NOVO ? 14 : 0) + 12 : 0) - 4;
-      l = ajTxtC(TXT_AJ_VALOR, t, lmax);
-      txt_desenhar_alpha(l, r.x + 56, r.y + (54 - l.h) * 0.5f, al * a);
+      l = ajTxtC(TXT_V2_LN, t, lmax);
+      txt_desenhar_alpha(l, r.x + 56, r.y + (r.h - l.h) * 0.5f, al * a);
       if (q.w) {
         qx = r.x + r.w - 18 - q.w;
         if (qx < r.x + 56 + l.w + 12 + (j == GI_NOVO ? 14 : 0)) qx = r.x + 56 + l.w + 12 + (j == GI_NOVO ? 14 : 0);
         if (j == GI_NOVO) {
-          txt_desenhar_alpha(q, qx, r.y + (54 - q.h) * 0.5f, a);
-          gfx_cor((GfxRect){ qx - 14, r.y + 23.5f, 7, 7 }, 0.5f, ar, ag, ab, a);
-        } else txt_desenhar_alpha(q, qx, r.y + (54 - q.h) * 0.5f, (foco ? 0.6f : 0.34f) * a);
+          txt_desenhar_alpha(q, qx, r.y + (r.h - q.h) * 0.5f, a);
+          gfx_cor((GfxRect){ qx - 14, r.y + r.h * 0.5f - 3.5f, 7, 7 }, 0.5f, ar, ag, ab, a);
+        } else txt_desenhar_alpha(q, qx, r.y + (r.h - q.h) * 0.5f, (foco ? 0.6f : 0.34f) * a);
       } }
-    y += 56;
+    y += GU_IDX_ROW;
   }
 #ifdef NV_TOUCH_UI
   if (ajTelaCheia() && !guiaDesenhandoMini) gfx_sem_recorte();
@@ -702,21 +722,23 @@ static const char *guiaFrase(const char *txt) {
 static void guiaDesenharEnt(int e, float x, float y, float w, int foco, int sel, int semNovo, float a) {
   GfxRect r = { x, y, w, GU_GE_H };
   const GuiaEnt *g = &GUIA_ENT[e];
-  float tx = x + 88, tw = w - 88 - 22 - 24 - 12;
+  float tx = x + 96, tw = w - 96 - 22 - 24 - 12;
   if (a <= 0.004f) return;
-  if (foco) ajFocoLinha(r, 22, 1, a);
-  else if (sel) ajNeutro(r, 22, 0.06f, 0.125f, 0.129f, 0.153f, a);
-  { GfxRect ic = { x + 22, y + 24, 48, 48 };
-    if (foco) ajNeutro(ic, 15, 0.12f, 0.220f, 0.227f, 0.263f, a);
-    else ajNeutro(ic, 15, 0.07f, 0.125f, 0.129f, 0.153f, a);
-    ajIcone(g->icone, ic.x + 11, ic.y + 11, 26, (foco ? 1.0f : 0.72f) * a); }
-  { TxtLinha t = ajTxtC(TXT_AJ_NOME, g->titulo, tw);
+  if (foco) ajFocoLinha(r, 24, 1, a);
+  else if (sel) ajNeutro(r, 24, 0.06f, 0.125f, 0.129f, 0.153f, a);
+  // Casa (2026-12-15): icon tile 48 -> 56, title 25 -> 26 bold (TXT_V2_LN_B), line 17 -> 24 (TXT_V2_24),
+  // all centred in the taller fixed row.
+  { GfxRect ic = { x + 22, y + (GU_GE_H - 56) * 0.5f, 56, 56 };
+    if (foco) ajNeutro(ic, 17, 0.12f, 0.220f, 0.227f, 0.263f, a);
+    else ajNeutro(ic, 17, 0.07f, 0.125f, 0.129f, 0.153f, a);
+    ajIcone(g->icone, ic.x + 14, ic.y + 14, 28, (foco ? 1.0f : 0.72f) * a); }
+  { TxtLinha t = ajTxtC(TXT_V2_LN_B, g->titulo, tw);
     float nx = tx + t.w + 12;
-    txt_desenhar_alpha(t, tx, y + 20.7f + (28 - t.h) * 0.5f, (foco ? 1.0f : 0.88f) * a);
-    if (g->novo && !semNovo && nx + 60 < tx + tw) guiaNovoMarca("Novo", nx, y + 34.7f, a); }
-  { TxtLinha s = ajTxtC(TXT_ILHA_GENERO, guiaFrase(guiaTxt(g)), tw);
-    txt_desenhar_alpha(s, tx, y + 53.7f + (21.6f - s.h) * 0.5f, (foco ? 0.62f : 0.45f) * a); }
-  ajChevron(x + w - 22, y + 48, (foco ? 0.7f : 0.32f) * a);
+    txt_desenhar_alpha(t, tx, y + 39 - t.h * 0.5f, (foco ? 1.0f : 0.9f) * a);
+    if (g->novo && !semNovo && nx + 60 < tx + tw) guiaNovoMarca("Novo", nx, y + 39, a); }
+  { TxtLinha s = ajTxtC(TXT_V2_24, guiaFrase(guiaTxt(g)), tw);
+    txt_desenhar_alpha(s, tx, y + 79 - s.h * 0.5f, (foco ? 0.72f : 0.55f) * a); }
+  ajChevron(x + w - 22, y + GU_GE_H * 0.5f, (foco ? 0.7f : 0.32f) * a);
 }
 static float guiaAltItem(int it) { return it < 0 ? 37 + 4 + 18 : GU_GE_H + GU_GE_GAP; }
 static float guiaListaAltura(const int *l, int n) {
@@ -733,7 +755,7 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
   ajIlha(fr, 36, a, 0);
   if (v->idx == GI_NOVO) {
     snprintf(kick, sizeof kick, "%s", "Guia de uso");
-    snprintf(tit, sizeof tit, "%s", "Novo na 2.0");
+    snprintf(tit, sizeof tit, "%s", GUIA_NOVO_ROT);
     snprintf(sub, sizeof sub, i18n("%d recursos novos ou que mudaram nesta versão"), guiaNovos());
   } else {
     int c = v->idx >= GI_CAP0 ? v->idx - GI_CAP0 : 0;
@@ -761,7 +783,9 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
     base -= 16;
   } else {
     topo = ajCabecalhoFolha(fr, kick, tit, sub, reserva, a) - 0.0f;
-    topo = fr.y + 155.6f;
+    // Casa (2026-12-15): always reserve two description lines (116 + 2 * 26.6 + 18) so a wrapped description never sits under
+    // the first entry and the list does not move between chapters.
+    topo = fr.y + 188.0f;
   }
 #ifdef NV_TOUCH_UI
   if (ajTelaCheia() && !guiaDesenhandoMini)
@@ -809,7 +833,8 @@ static void guiaDesenharLista(const GuiaVista *v, float a) {
 static void guiaRolar(void) {
   GfxRect fr = guiaListaR();
   int l[GUIA_NENT + GUIA_NCAPS], n = guiaLista(gv.idx, l), i;
-  float y = 0, H = guiaTelefone() ? fr.h - 160.0f : fr.y + fr.h - (fr.y + 155.6f), total = 0, alvo = 0;
+  // Casa (2026-12-15): same list top as guiaDesenharLista (188), so the focus scroll keeps the last entry visible.
+  float y = 0, H = guiaTelefone() ? fr.h - 160.0f : fr.y + fr.h - (fr.y + 188.0f), total = 0, alvo = 0;
   for (i = 0; i < n; i++) {
     if (l[i] < 0) { y += (i ? 18 : 8) + 41; continue; }
     if (l[i] == gv.ent) alvo = y;
@@ -881,99 +906,144 @@ static void guiaTelefoneCabecalho(void) {
 #endif
 
 // --- INSPETOR -----------------------------------------------------------------------
+// Casa (2026-12-15): rewritten for reading from the couch. Title 33 bold, body 28
+// (line 40), "Onde fica" 24/26. The buttons sit at a fixed place above the hints;
+// the text window between the top and the buttons never changes size. When the
+// text is taller than the window it scrolls in GU_INSP_PASSO steps (Right enters
+// the inspector, Up/Down scroll) and a thin bar shows where it is. The picture
+// (the entry's own scene or the preview of its Settings option) goes BELOW the
+// text and only when text and picture fit together: that is decided per entry,
+// so the same entry always looks the same.
+static float guiaVisualMedir(int tipo, int ent, float w) {
+  float op = gfx_opacidade_grupo, h;
+  // Drawn far outside the screen and fully transparent: only the height is wanted.
+  gfx_opacidade_grupo = 0.0f;
+  h = guiaVisual(tipo, ent, -8000.0f, -8000.0f, w);
+  gfx_opacidade_grupo = op;
+  return h;
+}
+static float guiaInspTexto(const GuiaEnt *g, const GuiaVista *v, float x, float y, float w, float a) {
+  float y0 = y;
+  { float kw = ajCaps(TXT_AJ_KBD, GUIA_CAPS[g->cap].titulo, 1.96f, x, y, 0.5f * a);
+    if (g->novo) guiaNovoMarca(GUIA_NOVO_ROT, x + kw + 12, y + 8.5f, a); }
+  y += 17 + 14;
+  y += ajBloco(TXT_V2_MENU_B, g->titulo, x, y, w, 44.0f, a, 0);
+  y += 14;
+  y += ajBloco(TXT_V2_28, guiaTxt(g), x, y, w, 40.0f, 0.82f * a, 0);
+  y += 22;
+  gfx_cor((GfxRect){ x, y, w, 1 }, 0, 1, 1, 1, 0.07f * a);
+  y += 18;
+  ajCaps(TXT_AJ_CAPS13, "Onde fica", 1.82f, x, y, 0.5f * a);
+  y += 16 + 12;
+  y += guiaTrilha(g->onde, x, y, w, a);
+  if (v->daNov && !strcmp(g->id, "g-guia")) {
+    y += 18;
+    y += ajEf("aj_corner-up-left", i18n("Voltar fecha o guia e devolve ao cartão das Novidades da 1.8.0. Depois, o guia fica em Ajustes › Sobre e ajuda › Guia de uso."), x, y, w, a);
+  }
+  return y - y0;
+}
 static void guiaDesenharInspetor(const GuiaVista *v, float a) {
   GfxRect ir = guiaInspR();
   if (!guiaTemInsp()) return;
-  float x = ir.x + 32, w = ir.w - 64, y = ir.y + 32, ph = 0;
+  float x = ir.x + 32, w = ir.w - 64, y = ir.y + 32;
+  float dicasY = ir.y + ir.h - 32 - 30 - 17;   // the hints' rule (guiaDicas)
   AjDica d[5];
   int nd = 0, e = v->col == GC_INDICE ? -1 : v->ent;
   ajIlha(ir, 36, a, 0);
   if (e >= 0) {
     const GuiaEnt *g = &GUIA_ENT[e];
     int b[3], nb = guiaBotoes(e, b), i;
-    ph = guiaVisual(g->visual, e, x, y, w);
-    if (ph > 0) y += ph + 24; else y += 4;
-    { float kw = ajCaps(TXT_AJ_KBD, GUIA_CAPS[g->cap].titulo, 1.96f, x, y, 0.45f * a);
-      if (g->novo) guiaNovoMarca("Novo na 2.0", x + kw + 12, y + 8.5f, a); }
-    y += 17 + 8;
-    y += ajBloco(TXT_AJ_INSP, g->titulo, x, y, w, 38.4f, a, 2);
-    y += 10;
-    y += ajBloco(TXT_AJ_SUB, guiaTxt(g), x, y, w, 28.5f, 0.66f * a, 5);
-    y += 18;
-    gfx_cor((GfxRect){ x, y, w, 1 }, 0, 1, 1, 1, 0.07f * a);
-    y += 17;
-    ajCaps(TXT_AJ_CAPS13, "Onde fica", 1.82f, x, y, 0.45f * a);
-    y += 16 + 8;
-    y += guiaTrilha(g->onde, x, y, w, a) - 8;
-    if (v->daNov && !strcmp(g->id, "c-guia")) {
-      y += 18;
-      y += ajEf("aj_corner-up-left", i18n("Voltar fecha o guia e devolve ao cartão das Novidades da 1.8.0. Depois, o guia fica em Ajustes › Sobre e ajuda › Guia de uso."), x, y, w, a);
+    float botY = dicasY - 24 - 56, topo = y, fim = (nb ? botY : dicasY) - 20, janela = fim - topo, texto, off = 0, total;
+    // The guide's own thumbnail (GV_GUIA) draws this inspector again: there the
+    // scroll state of the real screen is neither read nor written.
+    int real = !guiaDesenhandoMini;
+    if (real) {
+      if (guiaInspDe != e) { guiaInspDe = e; guiaInspOff = 0; }
+      if (guiaVisDe != e) { guiaVisDe = e; guiaVisAlt = guiaVisualMedir(g->visual, e, w); }
+      off = guiaInspOff;
+    }
+    gfx_recorte(ir.x, topo, ir.w, janela);
+    texto = guiaInspTexto(g, v, x, topo - off, w, a);
+    gfx_sem_recorte();
+    // The picture only when text and picture fit in the window (never scrolled: the
+    // previews set their own clip, which would undo the window's).
+    if (real && guiaVisAlt > 0 && texto + 28 + guiaVisAlt <= janela) {
+      guiaVisual(g->visual, e, x, topo + texto + 28, w);
+      total = texto + 28 + guiaVisAlt;
+    } else total = texto;
+    if (real) {
+      guiaInspTotal = total;
+      guiaInspVis = janela;
+      if (guiaInspOff > total - janela) guiaInspOff = fmaxf(0, total - janela);
+    }
+    if (real && guiaInspRola()) {
+      float tr = janela, th = fmaxf(48.0f, tr * janela / guiaInspTotal);
+      float ty = topo + (tr - th) * (guiaInspOff / (guiaInspTotal - janela));
+      gfx_cor((GfxRect){ ir.x + ir.w - 16, topo, 4, tr }, 0.5f, 1, 1, 1, 0.06f * a);
+      gfx_cor((GfxRect){ ir.x + ir.w - 16, ty, 4, th }, 0.5f, 1, 1, 1, (v->col == GC_BOTOES ? 0.6f : 0.3f) * a);
     }
     if (nb) {
       float bx = x;
-      y += 20;
       for (i = 0; i < nb; i++) {
         int f = v->col == GC_BOTOES && v->botao == i;
         float bw;
-        if (b[i] == GB_EXEMPLO) bw = guiaBotao("Ver exemplo", "aj_play", bx, y, f, a);
-        else if (b[i] == GB_AJUSTES) bw = guiaBotao("Abrir em Ajustes", "aj_settings-2", bx, y, f, a);
-        else bw = guiaBotao(guiaRotTela(g->tela), guiaIcTela(g->tela), bx, y, f, a);
+        if (b[i] == GB_EXEMPLO) bw = guiaBotao("Ver exemplo", "aj_play", bx, botY, f, a);
+        else if (b[i] == GB_AJUSTES) bw = guiaBotao("Abrir em Ajustes", "aj_settings-2", bx, botY, f, a);
+        else bw = guiaBotao(guiaRotTela(g->tela), guiaIcTela(g->tela), bx, botY, f, a);
 #ifdef NV_TOUCH_UI
-        if (ajTelaCheia() && !guiaDesenhandoMini) ponteiro_alvo_faixa(bx, y, bw, 56, ir.y, ir.y + ir.h, NULL, guiaPontBotao, i, e);
+        if (ajTelaCheia() && !guiaDesenhandoMini) ponteiro_alvo_faixa(bx, botY, bw, 56, ir.y, ir.y + ir.h, NULL, guiaPontBotao, i, e);
 #endif
         bx += bw + 12;
       }
     }
-    if (v->col == GC_BOTOES && nb) {
-      const char *r = b[v->botao] == GB_EXEMPLO ? "Ver exemplo" : b[v->botao] == GB_AJUSTES ? "Abrir em Ajustes" : guiaRotTela(g->tela);
-      d[nd++] = (AjDica){ "OK", r };
+    if (v->col == GC_BOTOES) {
+      if (nb) {
+        const char *r = b[v->botao] == GB_EXEMPLO ? "Ver exemplo" : b[v->botao] == GB_AJUSTES ? "Abrir em Ajustes" : guiaRotTela(g->tela);
+        d[nd++] = (AjDica){ "OK", r };
+      }
+      if (guiaInspRola()) d[nd++] = (AjDica){ "↑ ↓", "Rolar o texto" };
       d[nd++] = (AjDica){ "←", "Recursos" };
     } else {
       d[nd++] = (AjDica){ "↑ ↓", "Recursos" };
       if (nb) d[nd++] = (AjDica){ "→", "Botões" };
+      else if (guiaInspRola()) d[nd++] = (AjDica){ "→", "Rolar o texto" };
       d[nd++] = (AjDica){ "←", "Capítulos" };
     }
     d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
   } else if (v->idx >= GI_CAP0) {
-    int c = v->idx - GI_CAP0;
+    int c = v->idx - GI_CAP0, vis = guiaVisualCap(c);
     char k[64], q[16], q2[16];
-    ph = guiaVisual(guiaVisualCap(c), -1, x, y, w);
-    if (ph > 0) y += ph + 24; else y += 4;
+    if (!guiaDesenhandoMini) guiaInspTotal = guiaInspVis = 0;
     snprintf(k, sizeof k, i18n("Capítulo %d de %d"), c + 1, GUIA_NCAPS);
-    ajCaps(TXT_AJ_KBD, k, 1.96f, x, y, 0.45f * a);
-    y += 17 + 8;
-    y += ajBloco(TXT_AJ_INSP, GUIA_CAPS[c].titulo, x, y, w, 38.4f, a, 2);
-    y += 10;
-    y += ajBloco(TXT_AJ_SUB, GUIA_CAP_TXT[c], x, y, w, 28.5f, 0.66f * a, 5);
-    y += 16;
-    if (c == 1) {
-      AjMini m = ajMiniPadrao(), o[3];
-      static const char *const N[3] = { "Moderna", "Padrão", "Dinâmica" };
-      int i;
-      m.art = 13; m.relogio = 2; m.rail = 1; m.semHero = 0;
-      for (i = 0; i < 3; i++) { o[i] = m; o[i].lay = i; }
-      y += ajOpcoesMini(o, N, 3, 0, x, y, w) + 18;
-    }
+    ajCaps(TXT_AJ_KBD, k, 1.96f, x, y, 0.5f * a);
+    y += 17 + 14;
+    y += ajBloco(TXT_V2_MENU_B, GUIA_CAPS[c].titulo, x, y, w, 44.0f, a, 0);
+    y += 14;
+    y += ajBloco(TXT_V2_28, GUIA_CAP_TXT(c), x, y, w, 40.0f, 0.82f * a, 0);
+    y += 22;
     snprintf(q, sizeof q, "%d", guiaNoCap(c));
     snprintf(q2, sizeof q2, "%d", guiaNovosNoCap(c));
     y += ajMeta(i18n("Recursos"), q, x, y, w, a);
-    y += ajMeta(i18n("Novo na 2.0"), q2, x, y, w, a);
+    y += ajMeta(i18n(GUIA_NOVO_ROT), q2, x, y, w, a);
+    // The chapter's picture under the text, when it fits (same rule as the entries).
+    if (vis && !guiaDesenhandoMini && y + 28 + w * 9.0f / 16.0f <= dicasY - 20) guiaVisual(vis, -1, x, y + 28, w);
     d[nd++] = (AjDica){ "→", "Recursos" };
     d[nd++] = (AjDica){ "↑ ↓", "Capítulos" };
     d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
   } else {
-    // "Buscar no guia" e "Novo na 2.0" com o foco no indice.
+    // "Buscar no guia" e "Novo no Nuviofy" com o foco no indice.
     int novo = v->idx == GI_NOVO;
-    char t[160];
-    ph = guiaVisual(novo ? GV_VIDRO : GV_GUIA, -1, x, y, w);
-    if (ph > 0) y += ph + 24; else y += 4;
-    ajCaps(TXT_AJ_KBD, "Guia de uso", 1.96f, x, y, 0.45f * a);
-    y += 17 + 8;
-    y += ajBloco(TXT_AJ_INSP, novo ? "Novo na 2.0" : "Buscar no guia", x, y, w, 38.4f, a, 2);
-    y += 10;
-    if (novo) snprintf(t, sizeof t, i18n("%d recursos novos ou que mudaram nesta versão"), guiaNovos());
+    char t[200];
+    if (!guiaDesenhandoMini) guiaInspTotal = guiaInspVis = 0;
+    ajCaps(TXT_AJ_KBD, "Guia de uso", 1.96f, x, y, 0.5f * a);
+    y += 17 + 14;
+    y += ajBloco(TXT_V2_MENU_B, novo ? GUIA_NOVO_ROT : "Buscar no guia", x, y, w, 44.0f, a, 0);
+    y += 14;
+    if (novo) snprintf(t, sizeof t, i18n("%d recursos que o Nuviofy acrescentou ou mudou"), guiaNovos());
     else snprintf(t, sizeof t, "%s", i18n("Procure um recurso pelo nome ou pelo que ele faz. Os ajustes que casam com a busca vêm junto."));
-    y += ajBloco(TXT_AJ_SUB, t, x, y, w, 28.5f, 0.66f * a, 5);
+    y += ajBloco(TXT_V2_28, t, x, y, w, 40.0f, 0.82f * a, 0);
+    if (!novo && !guiaDesenhandoMini && y + 28 + w * 9.0f / 16.0f <= dicasY - 20)
+      guiaVisual(GV_GUIA, -1, x, y + 28, w);
     d[nd++] = (AjDica){ "OK", novo ? "Abrir" : "Buscar" };
     d[nd++] = (AjDica){ "↑ ↓", "Capítulos" };
     d[nd++] = (AjDica){ "Voltar", v->daNov ? "Novidades da 1.8.0" : "Ajustes" };
@@ -1088,7 +1158,7 @@ static void guiaInspetorAjustes(GfxRect ir) {
   snprintf(q, sizeof q, i18n("%d em %d capítulos"), GUIA_NENT, GUIA_NCAPS);
   snprintf(q2, sizeof q2, i18n("%d recursos"), guiaNovos());
   y += ajMeta(i18n("Recursos"), q, x, y, w, 1);
-  y += ajMeta(i18n("Novo na 2.0"), q2, x, y, w, 1);
+  y += ajMeta(i18n(GUIA_NOVO_ROT), q2, x, y, w, 1);
   y += 22.0f;
   ajKicker("Capítulos", x, y + 1, 1);
   y += 29.0f;
@@ -1191,14 +1261,22 @@ static void guiaEvento(const SDL_Event *e) {
       int bs[3], nb = guiaBotoes(gv.ent, bs);
       if (k == SDLK_UP) guiaMoverEnt(-1);
       else if (k == SDLK_DOWN) guiaMoverEnt(+1);
-      else if (k == SDLK_LEFT) gv.col = GC_INDICE;
-      else if ((k == SDLK_RIGHT || ok) && (nb || guiaTelefone())) { gv.col = GC_BOTOES; gv.botao = 0; }
+      // Casa (2026-12-15): leaving for the index forgets the scroll, so coming back starts at the top.
+      else if (k == SDLK_LEFT) { gv.col = GC_INDICE; guiaInspDe = -2; }
+      // Casa (2026-12-15): also with no button when the inspector text scrolls.
+      else if ((k == SDLK_RIGHT || ok) && (nb || guiaTelefone() || guiaInspRola())) { gv.col = GC_BOTOES; gv.botao = 0; }
     } break;
     case GC_BOTOES: {
       int bs[3], nb = guiaBotoes(gv.ent, bs);
       if (ok) { guiaAgir(gv.botao); return; }
       if (k == SDLK_LEFT) { if (gv.botao > 0) gv.botao--; else gv.col = GC_LISTA; }
       else if (k == SDLK_RIGHT && gv.botao < nb - 1) gv.botao++;
+      // Casa (2026-12-15): Up/Down scroll the inspector text in fixed steps while
+      // there is more to read that way; at the end they move to the next entry, as before.
+      else if (k == SDLK_DOWN && guiaInspRola() && guiaInspOff < guiaInspTotal - guiaInspVis - 0.5f)
+        guiaInspOff = fminf(guiaInspOff + GU_INSP_PASSO, guiaInspTotal - guiaInspVis);
+      else if (k == SDLK_UP && guiaInspOff > 0.5f)
+        guiaInspOff = fmaxf(0, guiaInspOff - GU_INSP_PASSO);
       else if (k == SDLK_UP || k == SDLK_DOWN) { gv.col = GC_LISTA; guiaMoverEnt(k == SDLK_UP ? -1 : 1); }
     } break;
     default: break;

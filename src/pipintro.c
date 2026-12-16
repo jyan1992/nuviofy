@@ -13,6 +13,7 @@
 // Sibling of novidades.c: same anatomy (central card, figure on the left,
 // features on the right), but with TWO BUTTONS - here there is a real question,
 // and not just a notice.
+#include "teclach.h"
 #include "pipintro.h"
 #include "ajustes.h"
 #include "dados.h"
@@ -242,16 +243,19 @@ static void pipintro_desenharCorpo_(Uint32 agora) {
         "O vídeo fica no canto",
         "Sair do player encolhe o canal para a borda — a imagem e o som "
         "continuam.", a);
-  y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "avancar",
 #ifdef NV_ANDROID
+  if (teclach_existe())   // Casa (2026-12-14): see teclach.h
+  y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "avancar",
         "CH+ volta na hora",
         "O CH+ devolve a tela cheia instantaneamente — a fonte nunca "
         "parou.", a);
 #else
+  y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "avancar",
         "Azul volta na hora",
         "O botão AZUL devolve a tela cheia instantaneamente — a fonte nunca "
         "parou.", a);
 #endif
+  if (teclach_existe())
   y += desenhaFeature(PI_TXT_X, y, PI_TXT_W, "menu_guide",
         "CH+ e CH− zapeiam no canto",
         "Troque de canal sem sair da home, sem abrir nada.", a);

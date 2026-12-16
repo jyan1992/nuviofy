@@ -126,6 +126,9 @@ int main(void) {
   assert(v[0].temporada == 0 && v[0].episodio == 0); // unknown provider mapping
   assert(simkl_ler_assistindo("{\"anime\":[{\"next_to_watch\":\"1123\","
     "\"anime\":{\"ids\":{\"imdb\":\"tt0388629\"}}}]}", mapped, 1) == 1);
+  // Casa (2026-12-15): documented Simkl shape: anime entries hold the title under "show".
+  assert(simkl_ler_assistindo("{\"anime\":[{\"status\":\"watching\",\"next_to_watch\":\"1123\","
+    "\"show\":{\"title\":\"One Piece\",\"ids\":{\"imdb\":\"tt0388629\"}}}]}", mapped, 1) == 1);
   assert(simkl_ler_assistindo("{\"anime\":[{\"next_to_watch\":null,"
     "\"anime\":{\"ids\":{\"imdb\":\"tt0388629\"}}}]}", mapped, 1) == 0);
   proximoTeste = 0;

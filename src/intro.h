@@ -60,6 +60,9 @@ long intro_kitsu_mal(const char *json);
 // brought, whether it arrived before or after. n=0 clears them. Zeroed by intro_desligar.
 void intro_definir_capitulos(const IntroTrecho *v,int n);
 void intro_desligar(void);
+// Casa (2026-12-16): test hook (dados file "intro-teste.txt", read by the player). Adds one stretch
+// that skips the window checks, so the skip pill can be seen on the TV mid-episode. Zeroed by intro_desligar.
+void intro_teste_trecho(double ini,double fim,int tipo);
 int  intro_ativo(double posSeg,double *fim,int *tipo);
 // Second at which the credits start, or 0 when there is no marker. Serves posplay.c, which needs the
 // INSTANT and not "I am inside".

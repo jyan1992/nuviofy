@@ -73,6 +73,14 @@ if [ "$VER" != "$VERT" ]; then
   echo "env.sh: appinfo.json diz $VER e tizen-config.xml diz $VERT -- alinhe antes de compilar" >&2; exit 2
 fi
 
+# Casa (2026-12-14): pre-release suffix of the Alpha channel, NUVIO_VERSAO_PRE=alpha.2 for the tag v2.1.5-alpha.2.
+# appinfo.json stays x.y.z (webOS and Tizen only take numbers). Empty = a normal release. 1 to 49, because the
+# Android versionCode reserves two digits for it (android/app/build.gradle.kts).
+PRE="${NUVIO_VERSAO_PRE:-}"
+if [ -n "$PRE" ] && ! printf '%s\n' "$PRE" | grep -qE '^(alpha|beta)\.([1-9]|[1-4][0-9])$'; then
+  echo "env.sh: NUVIO_VERSAO_PRE=$PRE is not alpha.N or beta.N (N from 1 to 49)" >&2; exit 2
+fi
+
 # Release unificada: conta, Trakt, Simkl e TMDB obrigatorios; demais opcionais.
 if [ "${NUVIO_REQUIRE_ALL:-0}" = 1 ]; then
   MISSING_ALL=()
@@ -122,6 +130,7 @@ if [ "$1" = "--env-file" ]; then
     printf 'NV_DISCORD_CLIENT_ID=%s\n' "$DSC"
     printf 'NV_WETRAKR_CLIENT_ID=%s\n' "$WTK"
     printf 'NV_VERSAO=%s\n' "$VER"
+    printf 'NV_VERSAO_PRE=%s\n' "${PRE:+-$PRE}"
   } > "$2"
   chmod 600 "$2"
   exit 0

@@ -1699,6 +1699,11 @@ static void vitCarregar(Uint32 agora) {
     }
     l->semFonte = 0;
     if (vitManualPendente[r]) { vitManualLargar(r, agora); continue; }
+    // Casa (2026-12-15): "platform hero slow to load" (owner). The hero comes from the focus row: the other rows wait
+    // until it has arrived (or failed, or is waiting to retry), so its catalogue gets the whole bandwidth first.
+    if (r != vitFR && vitFR >= inicio && vitFR < fim && vitFR < vitN && !vitDesligada[vitFR] &&
+        !vitLin[vitFR].semFonte && !vitRetentarEm[vitFR] && !vitManualPendente[vitFR] && !vitLin[vitFR].n &&
+        (vitLin[vitFR].estado == VIT_PEND || vitLin[vitFR].estado == VIT_CARREGANDO)) continue;
     if (vitPedidoLargar(r) < 0) vitRetentarEm[r] = agora + 1500u;
   }
   // The pages requested by the button keep the row's canonical prefix; the other initial requests keep publishing independently.

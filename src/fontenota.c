@@ -224,6 +224,36 @@ int fontenota_idioma(const char *t, const char *pref) {
   return FN_IDIOMA_NADA;
 }
 
+// Casa (2026-12-16): ANOTHER LANGUAGE, NAMED AS AUDIO. A Shield user on Reddit: the automatic
+// pick kept landing on foreign-language sources. The preference only broke ties inside a
+// resolution step, so a 4K "Latino" or "iTA" always beat the English 1080p. This finds a
+// source whose text names, as audio, a language that is not the preference. Only full
+// names and the common release tags: most 3-letter codes ("fin", "ind", "tur") are ordinary
+// words in titles. A film whose own title names a language ("The French Connection") hits
+// every source alike, so the penalty cancels out there.
+static int termoSeguro(const char *w) {
+  static const char *const CURTOS[] = { "ita", "vff", "jpn", "kor", "rus", "ger", "fre", "spa", "eng", NULL };
+  if (strlen(w) >= 4) return 1;
+  for (int i = 0; CURTOS[i]; i++) if (!strcasecmp(w, CURTOS[i])) return 1;
+  return 0;
+}
+static int linguaConhecida(const char *pref) {
+  if (!pref || !pref[0]) return 0;
+  for (size_t k = 0; k < sizeof LINGUAS / sizeof LINGUAS[0]; k++) if (ling_casa(LINGUAS[k].cod, pref)) return 1;
+  return 0;
+}
+int fontenota_idioma_outro(const char *t, const char *pref, const char *original) {
+  if (!t || !linguaConhecida(pref)) return 0;   // "*", "none", "~" without a title: no preference
+  for (size_t k = 0; k < sizeof LINGUAS / sizeof LINGUAS[0]; k++) {
+    const Lingua *l = &LINGUAS[k];
+    if (ling_casa(l->cod, pref) || (original && original[0] && ling_casa(l->cod, original))) continue;
+    for (int i = 0; l->palavras[i]; i++)
+      if (termoSeguro(l->palavras[i]) && palavraDeAudio(t, l->palavras[i])) return 1;
+    for (int i = 0; l->bandeiras[i]; i++) if (bandeiraDeAudio(t, l->bandeiras[i])) return 1;
+  }
+  return 0;
+}
+
 // -------------------------------------------------------------------- nota
 
 void fontenota_avaliar(const FonteNotaEntrada *e, FonteNota *n) {
@@ -286,6 +316,16 @@ void fontenota_avaliar(const FonteNotaEntrada *e, FonteNota *n) {
   n->idioma = !e->idiomaPref || !e->idiomaPref[0] ? FN_IDIOMA_NADA
             : e->temIdiomaDeclarado ? e->idiomaDeclarado : fontenota_idioma(t, e->idiomaPref);
   n->ptsIdioma = n->idioma == FN_IDIOMA_EXPLICITO ? FN_PTS_IDIOMA : n->idioma == FN_IDIOMA_DUAL ? FN_PTS_IDIOMA_DUAL : 0;
+  // Casa (2026-12-16): only another language and not the preferred one (nor dual/multi) costs a
+  // step and a half, so a foreign 4K falls below a 1080p in the preferred language and above a
+  // 720p one. A list declared by the addon decides on its own, like the language above.
+  // With the original language still unknown (sheet not loaded yet) nothing is penalised: a Japanese
+  // anime must not lose its Japanese sources because TMDB answered late.
+  if (n->idioma == FN_IDIOMA_NADA && linguaConhecida(e->idiomaPref) && linguaConhecida(e->idiomaOriginal) &&
+      (e->temIdiomaDeclarado ? !e->declaradoOriginal : fontenota_idioma_outro(t, e->idiomaPref, e->idiomaOriginal))) {
+    n->ptsCompat += FN_PTS_OUTRO_IDIOMA;
+    n->alertas |= FN_A_OUTRO_IDIOMA;
+  }
 }
 
 long fontenota_evidencia(const FonteNota *n) {
@@ -335,6 +375,7 @@ void fontenota_explicar(const FonteNota *n, char *dst, size_t tam) {
   if (n->alertas & FN_A_BITRATE_CONFLITO) strcat(al, " bitrate-conflict");
   if (n->alertas & FN_A_UPSCALE) strcat(al, " upscale");
   if (n->alertas & FN_A_HI10P) strcat(al, " hi10p");
+  if (n->alertas & FN_A_OUTRO_IDIOMA) strcat(al, " other-language");
   snprintf(dst, tam, "tier=%s kbps=%d(%s) audio=%s codec=%s%s lang=%s evidence=%+ld adjust=%+ld alerts=%s",
            TIER[n->tier + 1], n->kbps, KO[n->kbpsOrigem], AU[n->audio], CO[n->codec], n->bits10 ? "/10bit" : "",
            ID[n->idioma], fontenota_evidencia(n), fontenota_ajuste(n), al[0] ? al + 1 : "none");

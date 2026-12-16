@@ -1,4 +1,5 @@
 #include "faixas.h"
+#include "dados.h"
 #include "legfontes.h"
 #include "ponteiro.h"
 #include "rolagemtoque.h"
@@ -426,7 +427,9 @@ static int autoTroca(const char *idioma, const uint64_t *tent, int n, int voltar
 // So no Android: o ExoPlayer adianta o relogio do audio (AudioSyncSink.kt).
 #ifdef NV_ANDROID
 void video_android_audio_atraso(int ms);
-static int sincVisivel(void) { return !player_id_canal()[0] && !ajustes_tunneling(); }  // em tunel o atraso nao vale
+// Casa (2026-12-15): live channels too (owner: IPTV out of sync, "a setting for each channel"); the correction of a
+// channel is remembered per channel (sincCanal*).
+static int sincVisivel(void) { return !ajustes_tunneling(); }  // em tunel o atraso nao vale
 #else
 static void video_android_audio_atraso(int ms) { (void)ms; }
 static int sincVisivel(void) { return 0; }
@@ -435,6 +438,66 @@ static int sincVisivel(void) { return 0; }
 // The sum stays within the +-500 ms of audsync_offset_ms (beyond it the video skips frames after a seek).
 static int sincFoco, sincMs;
 static int sincTotal(void) { return audsync_offset_ms(ajustes_audio_offset_ms() + sincMs); }
+
+// Casa (2026-12-15): PER-CHANNEL AUDIO SYNC. A film's correction lives for that film only, but an IPTV channel keeps
+// the same offset every evening, so its correction is saved by channel id (dados_dir()/sinc-canali.txt, "ms id"
+// per line, at most SINC_CANAIS_MAX) and comes back each time the channel is on screen, also when zapping.
+#define SINC_CANAIS_MAX 256
+static struct { char id[96]; int ms; } sincCanais[SINC_CANAIS_MAX];
+static int sincCanaisN = -1;   // -1 = not read yet
+static char sincCanalAtual[96];
+static void sincCanaisLer(void) {
+  char cam[512], linha[160];
+  FILE *f;
+  sincCanaisN = 0;
+  if (!dados_caminho(cam, sizeof cam, "sinc-canali.txt") || !(f = fopen(cam, "r"))) return;
+  while (sincCanaisN < SINC_CANAIS_MAX && fgets(linha, sizeof linha, f)) {
+    int ms; char id[96];
+    if (sscanf(linha, "%d %95s", &ms, id) == 2 && ms) {
+      snprintf(sincCanais[sincCanaisN].id, sizeof sincCanais[0].id, "%s", id);
+      sincCanais[sincCanaisN++].ms = ms;
+    }
+  }
+  fclose(f);
+}
+static int sincCanalAchar(const char *id) {
+  for (int i = 0; i < sincCanaisN; i++) if (!strcmp(sincCanais[i].id, id)) return i;
+  return -1;
+}
+static void sincCanalGuardar(const char *id, int ms) {
+  static char buf[SINC_CANAIS_MAX * 112];
+  size_t n = 0;
+  int i;
+  if (!id[0] || strchr(id, ' ') || strchr(id, '\n')) return;
+  if (sincCanaisN < 0) sincCanaisLer();
+  i = sincCanalAchar(id);
+  if (i < 0 && ms) {
+    if (sincCanaisN == SINC_CANAIS_MAX) { memmove(&sincCanais[0], &sincCanais[1], sizeof sincCanais[0] * (SINC_CANAIS_MAX - 1)); sincCanaisN--; }
+    i = sincCanaisN++;
+    snprintf(sincCanais[i].id, sizeof sincCanais[0].id, "%s", id);
+  }
+  if (i < 0) return;
+  sincCanais[i].ms = ms;
+  if (!ms) { memmove(&sincCanais[i], &sincCanais[i + 1], sizeof sincCanais[0] * (size_t)(sincCanaisN - i - 1)); sincCanaisN--; }
+  buf[0] = 0;
+  for (i = 0; i < sincCanaisN && n + 112 < sizeof buf; i++)
+    n += (size_t)snprintf(buf + n, sizeof buf - n, "%d %s\n", sincCanais[i].ms, sincCanais[i].id);
+  dados_gravar("sinc-canali.txt", buf);
+}
+// Every frame: when the channel on screen changes (open, zap, back to a film) its own correction is applied.
+static void sincCanalSeguir(void) {
+  const char *id = player_id_canal();
+  if (!strcmp(id, sincCanalAtual)) return;
+  snprintf(sincCanalAtual, sizeof sincCanalAtual, "%s", id);
+  if (!id[0]) return;   // a film keeps the zero set by reiniciarFaixas
+  if (sincCanaisN < 0) sincCanaisLer();
+  { int i = sincCanalAchar(id), v = i >= 0 ? sincCanais[i].ms : 0;
+    int geral = ajustes_audio_offset_ms();
+    v = audsync_offset_ms(geral + v) - geral;
+    if (v != sincMs) { sincMs = v; video_android_audio_atraso(sincTotal()); }
+    printf("[audio] channel sync: general %+d, channel %+d, total %+d ms\n", geral, sincMs, sincTotal());
+    fflush(stdout); }
+}
 
 static void reiniciarFaixas(int preservarPrebusca) {
   legsync_definir_trocador(autoTroca);
@@ -448,6 +511,7 @@ static void reiniciarFaixas(int preservarPrebusca) {
   // #202: speed is per playback: a new title starts at 1x.
   velFoco = 0; velPedidaUi = VEL_NORMAL; video_velocidade(VEL_NORMAL);
   sincFoco = 0; sincMs = 0; video_android_audio_atraso(sincTotal());
+  sincCanalAtual[0] = 0;   // Casa (2026-12-15): the next frame applies the channel's own correction (sincCanalSeguir)
 }
 void faixas_reiniciar(void) { reiniciarFaixas(0); }
 #ifdef NV_ANDROID
@@ -505,7 +569,10 @@ static int velFocavel(void) { return velVisivel() && !video_velocidade_bloqueada
 static void passoSinc(int dir, int segurado) {
   int geral = ajustes_audio_offset_ms(), v = audsync_offset_passo(sincMs, dir, segurado);
   v = audsync_offset_ms(geral + v) - geral;   // the sum is what has a limit
-  if (v != sincMs) { sincMs = v; video_android_audio_atraso(sincTotal()); }
+  if (v != sincMs) {
+    sincMs = v; video_android_audio_atraso(sincTotal());
+    if (player_id_canal()[0]) sincCanalGuardar(player_id_canal(), sincMs);   // Casa (2026-12-15): kept for this channel
+  }
 }
 
 void faixas_abrir(void) { faixas_abrir_em(0); }
@@ -1324,6 +1391,7 @@ static void avisarQueda(int e) {
 }
 
 void faixas_atualizar(float dt, Uint32 agora) {
+  sincCanalSeguir();
   if (aberta && modo && coluna == 1) legendasui_atualizar(dt);
   // #202: the platform refused the speed (LG/.tpk answer after the request):
   // the row is gone and playback is back at 1x; say it once.

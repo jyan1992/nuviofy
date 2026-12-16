@@ -134,7 +134,8 @@ static float buTopoEsq(void) {
 #define BU_MELHOR_H    fmaxf(226.0f, 186.0f * gfx_poster_k() + 40.0f)
 #define BU_CARTAZ_W    (180.0f * gfx_poster_k())
 #define BU_CARTAZ_H    (270.0f * gfx_poster_k())
-#define BU_NOME_ALT     (buTecladoNativo() ? 50.0f : 30.0f)
+// Casa (2026-12-15): room for TWO title lines under the poster (long titles were cut with "…" on one line).
+#define BU_NOME_ALT     (buTecladoNativo() ? 74.0f : 58.0f)
 #define BU_SECAO_GAP    34.0f
 // Casa (2026-12-14): the focus of a result (Gianluca: "zoom a bit more, more fluid, and a white outline"). The same
 // white ring on the best result, a person and a poster, so the three read as one gesture.
@@ -285,7 +286,8 @@ static int  pagSim;                        // 1 = pagina de acentos e sinais (?!
 static int  KB_COLUNAS[BU_KB_MAX_FIL + 1] = { 6, 6, 6, 6, 6, 6, 3 };
 static float buResY(void) {
   if (buTecladoNativo()) return buTopoEsq() + BU_CAMPO_H + 44.0f;
-  if (!buRetrato()) return ANC(64.0f);
+  // Casa (2026-12-15): with the top bar (y 32..92) the results column starts below it, like the field and the keyboard.
+  if (!buRetrato()) return ajustes_menu_topo() ? buTopoEsq() : ANC(64.0f);
   return BU_KB_Y + 2.0f * BU_KB_PAD + (kbFil + 1) * BU_TECLA_W
        + kbFil * BU_TECLA_GAP + 92.0f;
 }
@@ -1077,7 +1079,10 @@ void busca_teste_layout_recentes(void) {
   }
 }
 #endif
-int  busca_quer_sair(void) { return sair; }
+// Casa (2026-12-15): the request is consumed when read, like explorar/perfil/agenda. Left set, it
+// fired again on the next frame after the top bar had opened over the screen, and with the exit key
+// already forgotten the app went back to Home: "in Search, Left or Up at the edge goes back".
+int  busca_quer_sair(void) { int v = sair; sair = 0; return v; }
 
 int busca_pediu_abrir(int *indiceCatalogo) {
   if (pedido < 0) return 0;
@@ -1423,6 +1428,33 @@ static float filKickH(int r) {
   }
   return BU_KICK_H;
 }
+// Casa (2026-12-15): splits a result title at the last word that still fits `w`. l2 is empty when the whole
+// title fits; a first word wider than `w` alone keeps everything on one cut line. Measured once per title and
+// width: a small cache keeps txt_largura out of every frame.
+static void buTituloDuasLinhas(TxtEstilo est, const char *t, float w, char *l1, size_t n1, char *l2, size_t n2) {
+  static struct { unsigned h; float w; int est; size_t corte; } cache[256];
+  unsigned h = 2166136261u;
+  for (const char *q = t; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
+  int i = (int)(h % 256u);
+  size_t corte = 0;
+  if (cache[i].h == h && cache[i].w == w && cache[i].est == (int)est) corte = cache[i].corte;
+  else {
+    if ((float)txt_largura(est, t) > w) {
+      char tent[200];
+      for (size_t k = 0; t[k] && k < sizeof tent - 1; k++) {
+        if (t[k] != ' ') continue;
+        snprintf(tent, sizeof tent, "%.*s", (int)k, t);
+        if ((float)txt_largura(est, tent) <= w) corte = k; else break;
+      }
+    }
+    cache[i].h = h; cache[i].w = w; cache[i].est = (int)est; cache[i].corte = corte;
+  }
+  if (!corte) { snprintf(l1, n1, "%s", t); l2[0] = 0; return; }
+  snprintf(l1, n1, "%.*s", (int)corte, t);
+  while (t[corte] == ' ') corte++;
+  snprintf(l2, n2, "%s", t + corte);
+}
+
 static float filAlt(int r) {
   // The target and the focus pill arrive 8px below the avatar on the phone.
   if (fil[r].filtro) return BU_REC_H;
@@ -1736,7 +1768,8 @@ static void buArte(GfxRect r, const char *url, float raioPx, float a) {
 // Field island: magnifier, text 28/500, cursor in the accent; with the system keyboard/voice (Android) the field is a focus target and the microphone/phone come in at the end.
 static void desenhaCampo(Uint32 agora) {
   GfxRect c = { buX(), buTopoEsq(), BU_COL_W, BU_CAMPO_H };
-  TxtEstilo estilo = buTecladoNativo() ? TXT_HEADLINE : TXT_CALLOUT;
+  // Casa (2026-12-15): same large style with and without the system keyboard, readable from the sofa (38 px fits the 76 px field).
+  TxtEstilo estilo = TXT_HEADLINE;
   float ar, ag, ab;
   ajustes_acento(&ar, &ag, &ab);
   ajustes_ui_ilha(c, 38.0f, 0);
@@ -1821,7 +1854,8 @@ static void desenhaTeclado(void) {
       // The tone eases every frame while focus moves: tint the cached white
       // line at draw time instead of rasterizing one line per tone.
       float tom = anim_mistura(243.0f, (float)ajustes_tinta_foco(), k) / 255.0f;
-      TxtLinha l = f < kbFil ? txt_linha(TXT_G26B, s, 255, 255, 255, 255)
+      // Casa (2026-12-15): key letters 26 -> 28 px (keys stay 66 px wide).
+      TxtLinha l = f < kbFil ? txt_linha(TXT_G28B, s, 255, 255, 255, 255)
                              : txt_linha_corta(TXT_AJ_SEG, s, 255, 255, 255, 255, t.w - 8.0f);
       txt_desenhar_tom(l, t.x + (t.w - l.w) * 0.5f, t.y + (t.h - l.h) * 0.5f, tom, tom, tom, 1.0f);
     }
@@ -1838,10 +1872,11 @@ static void desenhaTeclado(void) {
                    : celb_disponivel() ? i18n("↑   Digitar pelo celular")
                    : i18n("OK   Digitar");
     const char *d2 = i18n("Voltar   Menu");
-    TxtLinha a1 = txt_linha(TXT_G18R, d1, BU_TX);   // Casa (2026-12-13): readable from the sofa
-    TxtLinha a2 = txt_linha(TXT_G18R, d2, BU_TX);
-    txt_desenhar_alpha(a1, BU_KB_X + 12.0f, y, 0.66f);
-    txt_desenhar_alpha(a2, BU_KB_X + 12.0f, y + a1.h + 6.0f, 0.66f); }
+    // Casa (2026-12-15): 22 px, alpha 0.78, always cut to the column so a long translation never leaves it; the height comes from the real lines.
+    TxtLinha a1 = txt_linha_corta(TXT_G22M, d1, BU_TX, BU_COL_W - 12.0f);
+    TxtLinha a2 = txt_linha_corta(TXT_G22M, d2, BU_TX, BU_COL_W - 12.0f);
+    txt_desenhar_alpha(a1, BU_KB_X + 12.0f, y, 0.78f);
+    txt_desenhar_alpha(a2, BU_KB_X + 12.0f, y + a1.h + 6.0f, 0.78f); }
 }
 
 static void desenhaVazio(void) {
@@ -1860,11 +1895,10 @@ static void desenhaVazio(void) {
   txt_desenhar(l1, cx - l1.w * 0.5f, y);
   txt_desenhar_alpha(l2, cx - l2.w * 0.5f, y + l1.h + 14.0f, 0.72f);
   if (nConsulta >= 2 && !cerca) {
-    TxtLinha ajuda = buTelefone() ? txt_linha_corta(TXT_G18R,
-        "Se não aparecerem, confira a conexão ou tente outro nome.", BU_TX, larg)
-        : txt_linha(TXT_G18R,
-        "Se não aparecerem, confira a conexão ou tente outro nome.", BU_TX);
-    txt_desenhar_alpha(ajuda, cx - ajuda.w * 0.5f, y + l1.h + l2.h + 36.0f, 0.66f);
+    // Casa (2026-12-15): 22 px, alpha 0.78 (was 18 px, 0.66).
+    TxtLinha ajuda = txt_linha_corta(TXT_G22M,
+        "Se não aparecerem, confira a conexão ou tente outro nome.", BU_TX, larg);
+    txt_desenhar_alpha(ajuda, cx - ajuda.w * 0.5f, y + l1.h + l2.h + 36.0f, 0.78f);
   }
 }
 
@@ -1886,9 +1920,9 @@ static void desenhaRecentes(Uint32 agora, float dy) {
     int tinta = f > 0.5f ? ajustes_tinta_foco() : 235;
     float w;
     TxtLinha l = i < n
-      ? txt_linha_corta(TXT_AJ_SEG, buscasrec_termo(i), tinta, tinta, tinta, 255, maxW - 2.0f * BU_REC_PADX)
-      : buTelefone() ? txt_linha_corta(TXT_AJ_SEG, limpar, tinta, tinta, tinta, 255, maxW - 2.0f * BU_REC_PADX)
-                     : txt_linha(TXT_AJ_SEG, limpar, tinta, tinta, tinta, 255);
+      // Casa (2026-12-15): chips 20 -> 24 px (TXT_ILHA_NOME), always cut to the panel width so none leaves it.
+      ? txt_linha_corta(TXT_ILHA_NOME, buscasrec_termo(i), tinta, tinta, tinta, 255, maxW - 2.0f * BU_REC_PADX)
+      : txt_linha_corta(TXT_ILHA_NOME, limpar, tinta, tinta, tinta, 255, maxW - 2.0f * BU_REC_PADX);
     w = (float)l.w + 2.0f * BU_REC_PADX;
     if (buTelefone()) w = fminf(w, maxW);
     if (x > BU_RES_X && x + w > BU_DIR) { x = BU_RES_X; y += BU_REC_LINHA; lin++; }
@@ -1910,9 +1944,9 @@ static void desenhaRecentes(Uint32 agora, float dy) {
     x += w + BU_REC_GAP;
   }
   {
-    TxtLinha d = buTelefone() ? txt_linha_corta(TXT_ILHA_APOIO, i18n("OK   Buscar de novo      Segure OK   Remover"), BU_TX, maxW)
-                             : txt_linha(TXT_ILHA_APOIO, i18n("OK   Buscar de novo      Segure OK   Remover"), BU_TX);
-    txt_desenhar_alpha(d, BU_RES_X, y + BU_REC_H + 22.0f, 0.42f);
+    // Casa (2026-12-15): hint 16 px alpha 0.42 -> 22 px alpha 0.78, always cut; sugDesloc below uses the real d.h.
+    TxtLinha d = txt_linha_corta(TXT_G22M, i18n("OK   Buscar de novo      Segure OK   Remover"), BU_TX, maxW);
+    txt_desenhar_alpha(d, BU_RES_X, y + BU_REC_H + 22.0f, 0.78f);
     // Where the suggestions start (relative to the top of the column, without the scrolling).
     sugDesloc = (y - dy) + BU_REC_H + 22.0f + d.h + BU_SECAO_GAP - BU_RES_Y; }
 }
@@ -2109,11 +2143,11 @@ static void desenhaResultados(Uint32 agora) {
           float px = BU_RES_X + c * passo - scrollX[r];
           if (px > BU_DIR + 30.0f || px + cw < BU_RES_X - passo) continue;
           if (passe == 0 || f > 0.01f) {
-            if (buTelefone()) buAlvoResultado((GfxRect){px, cy - 6.0f, cw, ch + 40.0f}, ponteiroResultado, r, c);
+            if (buTelefone()) buAlvoResultado((GfxRect){px, cy - 6.0f, cw, ch + 10.0f + BU_NOME_ALT}, ponteiroResultado, r, c);
             else {
               float ax = px < BU_RES_X - 30.0f ? BU_RES_X - 30.0f : px;
               float aw = (px + cw > BU_DIR + 30.0f ? BU_DIR + 30.0f : px + cw) - ax;
-              if (aw > 0.0f) ponteiro_alvo_faixa(ax, cy - 6.0f, aw, ch + 40.0f, BU_RES_Y - 20.0f,
+              if (aw > 0.0f) ponteiro_alvo_faixa(ax, cy - 6.0f, aw, ch + 10.0f + BU_NOME_ALT, BU_RES_Y - 20.0f,
                                                  BU_RES_Y + BU_RES_AREA_H + 20.0f, ponteiroResultado, NULL, r, c);
             }
           }
@@ -2152,9 +2186,14 @@ static void desenhaResultados(Uint32 agora) {
               gfx_cor(p, raio, NV_COR_ESQUELETO_R, NV_COR_ESQUELETO_G, NV_COR_ESQUELETO_B, 1.0f); }
           if (f > 0.01f) gfx_anel_fora(p, raio, BU_ANEL_FOLGA, BU_ANEL_ESP, 1, 1, 1, 0.95f * f);
           // Casa (2026-12-14): the title at 19 instead of 17, at a fixed place (see the zoom above).
-          { TxtLinha tn = txt_linha_corta(buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_META,
-                                         ci->titulo, BU_TX, cw);
-            txt_desenhar_alpha(tn, px, cy + ch + (1.0f - entra) * NV_ENTRA_DY + 10.0f, anim_mistura(0.72f, 1.0f, f)); }
+          // Casa (2026-12-15): a title wider than the poster wraps onto a second line (cut with "…" only there).
+          { TxtEstilo en = buTecladoNativo() ? TXT_ILHA_NOME : TXT_ILHA_META;
+            char l1[200], l2[200];
+            float ty = cy + ch + (1.0f - entra) * NV_ENTRA_DY + 10.0f, ta = anim_mistura(0.72f, 1.0f, f);
+            buTituloDuasLinhas(en, ci->titulo, cw, l1, sizeof l1, l2, sizeof l2);
+            TxtLinha tn = txt_linha_corta(en, l1, BU_TX, cw);
+            txt_desenhar_alpha(tn, px, ty, ta);
+            if (l2[0]) txt_desenhar_alpha(txt_linha_corta(en, l2, BU_TX, cw), px, ty + (float)tn.h - 2.0f, ta); }
           if (painel == 1 && focus_indice(&focoRes, r, c)) {
             itemFoco.indice = fil[r].itens[c];
             itemFoco.rect   = p;
@@ -2172,6 +2211,68 @@ static void desenhaResultados(Uint32 agora) {
   gfx_sem_recorte();
 }
 
+// Casa (2026-12-15): item 33, the dictation glow "in the Apple style" the owner asked for: while the search
+// listens, a band of coloured light breathes along the bottom of the screen with the voice (st_nivel, the
+// recogniser's RMS) and the words heard so far appear large above it. Fixed geometry: only heights and
+// alphas move, so nothing on the page shifts. On the weakest GPUs (minimum effects) the soft glows are
+// skipped by gfx and the thin light line alone carries the level.
+static void desenhaOndaVoz(Uint32 agora) {
+  static float ondaA, nivelS;
+  static Uint32 ant;
+  static const float COR[5][3] = {
+    { 0.24f, 0.52f, 1.00f }, { 0.62f, 0.36f, 1.00f }, { 1.00f, 0.36f, 0.62f },
+    { 1.00f, 0.62f, 0.26f }, { 0.20f, 0.84f, 0.90f } };
+  float dt = ant ? (float)(agora - ant) / 1000.0f : 0.016f;
+  // Only while the recogniser really listens: the permission dialog and the system voice screen have no level.
+  int ouve = st_dono() == ST_BUSCA && st_estado() == ST_OUVINDO;
+  ant = agora;
+  if (dt > 0.1f) dt = 0.1f;
+  ondaA = anim_mola(ondaA, ouve ? 1.0f : 0.0f, dt, ouve ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
+  { float alvo = ouve ? st_nivel() : 0.0f;
+    if (alvo < 0.0f) alvo = 0.0f;
+    if (alvo > 1.0f) alvo = 1.0f;
+    nivelS += (alvo - nivelS) * fminf(1.0f, dt * (alvo > nivelS ? 14.0f : 5.0f)); }
+  if (ondaA < 0.01f) return;
+  // Casa (2026-12-15): on the TV the large words landed over the result posters, half transparent, and read
+  // as a rendering glitch: dim the page while listening so the glow and the words sit on a calm background.
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 0, 0, 0, 0.62f * ondaA);
+  { const float t = (float)(agora % 600000u) / 1000.0f, base = NV_TELA_H;
+    const float lv = 0.18f + 0.82f * nivelS;
+    // Light effects (weaker GPUs): three glows instead of five, half the fill.
+    const int passo = gfx_efeitos_leves() ? 2 : 1;
+    for (int i = 0; i < 5; i += passo) {
+      float fase = t * (0.9f + 0.23f * i) + i * 1.7f;
+      // Casa (2026-12-15): the owner saw each colour as its own blob with a visible edge. Wider glows that
+      // overlap their neighbours by more than half, taller and fainter, so the colours melt into each other
+      // and the light fades out slowly instead of ending in a contour.
+      float w = NV_TELA_W * (0.52f + 0.08f * sinf(fase * 0.6f));
+      float cx = NV_TELA_W * (0.10f + 0.20f * i) + 60.0f * sinf(fase * 0.5f);
+      float h = 160.0f + 380.0f * lv * (0.55f + 0.45f * sinf(fase));
+      GfxRect g = { cx - w * 0.5f, base - h * 0.5f, w, h };
+      gfx_rect(g, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f, COR[i][0], COR[i][1], COR[i][2], 0.40f * ondaA);
+    }
+    // The bright core line at the very bottom, its thickness following the voice.
+    // Casa (2026-12-15): it was five solid segments, read on the TV as five separate bars. Now 64 thin slices
+    // whose colour is interpolated (smoothstep) around the palette, which drifts slowly sideways, and whose
+    // alpha fades out towards both screen edges: one continuous gradient line.
+    { const int FATIAS = 64;
+      const float lh = 3.0f + 5.0f * nivelS, fw = (float)NV_TELA_W / FATIAS, deriva = t * 0.08f;
+      for (int k = 0; k < FATIAS; k++) {
+        float u = (k + 0.5f) / FATIAS, p = fmodf(u * 4.0f + deriva * 5.0f, 5.0f);
+        int a = (int)p, b = (a + 1) % 5;
+        float f = p - a, borda = fminf(1.0f, fminf(u, 1.0f - u) * 6.0f);
+        f = f * f * (3.0f - 2.0f * f);
+        gfx_cor((GfxRect){ fw * k, base - lh, fw, lh }, 0.0f,
+                COR[a][0] + (COR[b][0] - COR[a][0]) * f, COR[a][1] + (COR[b][1] - COR[a][1]) * f,
+                COR[a][2] + (COR[b][2] - COR[a][2]) * f, 0.80f * ondaA * (0.35f + 0.65f * borda));
+      } }
+    // The words heard so far (the recogniser's partials land in the field), large and centred above the glow.
+    { const char *frase = nConsulta ? consulta : i18n("Ouvindo…");
+      TxtLinha l = txt_linha_corta(TXT_HEADLINE, frase, 255, 255, 255, 255, NV_TELA_W - 320.0f);
+      txt_desenhar_alpha(l, (NV_TELA_W - l.w) * 0.5f, base - 250.0f - l.h * 0.5f, (nConsulta ? 1.0f : 0.6f) * ondaA); }
+  }
+}
+
 static void busca_desenhar_(Uint32 agora) {
   buInterfaceAtualizar();
 #ifdef NV_TOUCH_UI
@@ -2185,6 +2286,7 @@ static void busca_desenhar_(Uint32 agora) {
   desenhaCampo(agora);
   desenhaTeclado();
   desenhaResultados(agora);
+  desenhaOndaVoz(agora);   // Casa (2026-12-15): item 33, above everything else of the page
 }
 
 void busca_evento(const SDL_Event *e) { TXT_INI(); busca_evento_(e); TXT_FIM(); }

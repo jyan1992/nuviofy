@@ -118,6 +118,9 @@ void ctx_abrir_cartaz(int indice, GfxRect r, const char *arte);
 void ctx_abrir_lista(const LstLista *l);
 // 1 ONCE when the person chose "Open list"; whoever opened it does the rest.
 int  ctx_pediu_lista(void);
+// Casa (2026-12-15): "Ver detalhes" or "Ver o trailer em tela cheia" chosen in the title's menu: the catalogue
+// index, once (-1 = nothing asked). `trailer` 1 = the page must start the trailer full screen.
+int  ctx_pediu_titulo(int *trailer);
 // 1 ONCE when the menu pinned/unpinned or turned on/off the Home, so that the
 // list grid rebuilds (the Pinned tab loses the list that left).
 int  ctx_lista_alterou(void);

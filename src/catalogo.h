@@ -531,6 +531,8 @@ int  cat_copiar_item(int indice, CatItem *saida);
 // does not have a synopsis yet. It touches nothing else. 1 = it wrote.
 int  cat_completar_sinopse(int indice, const char *imdb, const char *sinopse,
                            const char *titulo);
+// Casa (2026-12-15): swaps the synopsis only while it is still `antiga` (a plot in a language nobody asked for).
+int  cat_trocar_sinopse(int indice, const char *imdb, const char *antiga, const char *sinopse);
 // Logo, ano, nota e elenco primarios, apenas onde faltam; revalida id+tipo.
 int  cat_completar_basico(int indice, const CatItem *item);
 // Localized text of `indice` (title, synopsis, logo, background), if it is still

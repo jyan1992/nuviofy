@@ -743,7 +743,12 @@ int xtream_conta_parse(const char *json, XtreamConta *c) {
 static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
   XtreamConta c;
   int st = 0, classe;
+  rede_limpar_erro();   // an early return in chamarSt must not show an older request's error
   char *corpo = chamarSt("", XT_PRAZO_S, &st, sessao);
+  // Casa (2026-12-15): a Reddit user saw only "HTTP 0" for his panel; the transport error (DNS, refused, timeout,
+  // TLS) is read right away, on this thread, before any other request overwrites it.
+  const char *errTxt = rede_ultimo_erro();
+  int curlErr = !st && errTxt && !strncmp(errTxt, "curl ", 5) ? atoi(errTxt + 5) : 0;
   if (!nv_perfil_sessao_atual(sessao)) {
     free(corpo); if (out) memset(out, 0, sizeof *out); return 0;
   }
@@ -753,6 +758,7 @@ static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
     c.conexoes = c.maxConexoes = -1;
   }
   c.http = st;
+  c.curl = curlErr;
   // One line, with nothing about the person: it is the first thing to look at in a
   // "does not play" log (expired account, full screens, .ts only).
   if (c.valido)
@@ -762,7 +768,7 @@ static int contaLerSessao(XtreamConta *out, NvPerfilSessao sessao) {
            c.formatosDeclarados && c.temM3u8 && c.temTs ? "," : "",
            c.formatosDeclarados && c.temTs ? "ts" : "");
   else
-    printf("[xtream] conta: HTTP %d, %s sem user_info\n", st, nomeClasse(classe));
+    printf("[xtream] conta: HTTP %d (curl %d), %s sem user_info\n", st, curlErr, nomeClasse(classe));
   fflush(stdout);
   free(corpo);
   pthread_mutex_lock(&trava);
@@ -803,7 +809,7 @@ int xtream_conta_aviso(const XtreamConta *c, long long agora) {
 }
 
 // --- stream format (#158) -----------------------------------------------------------
-// .m3u8 FIRST, .ts AFTER, and the channel's source list carries both: the channel
+// .ts FIRST, .m3u8 AFTER (Casa 2026-12-15, was the reverse), and the channel's source list carries both: the channel
 // watchdog (app.c) already jumps to the next source when one does not open. What the
 // server declares in allowed_output_formats rules: a format it does not declare is
 // not tried, unless it declares neither of the two (an old panel, or only "rtmp"), and
@@ -826,8 +832,12 @@ int xtream_formatos(const char *ext[2]) {
   { int pref = ajustes_livetv_formato();
     if (pref == 1) { ext[n++] = "m3u8"; if (t) ext[n++] = "ts"; return n; }
     if (pref == 2) { ext[n++] = "ts"; if (m) ext[n++] = "m3u8"; return n; } }
-  if (formatoOk == 1 && t) { ext[n++] = "ts"; if (m) ext[n++] = "m3u8"; }
-  else { if (m) ext[n++] = "m3u8"; if (t) ext[n++] = "ts"; }
+  // Casa (2026-12-15): Automatic now tries .ts FIRST, like TiviMate and the other IPTV players: a raw TS stream starts
+  // as soon as the first keyframe arrives, while HLS waits for the server's first playlist (on Dispatcharr ~1.2-1.4 s of
+  // the 1.4-1.6 s channel switch). The .m3u8 stays as the second source, so a panel without .ts still plays (the channel
+  // watchdog moves on), and once the .m3u8 is the one that played it goes first for the rest of the session.
+  if (formatoOk == 0 && m) { ext[n++] = "m3u8"; if (t) ext[n++] = "ts"; }
+  else { if (t) ext[n++] = "ts"; if (m) ext[n++] = "m3u8"; }
   return n;
 }
 

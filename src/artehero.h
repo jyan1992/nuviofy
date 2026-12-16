@@ -70,6 +70,13 @@ const char *artehero_url_card(const CatItem *item);
 // FLAT background from metahub by IMDb id, or NULL (no tt, or already failed). For the flat card that received a PORTRAIT art from the addon (home.c).
 const char *artehero_url_metahub_fundo(const CatItem *item);
 const char *artehero_url_metahub_poster(const CatItem *item);
+// Casa (2026-12-15): the localized cache of discovery (desc_loc_arte), set by main.c. Behind a pointer so the tests that
+// build the art and the home without discovery stay as they are. Without it, artehero_loc answers 0 (unknown).
+typedef int (*ArteHeroLocFn)(const CatItem *c, char *poster, size_t np, char *titulo,
+                             size_t nt, int *semLogo);
+void artehero_definir_loc(ArteHeroLocFn f);
+int artehero_loc(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,
+                 int *semLogo);
 // The real portrait poster when `p` (aspect `aspecto`, 0 = unknown) is a wide image in a portrait card; otherwise `p`.
 const char *artehero_poster_vertical(const CatItem *item, const char *p, float aspecto);
 

@@ -75,6 +75,8 @@ int reacao_episodio_abrir(const CatItem *ci, int temporada, int episodio);
 void reacao_player_episodio(int temporada, int episodio);
 void reacao_nota_definir(const char *imdb, int nota);
 int  reacao_nota_para_reacao(int nota);   // >=7 gostei, 4-6 mais ou menos, 1-3 nao
+// Casa (2026-12-14): per frame; imports the ratings of the linked Simkl account (see reacao.c). No network on the caller.
+void reacao_simkl_passo(unsigned agoraMs);
 
 // --- player -----------------------------------------------------------------------
 // Per frame, with the real title (not the channel). Opens the card at the right moment.
@@ -96,6 +98,13 @@ int  reacao_detalhe_pendente(const CatItem *ci);
 int  reacao_detalhe_abrir(const CatItem *ci);
 // The discreet line, in the bottom right corner. `a` = alpha of the page.
 void reacao_detalhe_dica(const CatItem *ci, float a);
+// Casa (2026-12-15): item 50, the big card opened straight on the half-star row for the WHOLE title (film or series),
+// reached from the "Rate with stars" slot of the thumbs chooser and from the "..." island. 1 = opened.
+int  reacao_detalhe_estrelas(const CatItem *ci);
+// Casa (2026-12-15): item 50, the Netflix-style thumbs chooser of the title page (detail.c). `id` = the title's IMDb id
+// (a series is rated as a whole) or "tt...:S:E" for one episode; `nota` 3 / 7 / 10, or 0 to take the rating back
+// (locally and on Trakt/Simkl). Same storage and same upload as the card (reacao_nota_definir).
+void reacao_polegar(const char *id, const char *tipo, const char *titulo, int nota);
 
 // --- Friends tab: "Ja assisti" on a received recommendation -----------------------
 // The SAME card, modal and without a count, centered on `cx` (the middle of the panel;

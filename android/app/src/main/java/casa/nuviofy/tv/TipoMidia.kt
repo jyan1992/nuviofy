@@ -37,7 +37,7 @@ internal object TipoMidia {
         else if (u.contains(".mpd")) MimeTypes.APPLICATION_MPD else null
     }
 
-    /** HLS/DASH type of this link, or null for an ordinary file (or not known yet). */
+    /** HLS/DASH type of this link (or MPEG-TS learned from its bytes), or null for an ordinary file (or not known yet). */
     @Synchronized fun de(url: String): String? = tipos[url] ?: pelaUrl(url)
     @Synchronized fun querNavegador(url: String): Boolean = navegadores[url] == true
     @Synchronized fun lembrar(url: String, r: Resultado) {
@@ -51,6 +51,12 @@ internal object TipoMidia {
         val texto = String(bytes, Charsets.UTF_8).trimStart('﻿', ' ', '\t', '\r', '\n').lowercase()
         if (texto.startsWith("#extm3u")) return MimeTypes.APPLICATION_M3U8
         if (texto.startsWith("<") && Regex("<([a-z0-9]+:)?mpd[\\s>]").containsMatchIn(texto)) return MimeTypes.APPLICATION_MPD
+        // Casa (2026-12-15): an MPEG-TS stream behind an address that says HLS (".m3u8", or a server that labels it
+        // mpegurl). The HLS reader fails it with "container malformed" (3001, the "vaplayer" source of PenguPlay in a
+        // Reddit log); as plain TS it plays. The mark is the 0x47 sync byte every 188 bytes. NuvioPlusIPTV falls back
+        // to TS on the same error.
+        if (bytes.isNotEmpty() && bytes[0] == 0x47.toByte() && (bytes.size <= 188 || bytes[188] == 0x47.toByte()))
+            return MimeTypes.VIDEO_MP2T
         if (bytes.isNotEmpty()) return null
         return when (tipo?.substringBefore(';')?.trim()?.lowercase()) {
             "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl" -> MimeTypes.APPLICATION_M3U8
@@ -58,6 +64,9 @@ internal object TipoMidia {
             else -> null
         }
     }
+
+    /** HLS or DASH: the player reads it as a playlist, not as one progressive file. */
+    fun adaptativo(url: String): Boolean = de(url).let { it == MimeTypes.APPLICATION_M3U8 || it == MimeTypes.APPLICATION_MPD }
 
     fun ficheiro(url: String): Boolean = Regex("\\.(mkv|mp4|m4v|avi|mov|webm|wmv|m2ts)$", RegexOption.IGNORE_CASE)
         .containsMatchIn(url.substringBefore('#').substringBefore('?'))

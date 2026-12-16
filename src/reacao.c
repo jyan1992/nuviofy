@@ -133,7 +133,14 @@ static void salvarNota(const char *id, int nota) {
   int i;
   Nota *n = achaNota(id);
   if (!n) {
-    if (nNotas >= RX_MAX) { memmove(notas, notas + 1, sizeof notas[0] * (size_t)(RX_MAX - 1)); nNotas--; }
+    // Casa (2026-12-14): the OLDEST rating by date goes, not whichever sits first in the array: with Simkl imports the
+    // array order no longer follows the date, and a plain "drop the first" could discard a recent local rating.
+    if (nNotas >= RX_MAX) {
+      int velho = 0, j;
+      for (j = 1; j < nNotas; j++) if (notas[j].quando < notas[velho].quando) velho = j;
+      memmove(notas + velho, notas + velho + 1, sizeof notas[0] * (size_t)(nNotas - velho - 1));
+      nNotas--;
+    }
     n = &notas[nNotas++];
     memset(n, 0, sizeof *n);
     snprintf(n->id, sizeof n->id, "%s", id);
@@ -143,6 +150,76 @@ static void salvarNota(const char *id, int nota) {
   for (i = 0; i < nNotas && k < sizeof buf; i++)
     k += (size_t)snprintf(buf + k, sizeof buf - k, "%s\t%d\t%lld\t%u\n", notas[i].id, notas[i].nota, notas[i].quando, notas[i].tags);
   dados_gravar(arquivoNotas(), buf);
+}
+
+// Casa (2026-12-14): RATINGS COMING IN FROM SIMKL.
+// Merge rule (main thread only, so `notas` needs no lock):
+//  - a title with no local rating takes the Simkl one (same 1-10 scale, nothing converted);
+//  - a title with a local rating keeps it, unless the Simkl one is more than 2 minutes NEWER (rated again on the
+//    Simkl site) and different: then the newer one wins. The margin absorbs the clock skew of our own upload.
+//  - cap: the array holds RX_MAX (400). Imports never evict a local rating: they fill the free slots, newest
+//    first, and always leave RX_RESERVA free for ratings given on this TV (salvarNota evicts the OLDEST when full).
+//    What does not fit is counted in the log line, not lost silently.
+//  - NO ECHO: this writes only the local file; it never calls simkl_avaliar, trakt_avaliar, atividade or
+//    recresp, so an imported rating is not sent anywhere.
+#define RX_RESERVA 20
+#define NOTAS_REPETIR_MS (6u * 3600u * 1000u)
+static void gravarNotas(void) {
+  static char buf[RX_MAX * 64 + 32];
+  size_t k = 0;
+  int i;
+  for (i = 0; i < nNotas && k < sizeof buf; i++)
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "%s\t%d\t%lld\t%u\n", notas[i].id, notas[i].nota, notas[i].quando, notas[i].tags);
+  dados_gravar(arquivoNotas(), buf);
+}
+
+static void mesclarNotasSimkl(const SimklNota *src, int n) {
+  int i, novas = 0, atualizadas = 0, semEspaco = 0;
+  carregarNotas();
+  for (i = 0; i < n; i++) {
+    Nota *x = achaNota(src[i].imdb);
+    if (x) {
+      if (x->nota != src[i].nota && src[i].quandoS > x->quando + 120) {
+        x->nota = src[i].nota; x->quando = src[i].quandoS; atualizadas++;
+      }
+      continue;
+    }
+    if (nNotas >= RX_MAX - RX_RESERVA) { semEspaco++; continue; }
+    memset(&notas[nNotas], 0, sizeof notas[nNotas]);
+    snprintf(notas[nNotas].id, sizeof notas[nNotas].id, "%s", src[i].imdb);
+    notas[nNotas].nota = src[i].nota;
+    notas[nNotas].quando = src[i].quandoS;
+    nNotas++; novas++;
+  }
+  if (novas || atualizadas) gravarNotas();
+  printf("[simkl] notas importadas: %d (atualizadas %d, sem espaco %d)\n", novas, atualizadas, semEspaco);
+  fflush(stdout);
+}
+
+// Per frame from the main loop. Cheap: no network here (the thread is in simkl.c).
+// WHEN: right after Simkl is linked or the profile changes, then every 6 h while the app stays open.
+void reacao_simkl_passo(unsigned agoraMs) {
+  static int perfilVisto = -999, ligado, pedindo;
+  static unsigned proximoMs, inicioMs;
+  static SimklNota lote[SIMKL_NOTAS_MAX];
+  if (!simkl_ativo()) { ligado = 0; pedindo = 0; return; }
+  // Casa (2026-12-14): on a profile change wait a few seconds before asking, so the previous profile's batch
+  // has been dropped (simkl_esquecer) and can never land in the new profile's file.
+  if (perfilVisto != perfis_ativo()) {
+    perfilVisto = perfis_ativo(); ligado = 1; pedindo = 0; proximoMs = agoraMs + 3000u;
+    return;
+  }
+  if (!ligado) { ligado = 1; proximoMs = agoraMs; }
+  if (!pedindo && (int)(agoraMs - proximoMs) >= 0) {
+    pedindo = simkl_notas_pedir();
+    inicioMs = agoraMs;
+    proximoMs = agoraMs + (pedindo ? NOTAS_REPETIR_MS : 5000u);
+  }
+  if (pedindo) {
+    int n = simkl_notas_pegar(lote, SIMKL_NOTAS_MAX);
+    if (n >= 0) { mesclarNotasSimkl(lote, n); pedindo = 0; }
+    else if ((unsigned)(agoraMs - inicioMs) > 120000u) { pedindo = 0; proximoMs = agoraMs + 60000u; }   // read failed or was dropped
+  }
 }
 
 int reacao_nota_para_reacao(int nota) {
@@ -380,6 +457,10 @@ static const int TAG_ORDEM[] = {12, 13, 14, 2, 1, 4, 0, 3, 5, 6, 7, 8, 9, 10, 11
 // the SAME grid: the visible page is always the focus's.
 #define TAG_PAGINA 6
 #define TAG_COLS   3
+// Casa (2026-12-15): page currently shown by the tag grid. It follows the focus while it is on a chip and is
+// KEPT when the focus moves to "Salvar avaliação" (it used to snap back to page 0). tagPagMs stamps the last change for the fade.
+static int tagPagina = 0;
+static Uint32 tagPagMs = 0;
 int reacao_tag_foco(void) { return c.aberto ? c.tagFoco : -1; }
 static struct { char id[40], tipo[8]; int nota, estado; unsigned tags; uint64_t sessao; } anterior;
 
@@ -948,22 +1029,35 @@ static void ilhaNotaDesenhar(float baseY, float a) {
     textoNota(TXT_ILHA_ITEM, "O que ficou com você?", tx, ty + 22, a, 232);
     textoNota(TXT_ILHA_NUM, "Opcional", tx + 263, ty + 25, a, 157);
     // Six chips per page; every legacy bit remains reachable and unchanged.
-    int first = c.tagFoco < TAG_N ? c.tagFoco / TAG_PAGINA * TAG_PAGINA : 0;
+    // Casa (2026-12-15): keep the page when the focus is on Save; fade the chips in briefly on a page change.
+    if (c.anim < 0.01f) tagPagina = 0;
+    if (c.tagFoco < TAG_N && c.tagFoco / TAG_PAGINA != tagPagina) { tagPagina = c.tagFoco / TAG_PAGINA; tagPagMs = ultimoAgora; }
+    int first = tagPagina * TAG_PAGINA;
+    float pagFade = anim_clamp((float)(ultimoAgora - tagPagMs) / 160.0f, 0.0f, 1.0f);
+    float chipA = a * (0.35f + 0.65f * pagFade);
+    // Fixed column width: always 2 rows of 3, long labels are truncated (they used to wrap to a third row).
+    float colW = (642.0f - (TAG_COLS - 1) * 10.0f) / (float)TAG_COLS;
+    { int np = (TAG_N + TAG_PAGINA - 1) / TAG_PAGINA;
+      float dx = tx + 642.0f - np * 22.0f + 6.0f, dy = ty + 22.0f + 8.0f;
+      for (int pg = 0; pg < np; pg++) {
+        float on = pg == tagPagina ? 1.0f : 0.0f;
+        gfx_cor((GfxRect){dx + pg * 22.0f, dy, 10.0f, 10.0f}, .5f, on ? ar : 1.0f, on ? ag : 1.0f, on ? ab : 1.0f, (on ? 1.0f : 0.28f) * a);
+      } }
     float bx = tx, by = ty + 62;
     for (int i = first; i < TAG_N && i < first + TAG_PAGINA; i++) {
       int bit = TAG_ORDEM[i], selected = (c.tags & (1u << bit)) != 0;
       float f = salvo && c.tagFoco == i ? 1 : 0;
       int ink = f ? 33 : selected ? 230 : 207;
-      TxtLinha l = txt_linha(TXT_G18R, TAGS[bit], ink, ink, ink, 255);
-      float cw = l.w + 34 + (selected ? 23 : 0);
-      if (i > first && ((i - first) % TAG_COLS == 0 || bx + cw > tx + 642)) { bx = tx; by += 54; }
+      float cw = colW, lim = cw - 34 - (selected ? 23 : 0);
+      TxtLinha l = txt_linha_corta(TXT_G18R, TAGS[bit], ink, ink, ink, 255, lim);
+      bx = tx + ((i - first) % TAG_COLS) * (colW + 10.0f);
+      by = ty + 62 + ((i - first) / TAG_COLS) * 54.0f;
       gfx_cor((GfxRect){bx, by, cw, 44}, .5f, selected || f ? ar : .953f,
               selected || f ? ag : .949f, selected || f ? ab : .937f,
-              (f ? 1 : selected ? .16f : .08f) * a);
-      if (selected) gfx_icone((GfxRect){bx + 17, by + 13, 17, 17}, "aj_check", ar, ag, ab, a);
-      txt_desenhar_alpha(l, bx + 17 + (selected ? 23 : 0), by + (44 - l.h) * .5f, a);
+              (f ? 1 : selected ? .16f : .08f) * chipA);
+      if (selected) gfx_icone((GfxRect){bx + 17, by + 13, 17, 17}, "aj_check", ar, ag, ab, chipA);
+      txt_desenhar_alpha(l, bx + 17 + (selected ? 23 : 0), by + (44 - l.h) * .5f, chipA);
       if (c.aberto && a > .99f && a < 1.01f) ponteiro_alvo(bx, by, cw, 44, ponteiroTag, NULL, i, 0);
-      bx += cw + 10;
     }
     ty += 160;
   } else if (c.estrelas) {
@@ -974,8 +1068,9 @@ static void ilhaNotaDesenhar(float baseY, float a) {
   }
   if (!salvo || ep) textoNota(TXT_ILHA_NUM, "Sua opinião ajuda a escolher a próxima sessão.", tx, ty + 20, a, 178);
   else textoNota(TXT_ILHA_NUM, "Sua nota, junto das outras opiniões.", tx, ty + 15, a, 178);
-  if (trakt_ativo() || simkl_ativo()) {
-    const char *service = trakt_ativo() ? simkl_ativo() ? "Trakt · Simkl" : "Trakt" : "Simkl";
+  // Casa (2026-12-15): an EPISODE rating only goes to Trakt (simkl_avaliar drops ids with ':'), so name Simkl only for titles.
+  if (ep ? trakt_ativo() : (trakt_ativo() || simkl_ativo())) {
+    const char *service = trakt_ativo() ? (simkl_ativo() && !ep) ? "Trakt · Simkl" : "Trakt" : "Simkl";
     TxtLinha sv = txt_linha(TXT_ILHA_HORA, service, 178, 174, 170, 255);
     txt_desenhar_alpha(sv, tx + 642 - sv.w, ty + 20, a);
   }
@@ -1119,6 +1214,37 @@ int reacao_detalhe_abrir(const CatItem *ci) {
   return 1;
 }
 
+// Casa (2026-12-15): item 50, the card for the whole title, already on the stars (the thumbs chooser covers the three
+// quick answers; whoever asks for "Rate with stars" wants the half-star row). With no rating yet it starts at 7 ("I like
+// this"), the same middle the chooser uses, and nothing is saved until OK.
+int reacao_detalhe_estrelas(const CatItem *ci) {
+  if (!reacao_detalhe_abrir(ci)) return 0;
+  c.estrelas = 1;
+  if (!c.nota) c.nota = 7;
+  c.notaA = c.nota; c.varredura = 0;
+  return 1;
+}
+
+// Casa (2026-12-15): item 50, see reacao.h. An episode keeps the episode path of reacao_nota_definir (local + Trakt only:
+// Simkl has no episode ratings); a title goes through responder, so the reaction state, the activity event and the
+// Trakt/Simkl upload are the card's. 0 removes: the local note is cleared and both services get the "remove" request.
+void reacao_polegar(const char *id, const char *tipo, const char *titulo, int nota) {
+  if (!id || strncmp(id, "tt", 2)) return;
+  if (strchr(id, ':')) {
+    if (nota > 0) { reacao_nota_definir(id, nota); return; }
+    if (reacao_nota(id) > 0) salvarNota(id, 0);
+    if (trakt_ativo()) trakt_avaliar(id, "series", 0);
+    printf("[reacao] %s -> nota removida\n", id);
+    fflush(stdout);
+    return;
+  }
+  linhaCom(id, tipo, titulo);   // type and name for Trakt/Simkl and the activity line, even with no card open
+  if (nota > 0) { reacao_nota_definir(id, nota); return; }
+  reacao_esquecer(id, tipo && !strcmp(tipo, "series") ? "series" : "movie", 1);
+  printf("[reacao] %s -> nota removida\n", id);
+  fflush(stdout);
+}
+
 int reacao_episodio_abrir(const CatItem *ci, int t, int e) {
   if (!ci || strncmp(ci->imdb, "tt", 2) || t < 0 || e <= 0) return 0;
   char id[40]; snprintf(id, sizeof id, "%s:%d:%d", ci->imdb, t, e);
@@ -1148,42 +1274,70 @@ void reacao_detalhe_dica(const CatItem *ci, float a) {
   }
   if (c.modoDetalhe && !c.aberto && !c.modoPainel) c.anim = 0.0f;
   if (a < 0.01f) return;
-  // Keep the saved half-star value visible on the title page.
-  if (ci && ci->imdb[0] && reacao_nota(ci->imdb) > 0) {
-    int n = reacao_nota(ci->imdb);
-    char tx[160];
-    snprintf(tx, sizeof tx, "%s · %d.%d", i18n("Sua nota"), n / 2, (n % 2) * 5);
-    plrui_decimal(tx);
-    l = txt_linha(TXT_G18M, tx, 243, 242, 239, 255);
-    w = 24.0f + 10.0f + (float)l.w;
+  // Casa (2026-12-15): item 37, the rating "in the Netflix style" (owner, 15/12): the corner reminder is a pill
+  // with the three reactions, thumbs down, thumbs up and heart, that bounce one after the other every few
+  // seconds, so the page says "UP rates this" with the familiar marks instead of a grey line. Once rated, the
+  // pill carries the mark of the saved note (3 = not for me, 7 = liked, 9 = loved, the card's buttons; any
+  // star note falls in the nearest one) with a short pop when it changes. Fixed size: only the icons scale
+  // inside their own cells, nothing moves the text.
+  {
+    static const char *const MARCA[3] = { "pl_thumbs-down", "pl_thumbs-up", "aj_heart" };
+    static int notaAnt = -1;
+    static Uint32 popEm;
+    static char imdbAnt[24];
+    const Uint32 agora = SDL_GetTicks();
+    const float cel = 34.0f, ic = 24.0f;
+    float ar, ag, ab;
+    int n = ci && ci->imdb[0] ? reacao_nota(ci->imdb) : 0;
+    if (!ci || strncmp(ci->imdb, "tt", 2)) return;
+    ajustes_acento(&ar, &ag, &ab);
+    // Casa (2026-12-15): the pop belongs to one title; moving to another title only re-arms it.
+    if (strcmp(imdbAnt, ci->imdb)) { snprintf(imdbAnt, sizeof imdbAnt, "%s", ci->imdb); notaAnt = -1; popEm = 0; }
+    if (n != notaAnt) { if (notaAnt >= 0 && n > 0) popEm = agora; notaAnt = n; }
+    if (ajustes_animacoes_reduzidas_usuario()) popEm = 0;
+    if (n > 0) {
+      char tx[160];
+      const int m = n >= 9 ? 2 : n >= 6 ? 1 : 0;
+      float k = popEm && agora - popEm < 420u ? (float)(agora - popEm) / 420.0f : 1.0f;
+      float esc = 1.0f + 0.35f * sinf(k * 3.14159f);
+      snprintf(tx, sizeof tx, "%s · %d.%d", i18n("Sua nota"), n / 2, (n % 2) * 5);
+      plrui_decimal(tx);
+      l = txt_linha(TXT_G18M, tx, 243, 242, 239, 255);
+      w = cel + 10.0f + (float)l.w;
+      x = NV_TELA_W - RX_MARGEM - w;
+      y = NV_TELA_H - 48.0f - (float)l.h;
+      gfx_cor((GfxRect){ x - 18.0f, y - 10.0f, w + 36.0f, (float)l.h + 20.0f }, 0.5f, .094f, .098f, .11f, .96f * a);
+      { float d = ic * esc, cx = x + cel * 0.5f, cy = y + (float)l.h * 0.5f;
+        gfx_icone((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, MARCA[m], ar, ag, ab, a * .95f); }
+      txt_desenhar_alpha(l, x + cel + 10.0f, y, a * 0.9f);
+      return;
+    }
+    {
+      // Casa (07/12/2026): the icon already draws the arrow; drop the one in the text.
+      const char *t = i18n("↑ nota em estrelas");
+      if (!strncmp(t, "↑", strlen("↑"))) t += strlen("↑");
+      while (*t == ' ') t++;
+      snprintf(perg, sizeof perg, "%s", t);
+    }
+    l = txt_linha_corta(TXT_G18M, perg, 176, 180, 190, 255, 520.0f);
+    w = 24.0f + 12.0f + 3.0f * cel + 14.0f + (float)l.w;
     x = NV_TELA_W - RX_MARGEM - w;
     y = NV_TELA_H - 48.0f - (float)l.h;
-    gfx_cor((GfxRect){ x - 18.0f, y - 10.0f, w + 36.0f, (float)l.h + 20.0f }, 0.5f,
-            .094f, .098f, .11f, .96f * a);
-    float ar, ag, ab;
-    ajustes_acento(&ar, &ag, &ab);
-    gfx_icone((GfxRect){ x, y + ((float)l.h - 24.0f) * 0.5f, 24.0f, 24.0f }, "pl_star-f", ar, ag, ab, a * .95f);
-    txt_desenhar_alpha(l, x + 34.0f, y, a * 0.9f);
-    return;
+    gfx_cor((GfxRect){ x - 18.0f, y - 10.0f, w + 36.0f, (float)l.h + 20.0f }, 0.5f, .094f, .098f, .11f, .96f * a);
+    gfx_icone((GfxRect){x, y + (l.h - 24) * .5f, 24, 24}, "aj_arrow-up", .78f, .80f, .83f, a);
+    // The wave: every 3.2 s each mark rises in turn (160 ms apart), a soft bump of 30 %.
+    { const float fase = ajustes_animacoes_reduzidas_usuario() ? 3199.0f : (float)(agora % 3200u);
+      for (int i = 0; i < 3; i++) {
+        float u = (fase - 160.0f * i) / 360.0f, esc = 1.0f, cy = y + (float)l.h * 0.5f;
+        float cx = x + 36.0f + cel * (i + 0.5f), d;
+        if (u > 0.0f && u < 1.0f) esc = 1.0f + 0.30f * sinf(u * 3.14159f);
+        d = ic * esc;
+        gfx_icone((GfxRect){ cx - d * 0.5f, cy - d * 0.5f - 3.0f * (esc - 1.0f) / 0.30f, d, d }, MARCA[i],
+                  i == 2 ? ar : .86f, i == 2 ? ag : .87f, i == 2 ? ab : .89f, a * (0.80f + 0.2f * (esc - 1.0f) / 0.30f));
+      }
+    }
+    txt_desenhar_alpha(l, x + 36.0f + 3.0f * cel + 14.0f, y, a * .85f);
   }
-  if (!ci || strncmp(ci->imdb, "tt", 2)) return;
-  {
-    // Casa (07/12/2026): the icon already draws the arrow; drop the one in the text.
-    const char *t = i18n("↑ nota em estrelas");
-    if (!strncmp(t, "↑", strlen("↑"))) t += strlen("↑");
-    while (*t == ' ') t++;
-    snprintf(perg, sizeof perg, "%s", t);
-  }
-  // DISCREET: small grey text, without a focus box - it is not a button, it is a
-  // reminder that UP opens the question.
-  l = txt_linha_corta(TXT_G18M, perg, 176, 180, 190, 255, 620.0f);
-  w = 24.0f + 12.0f + (float)l.w;
-  x = NV_TELA_W - RX_MARGEM - w;
-  y = NV_TELA_H - 48.0f - (float)l.h;
-  gfx_cor((GfxRect){ x - 18.0f, y - 10.0f, w + 36.0f, (float)l.h + 20.0f }, 0.5f,
-          .094f, .098f, .11f, .96f * a);
-  gfx_icone((GfxRect){x, y + (l.h - 24) * .5f, 24, 24}, "aj_arrow-up", .78f, .80f, .83f, a);
-  txt_desenhar_alpha(l, x + 36.0f, y, a * .85f);
 }
 
 void reacao_teste_abrir(const char *imdb, const char *titulo, const char *midia,

@@ -22,7 +22,9 @@
 #include "gfx.h"
 
 // FIXED order of the lines (the order of use: the trailer is what is searched for most).
-enum { DMAIS_TRAILER = 0, DMAIS_EXPLORAR, DMAIS_ARTE, DMAIS_RECOMENDAR, DMAIS_SINOPSE, DMAIS_N };
+// Casa (2026-12-15): item 50, DMAIS_ESTRELAS = the big half-star rating card, which no longer opens from the thumbs button
+// (that one opens the Netflix-style chooser). Added last so the stored DMAIS_* values of the other lines do not move.
+enum { DMAIS_TRAILER = 0, DMAIS_EXPLORAR, DMAIS_ARTE, DMAIS_RECOMENDAR, DMAIS_SINOPSE, DMAIS_ESTRELAS, DMAIS_N };
 
 // Opens with the actions that exist for this title (`disp[i]` != 0), focus on the
 // first. If none is available, it does not open.

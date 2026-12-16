@@ -55,6 +55,7 @@ unsigned long long simklauth_credencial_copiar(char *dst, size_t tam) {
   if (dst && tam) snprintf(dst, tam, "%s", tokenAtual);
   return credGeracao;
 }
+int simklauth_renovar_apos_401(unsigned long long cred) { (void)cred; return 0; }   // Casa (2026-12-15): stub, the module calls it on a 401
 const char *nuvem_simkl_cliente(void) { return "cid-teste"; }
 const char *nuvem_simkl_app(void) { return "nuvio"; }
 void nuvem_url_escapar(const char *v, char *dst, unsigned tam) { snprintf(dst, tam, "%s", v); }
@@ -305,6 +306,8 @@ static void leitores(void) {
   n = simkl_ler_assistindo(WATCHING_ANIME, v, 12);
   assert(n == 2 && !strcmp(v[0].imdb, "tt22248376:3:4") && !strcmp(v[0].tipo, "series"));
   assert(!strcmp(v[0].titulo, "Frieren"));
+  // Casa (2026-12-14): an entry that says it is not being watched stays out, whatever route brought it.
+  assert(simkl_ler_assistindo("{\"shows\":[{\"status\":\"plantowatch\",\"next_to_watch\":\"S01E01\",\"show\":{\"ids\":{\"imdb\":\"tt1\"}}}]}", v, 12) == 0);
   assert(simkl_ler_assistindo("null", v, 12) == 0);
   assert(simkl_ler_assistindo("{}", v, 12) == 0);
   OK("watching: next_to_watch \"S02E03\" vira o episodio seguinte com 0%; anime entra");
@@ -508,6 +511,37 @@ static void perfilStats(void) {
   OK("perfil: identidade e estatisticas mensais saem do Simkl; outro mes fica fora");
 }
 
+// Casa (2026-12-15): issue #8, the watched history coming in from /sync/all-items.
+typedef struct { int n; char ids[8][24]; int t[8], e[8]; long long ms[8]; } VistosLidos;
+static void vistoLido(void *u, const char *imdb, int t, int e, long long ms) {
+  VistosLidos *v = u;
+  if (v->n >= 8) { v->n++; return; }
+  snprintf(v->ids[v->n], sizeof v->ids[0], "%s", imdb);
+  v->t[v->n] = t; v->e[v->n] = e; v->ms[v->n] = ms; v->n++;
+}
+static void testarVistos(void) {
+  VistosLidos v;
+  memset(&v, 0, sizeof v);
+  assert(simkl_ler_vistos("{\"movies\":[{\"last_watched_at\":\"2026-11-02T20:00:00Z\",\"status\":\"completed\","
+                          "\"movie\":{\"title\":\"Mud\",\"ids\":{\"simkl\":1,\"imdb\":\"tt1935179\"}}},"
+                          "{\"status\":\"plantowatch\",\"movie\":{\"ids\":{\"imdb\":\"tt0000001\"}}},"
+                          "{\"status\":\"completed\",\"movie\":{\"ids\":{\"simkl\":9}}}]}", 1, vistoLido, &v) == 3);
+  assert(v.n == 1 && !strcmp(v.ids[0], "tt1935179") && !v.t[0] && !v.e[0] && v.ms[0] > 0);
+  memset(&v, 0, sizeof v);
+  assert(simkl_ler_vistos("{\"shows\":[{\"status\":\"watching\",\"show\":{\"title\":\"X\",\"ids\":{\"imdb\":\"tt17491088\"}},"
+                          "\"seasons\":[{\"number\":1,\"episodes\":[{\"number\":1,\"watched_at\":\"2026-11-01T10:00:00Z\"},{\"number\":2}]},"
+                          "{\"number\":2,\"episodes\":[{\"number\":3}]}]},"
+                          "{\"status\":\"plantowatch\",\"show\":{\"ids\":{\"imdb\":\"tt0903747\"}}}]}", 0, vistoLido, &v) == 2);
+  assert(v.n == 3 && v.t[0] == 1 && v.e[0] == 1 && v.ms[0] > 0 && v.e[1] == 2 && !v.ms[1] && v.t[2] == 2 && v.e[2] == 3);
+  memset(&v, 0, sizeof v);
+  assert(simkl_ler_vistos("{}", 1, vistoLido, &v) == 0 && simkl_ler_vistos("[]", 0, vistoLido, &v) == 0);
+  assert(simkl_ler_vistos("<html>erro</html>", 1, vistoLido, &v) < 0);
+  assert(simkl_ler_vistos("{\"error\":\"user_token_failed\"}", 1, vistoLido, &v) < 0);
+  assert(simkl_ler_vistos("{\"movies\":[{\"movie\":", 1, vistoLido, &v) < 0);
+  assert(simkl_ler_vistos(NULL, 0, vistoLido, &v) < 0 && v.n == 0);
+  OK("historico visto: filmes completed e episodios das series, corpo vazio e corpo invalido");
+}
+
 int main(int argc, char **argv) {
   (void)argv;
   if (argc > 1) {
@@ -545,6 +579,7 @@ int main(int argc, char **argv) {
   unlink(caminho);
   assert(!vazou);
   OK("o token nunca aparece no stdout do modulo");
+  testarVistos();
   printf("simkl_cw: tudo ok\n");
   return 0;
 }

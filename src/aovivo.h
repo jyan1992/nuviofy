@@ -19,7 +19,8 @@
 // video session). Each press adds to the offset and pushes the clock back; the channel only changes after
 // AV_ZAP_MS without a new press, and it points straight at the summed target. Meanwhile the banner shows
 // who is about to play. CH+ and CH- that cancel out change nothing.
-#define AV_ZAP_MS 600u
+// Casa (2026-12-15): 600 ms felt slow on the Mi Box; 300 ms still gathers quick repeated presses.
+#define AV_ZAP_MS 300u
 #define AV_ZAP_MAX 200   // cap on the offset: more than that is a stuck key
 typedef struct { int pend; Uint32 ultimo; } AoVivoZap;
 void aovivo_zap_apertar(AoVivoZap *z, int dir, Uint32 agora);

@@ -280,6 +280,8 @@ static void ajcCenaHome(int op) {
   AjcHome o = ajcHomePadrao();
   switch (op) {
     case AJ_HERO: o.hero = ajcLig(op); o.marca = AJC_M_HERO; break;
+    case AJ_HERO_CW: case AJ_FUNDO_NUV: o.layout = 0; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14)
+    case AJ_HERO_ESTILO: o.layout = 0; o.heroCheio = (valor[op] == AJ_HERO_ESTILO_CHEIO) * 0.45f; o.marca = AJC_M_HERO; break;   // Casa (2026-12-14): reuses the full-screen hero scene
     case AJ_HERO_CHEIO: o.layout = 0; o.heroCheio = ajcLig(op) * 0.45f; o.marca = AJC_M_HERO; break;
     case AJ_HERO_CATALOGOS: case AJ_HERO_TRANSICAO: o.marca = AJC_M_HERO; break;
     // Casa (07/12/2026): the hero text options show the piece they switch.
@@ -302,7 +304,7 @@ static void ajcCenaHome(int op) {
       o.marca = AJC_M_RAIL; break;
     default:
       if ((op == AJ_CW_LIGADO || op == AJ_CW_OK || op == AJ_CW_ESTILO || op == AJ_CW_THUMB ||
-          op == AJ_CW_BLUR_PROX || op == AJ_CW_ORDEM || op == AJ_CW_NAO_EXIBIDOS || op == AJ_CW_FURTHEST || op == AJ_CW_RETIDO_TAMBEM)) {
+          op == AJ_CW_BLUR_PROX || op == AJ_CW_ORDEM || op == AJ_CW_NAO_EXIBIDOS || op == AJ_CW_FURTHEST || op == AJ_CW_RETIDO_TAMBEM || op == AJ_RETOMAR_AGORA || op == AJ_CW_VISUAL)) {   // Casa (2026-12-14)
         o.hero = 0; o.cw = op == AJ_CW_LIGADO ? ajcLig(op) : 1; o.marca = AJC_M_CW;
       }
       break;

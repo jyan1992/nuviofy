@@ -42,6 +42,8 @@ done
 
 VER=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' deploy/app/appinfo.json | head -1)
 [ -n "$VER" ] || { echo "android.sh: sem version em deploy/app/appinfo.json" >&2; exit 1; }
+# Casa (2026-12-14): an alpha carries its suffix in the file names too (Nuvio-2.1.5-alpha.2-android-lite-armv7.apk).
+VER="$VER${NUVIO_VERSAO_PRE:+-$NUVIO_VERSAO_PRE}"
 
 echo "[1/5] fontes do SDL em $CACHE/src"
 mkdir -p "$CACHE/src"

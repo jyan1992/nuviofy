@@ -154,7 +154,7 @@ int main(void) {
     ltv_m3u_iniciar(&p, colher, &c);
     for (i = 0; i < n; i += 7) ltv_m3u_alimentar(&p, m3u + i, n - i < 7 ? n - i : 7);
     ltv_m3u_fim(&p);
-    OK(c.n == 4, "quatro canais (URL orfa fica de fora)");
+    OK(c.n == 5, "cinco canais (URL sem EXTINF entra)");
     OK(!strcmp(p.urlTvg, "http://epg.exemplo/guide.xml.gz"), "url-tvg: a primeira URL");
     OK(!strcmp(c.nomes[0], "Globo HD") && !strcmp(c.ids[0], "globo.br") && c.chno[0] == 4 &&
        !strcmp(c.grupos[0], "Abertos"), "atributos do EXTINF");
@@ -162,7 +162,58 @@ int main(void) {
     OK(!strcmp(c.nomes[1], "ESPN, Brasil"), "nome depois da primeira virgula fora de aspas");
     OK(!strcmp(c.grupos[1], "Esportes, ao vivo") && !strcmp(c.uas[1], "Kodi"), "virgula dentro de aspas e EXTVLCOPT");
     OK(!strcmp(c.grupos[2], "Filmes"), "#EXTGRP");
-    OK(!strcmp(c.nomes[3], "Ultima sem quebra") && !strcmp(c.urls[3], "http://srv/4"), "ultima linha sem quebra"); }
+    OK(!strcmp(c.nomes[4], "Ultima sem quebra") && !strcmp(c.urls[4], "http://srv/4"), "ultima linha sem quebra");
+    OK(!strcmp(c.urls[3], "http://url-orfa-sem-extinf") && !strcmp(c.nomes[3], "M3U 4"), "URL sem EXTINF e sem caminho vira M3U <n>"); }
+
+  // Casa (2026-12-16): lowercase tags, URL-only list, huge attribute, CRLF, lone CR, BOM.
+  { static char grande[40000];
+    LtvM3u p;
+    Col c;
+    size_t n;
+    const char *m1 = "#extm3u\n#extinf:-1 tvg-id=\"a\" group-title=\"G\",Minusculo\nhttp://s/a.ts\n";
+    const char *m2 = "http://s/live/canal1.m3u8?token=abc\nhttps://s/x/\nrtmp://s/app/canal3\nudp://@239.1.1.1:1234\nftp://nao/entra\n";
+    const char *m3 = "\xef\xbb\xbf#EXTM3U\r#EXTINF:-1,Um\rhttp://s/1\r\n#EXTINF:-1,Dois\r\nhttp://s/2\r\n";
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    ltv_m3u_alimentar(&p, m1, strlen(m1)); ltv_m3u_fim(&p);
+    OK(c.n == 1 && p.cabecalho && !strcmp(c.nomes[0], "Minusculo") && !strcmp(c.ids[0], "a") && !strcmp(c.grupos[0], "G"),
+       "#extm3u / #extinf em minusculas");
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    ltv_m3u_alimentar(&p, m2, strlen(m2)); ltv_m3u_fim(&p);
+    OK(c.n == 4 && !strcmp(c.nomes[0], "canal1.m3u8") && !strcmp(c.urls[0], "http://s/live/canal1.m3u8?token=abc"),
+       "lista so de URLs: nome pelo ultimo trecho do caminho, sem query");
+    OK(!strcmp(c.nomes[1], "x") && !strcmp(c.nomes[2], "canal3") && !strcmp(c.nomes[3], "M3U 4"),
+       "lista so de URLs: barra final, rtmp e udp sem caminho; ftp fora");
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    ltv_m3u_alimentar(&p, m3, strlen(m3)); ltv_m3u_fim(&p);
+    OK(p.cabecalho && c.n == 2 && !strcmp(c.nomes[0], "Um") && !strcmp(c.urls[0], "http://s/1") &&
+       !strcmp(c.nomes[1], "Dois") && !strcmp(c.urls[1], "http://s/2"), "BOM, CR sozinho e CRLF");
+    // 5000-char catchup-source attribute: the line was dropped at 4096 before.
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    n = (size_t)sprintf(grande, "#EXTINF:-1 tvg-id=\"g\" catchup-source=\"");
+    memset(grande + n, 'x', 5000); n += 5000;
+    n += (size_t)sprintf(grande + n, "\",Com catchup\nhttp://s/g.ts\n");
+    ltv_m3u_alimentar(&p, grande, n); ltv_m3u_fim(&p);
+    OK(c.n == 1 && !strcmp(c.nomes[0], "Com catchup") && !strcmp(c.urls[0], "http://s/g.ts"), "atributo de 5000 caracteres");
+    // #EXTINF past the 16 KB line limit: truncated, not dropped; its URL survives.
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    n = (size_t)sprintf(grande, "#EXTINF:-1 tvg-id=\"h\" tvg-name=\"Nome H\" x=\"");
+    memset(grande + n, 'y', 18000); n += 18000;
+    n += (size_t)sprintf(grande + n, "\",Cortado\nhttp://s/h.ts\n");
+    ltv_m3u_alimentar(&p, grande, n); ltv_m3u_fim(&p);
+    OK(c.n == 1 && !strcmp(c.ids[0], "h") && !strcmp(c.urls[0], "http://s/h.ts"), "EXTINF maior que o limite e cortado, a URL fica");
+    // A non-#EXTINF line past the limit is still discarded whole.
+    memset(&c, 0, sizeof c);
+    ltv_m3u_iniciar(&p, colher, &c);
+    n = (size_t)sprintf(grande, "#EXTINF:-1,Z\nhttp://s/");
+    memset(grande + n, 'z', 18000); n += 18000;
+    n += (size_t)sprintf(grande + n, "\n#EXTINF:-1,Y\nhttp://s/y\n");
+    ltv_m3u_alimentar(&p, grande, n); ltv_m3u_fim(&p);
+    OK(c.n == 1 && !strcmp(c.nomes[0], "Y"), "URL maior que o limite e descartada inteira"); }
 
   // M3U de 20 mil canais em pedacos de 4 KB: memoria do parser fixa.
   { char *big = malloc(20000 * 120 + 64), *w;

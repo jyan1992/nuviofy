@@ -39,6 +39,7 @@
 #include "servidores.h"
 #include "descdebounce.h"
 #include "nlanc.h"
+#include "linguatesto.h"
 #include <math.h>
 #include <stdint.h>   /* uintptr_t: the generation travels in the thread argument */
 #include <stdio.h>
@@ -130,6 +131,28 @@ static void descCwoEstreia(const char *id, long long ms) {
 
 #define TMDB     "https://api.themoviedb.org/3"
 
+// Casa (2026-12-14): a plot that is neither in the metadata language nor in English counts as MISSING (linguatesto.h), so
+// the usual gap fillers run. Called wherever a plot written by an add-on or read from an old file comes in.
+static int descSinopseLingua(char *sin) {
+  if (!sin || !sin[0] || !lt_estrangeiro(sin, desc_tmdb_idioma())) return 0;
+  sin[0] = 0;
+  return 1;
+}
+// The plot of a TMDB title in English: the last resort before showing nothing.
+static int descSinopseInglesa(long idTmdb, int serie, char *sin, size_t ns) {
+  const char *chave = desc_chave_tmdb();
+  char url[320], *c;
+  if (!sin || !ns) return 0;
+  sin[0] = 0;
+  if (idTmdb <= 0 || !chave || !chave[0] || !ajustes_tmdb_basico()) return 0;
+  snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=en-US", TMDB, serie ? "tv" : "movie", idTmdb, chave);
+  c = rede_baixar(url, 8);
+  if (!c) return 0;
+  js_texto_raiz(c, "overview", sin, ns);
+  free(c);
+  return sin[0] != 0;
+}
+
 // "2026-07-29" -> "29 de julho de 2026". Web format, which uses
 // `toLocaleDateString(undefined, {month:"long", day:"numeric", year:"numeric"})`
 // (metaDetailsScreen.js:1387); the numeric format that was here before was an
@@ -192,9 +215,11 @@ void desc_tmdb_definir(const char *chave) {
   fflush(stdout);
 }
 
+static void cwEstreiasLer(void);
 void desc_tmdb(const char *dirArte) {
   char caminho[600];
   FILE *f;
+  cwEstreiasLer();   // Casa (2026-12-14)
   snprintf(dirArteDesc, sizeof dirArteDesc, "%s", dirArte ? dirArte : ".");
   // PACKAGE KEY, as the web does (TMDB_API_KEY from local.properties becomes
   // config.js at build). Without it, whoever did not save their own key in the
@@ -626,6 +651,10 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
           snprintf(d->titulo, sizeof d->titulo, "%s", t);
         if (!(manter & DESC_MANTER_SINOPSE) &&
             js_texto_raiz(corpo, "overview", sin, sizeof sin) && sin[0])
+          snprintf(d->sinopse, sizeof d->sinopse, "%s", sin);
+        // Casa (2026-12-14): nobody wrote it in this language: English, never the original one.
+        if (!d->sinopse[0] && strncmp(desc_tmdb_idioma(), "en", 2) &&
+            descSinopseInglesa(idTmdb, serie, sin, sizeof sin))
           snprintf(d->sinopse, sizeof d->sinopse, "%s", sin);
       }
       if (ajustes_tmdb_arte()) {
@@ -1505,6 +1534,7 @@ static int deMeta(const char *ini, const char *fim, const char *tipo, CatItem *d
     snprintf(d->meta, sizeof d->meta, "%.20s%s%.20s", v,
              (v[0] && dur[0]) ? "  \xc2\xb7  " : "", dur); }
   js_texto(ini, fim, "description", d->sinopse, sizeof d->sinopse);
+  descSinopseLingua(d->sinopse);   // a plot in the original language is a missing plot
   // DO NOT INVENT A RATING. There was a hard-coded `"14"` here, and the effect was that
   // EVERY title coming from the network showed the "14" badge. Cinemeta does not send an
   // age rating, so the fallback value became a constant disguised as data, drawn with the
@@ -3662,7 +3692,33 @@ static int contaASeguir(CatItem *lista, int n, int max, int comConta, int comOut
 }
 
 
-static int montarContinuar(CatItem *saida, int max) {
+// Casa (2026-12-14): SIMKL and Floppy used to answer one AFTER the other (measured on the Mi Box: 20 s
+// before the row existed). Floppy now reads on its own thread while SIMKL reads on this one.
+extern int simkl_continuar_falhou(void) __attribute__((weak));
+typedef struct { CatItem *lista; int n; } CwFloppy;
+// Casa (2026-12-15): "Continue watching faster" (owner): SIMKL also reads on its own thread, next to Trakt, instead of
+// waiting for it. Only reads (no write to the account); filtrarRemoto, which uses shared arrays, stays on this thread.
+typedef struct { CatItem *lista; int n; } CwSimkl;
+static void *fioCwSimkl(void *u) { CwSimkl *k = u; k->n = simkl_continuar(k->lista, CONT_MAX); return NULL; }
+static void *fioCwFloppy(void *u) {
+  CwFloppy *f = u;
+  f->n = floppy_continuar(f->lista, CONT_MAX);
+  return NULL;
+}
+static int cwSempre(const char *id) { (void)id; return 1; }
+
+// `soConta` (Casa, 2026-12-14) = only the progress already on this device, without asking any service:
+// the first picture of an EMPTY row, which the full round replaces.
+// Casa (2026-12-15): 1 = "a seguir" of a series whose next episode aired in the last CWO_NOVIDADE_DIAS,
+// after the last one watched. Same test as continuar_novidade (the card's badge), so the card at the top
+// is always the one that says "New episode".
+static int cwNovidade(const CatItem *c, long long agoraMs) {
+  if (!c || emAndamento(c->progresso) || c->progresso > 0 || c->episodio <= 0 || strcmp(c->tipo, "series"))
+    return 0;
+  return cwo_novidade(cwo_estreia(c->imdb), c->retomadoMs, agoraMs);
+}
+
+static int montarContinuarDe(CatItem *saida, int max, int soConta) {
   // Discovery also runs for tracker-only users, without Nuvio cloud sync.
   if (contapend_reenviar) contapend_reenviar();
   // static: two batches of 40 CatItem exceed 1.3 MB, and montar() runs once, in a single thread: the
@@ -3701,32 +3757,43 @@ static int montarContinuar(CatItem *saida, int max) {
   // Casa (2026-12-12): Floppy answers under "Todas as fontes" only, and only when linked on this
   // profile; unlinked it costs nothing (floppy_continuar makes no request).
   int querFloppy = fonte == AJ_CWF_AMBAS && floppy_ativo();
+  CwFloppy cwFlp = { NULL, 0 };
+  pthread_t fioFlp;
+  int temFioFlp = 0;
+  if (soConta) querTrakt = querSimkl = querFloppy = 0;
 
   if (max > CONT_MAX) max = CONT_MAX;
   __atomic_add_fetch(&cwGer, 1u, __ATOMIC_RELAXED);
   nAjustados = 0;
   nTerminadosAqui = 0;
   // the watched-items sync feeds the posters even when another CW source was chosen
-  nT = trakt_ativo() ? trakt_continuar(doTrakt, CONT_MAX) : 0;
+  if (querFloppy && (doFloppy = (CatItem *)malloc(sizeof(CatItem) * CONT_MAX))) {
+    cwFlp.lista = doFloppy;
+    temFioFlp = pthread_create(&fioFlp, NULL, fioCwFloppy, &cwFlp) == 0;
+  }
+  CwSimkl cwSmk = { NULL, 0 };
+  pthread_t fioSmk;
+  int temFioSmk = 0;
+  if (querSimkl && (doSimkl = (CatItem *)malloc(sizeof(CatItem) * CONT_MAX))) {
+    cwSmk.lista = doSimkl;
+    temFioSmk = pthread_create(&fioSmk, NULL, fioCwSimkl, &cwSmk) == 0;
+  }
+  nT = !soConta && trakt_ativo() ? trakt_continuar(doTrakt, CONT_MAX) : 0;
   if (!querTrakt) nT = 0;
   // The limits NOW apply to all sources. Without this, /sync/playback returns whatever any client
   // paused once, including titles at 0% and titles practically finished: the "never watched that"
   // from the report.
   nT = filtrarRemoto(doTrakt, nT, trakt_e_a_seguir, &fora);
-  if (querSimkl) {
-    doSimkl = (CatItem *)malloc(sizeof(CatItem) * CONT_MAX);
-    if (doSimkl) {
-      nS = simkl_continuar(doSimkl, CONT_MAX);
-      nS = filtrarRemoto(doSimkl, nS, simkl_e_a_seguir, &fora);
-    }
+  if (doSimkl) {
+    if (temFioSmk) pthread_join(fioSmk, NULL); else fioCwSimkl(&cwSmk);
+    nS = filtrarRemoto(doSimkl, cwSmk.n, simkl_e_a_seguir, &fora);
   }
-  if (querFloppy) {
-    doFloppy = (CatItem *)malloc(sizeof(CatItem) * CONT_MAX);
-    if (doFloppy) {
-      nF = floppy_continuar(doFloppy, CONT_MAX);
-      nF = filtrarRemoto(doFloppy, nF, floppy_e_a_seguir, &fora);
-    }
+  if (doFloppy) {
+    if (temFioFlp) pthread_join(fioFlp, NULL); else fioCwFloppy(&cwFlp);
+    nF = filtrarRemoto(doFloppy, cwFlp.n, floppy_e_a_seguir, &fora);
   }
+  // Casa (2026-12-15): the Simkl watched history also comes in when the row does not read Simkl (see simkl.c).
+  if (!querSimkl && !soConta && simkl_ativo()) simkl_vistos_sincronizar();
   if (fonte == AJ_CWF_SIMKL && !simkl_ativo())
     printf("[desc] continuar assistindo: fonte Simkl sem vinculo; fileira vazia\n");
 
@@ -3768,7 +3835,7 @@ static int montarContinuar(CatItem *saida, int max) {
   // Casa (2026-12-13): Floppy does not count as that link. It only suggests the shows being followed on
   // Floppy (often none), and with it linked the account's "next up" disappeared: a series never came
   // back with its new episodes. The two are merged below, one card per work.
-  { int comConta = querConta && (fonte == AJ_CWF_CONTA || (!trakt_ativo() && !simkl_ativo()));
+  { int comConta = !soConta && querConta && (fonte == AJ_CWF_CONTA || (!trakt_ativo() && !simkl_ativo()));
     if (comConta || nTerminadosAqui)
       nL = contaASeguir(daConta, nL, CONT_MAX, comConta, trakt_ativo() || simkl_ativo());
     else
@@ -3808,6 +3875,15 @@ static int montarContinuar(CatItem *saida, int max) {
     for (j = 0; j < nL; j++)
       if (!pularLocal[j] && mesmaObra(remotos[i], &daConta[j])) { repetido = 1; break; }
     if (repetido) { repetidos++; continue; }
+    // Casa (2026-12-14): SIMKL, Trakt and Floppy date a "next up" by the last episode WATCHED, so a new
+    // episode came back buried among the old cards. As for the account (contaASeguir), one that aired
+    // after that brings the series back at the date of the premiere; the card then says "New episode".
+    if (!emAndamento(remotos[i]->progresso)) {
+      long long est = cwo_estreia(remotos[i]->imdb), agora = (long long)time(NULL) * 1000LL;
+      if (est != CWO_SEM_DATA && est <= agora && remotos[i]->retomadoMs > 0 &&
+          est > remotos[i]->retomadoMs && agora - est <= CONTA_JANELA_MS)
+        remotos[i]->retomadoMs = est;
+    }
     juntos[nJ].item = remotos[i];
     juntos[nJ].ms   = instanteDaConta(remotos[i]);
     // BASE order high: it decides ONLY when the two instants are unknown or equal. With paused_at now
@@ -3849,6 +3925,11 @@ static int montarContinuar(CatItem *saida, int max) {
       printf("[desc] continuar assistindo: %d oculto(s) pela pessoa\n", ocultos); }
 
   // Insercao: estavel, nJ <= 36, e roda uma vez por ciclo de descoberta.
+  // Casa (2026-12-15): a series whose new episode aired in the last CWO_NOVIDADE_DIAS goes FIRST, ahead of
+  // the paused items (owner's request, item 16). Before, it only came back at the date of the premiere,
+  // so anything watched after that instant (yesterday's film) stayed above it. Between two of them, the
+  // newer premiere first.
+  { long long agoraNov = (long long)time(NULL) * 1000LL;
   for (i = 1; i < nJ; i++) {
     int k = i;
     while (k > 0) {
@@ -3856,14 +3937,17 @@ static int montarContinuar(CatItem *saida, int max) {
       int troca;
       int pa = emAndamento(juntos[k].item->progresso);
       int pb = emAndamento(juntos[k - 1].item->progresso);
-      if (ajustes_cw_ordem() != CWO_PADRAO && pa != pb) troca = pa;
+      int na = cwNovidade(juntos[k].item, agoraNov);
+      int nb = cwNovidade(juntos[k - 1].item, agoraNov);
+      if (na != nb) troca = na;
+      else if (ajustes_cw_ordem() != CWO_PADRAO && pa != pb) troca = pa;
       else if (a != b) troca = a > b;
       else        troca = juntos[k].ord < juntos[k - 1].ord;
       if (!troca) break;
       { Cand t = juntos[k - 1]; juntos[k - 1] = juntos[k]; juntos[k] = t; }
       k--;
     }
-  }
+  } }
 
   // THE ORDERING CHOSEN IN SETTINGS (issue #127), see cwordem.h. Up to here the list is by group and
   // recency. "Estilo streaming" and "Separar futuros" move the "a seguir" items that have not aired
@@ -3892,6 +3976,7 @@ static int montarContinuar(CatItem *saida, int max) {
         continue;
       }
       x.estreiaMs = x.aSeguir ? cwo_estreia(c->imdb) : CWO_SEM_DATA;
+      x.novo = cwNovidade(c, agora);   // Casa (2026-12-15): cwo_ordenar puts it first in every mode
       // PER ITEM, so that the field log can say WHY a "a seguir" did not become future. Without a date it
       // counts as shown (like the web's `hasAired !== false`), and the Ordering does not move it.
       if (x.aSeguir && x.estreiaMs == CWO_SEM_DATA) {
@@ -3918,7 +4003,11 @@ static int montarContinuar(CatItem *saida, int max) {
     // future items were always the ones cut, and "Separar futuros" / "Estilo streaming" changed nothing.
     // The reserve for future items applies only AFTER the paused ones, never against them.
     { int pausados = 0;
-      while (pausados < principal && emAndamento(ordenados[pausados].item->progresso)) pausados++;
+      // Casa (2026-12-15): the new episodes now open the row (cwo_ordenar); they share the paused items'
+      // protection against the reserve for the future ones, or a single new episode first would leave
+      // the paused ones with none.
+      while (pausados < principal && (emAndamento(ordenados[pausados].item->progresso) ||
+                                      cwo[perm[pausados]].novo)) pausados++;
       if (pausados > max) pausados = max;
       cwo_corte(principal - pausados, nJ - principal, max - pausados, &mp, &mf);
       mp += pausados;
@@ -3953,7 +4042,10 @@ static int montarContinuar(CatItem *saida, int max) {
   // on the screen stays. Removing a card by hand does not go through here (desc_tirar_continuar removes
   // it from the published one), and the next cycle with Trakt back rebuilds the row normally.
   // Casa (2026-12-12): the same for Floppy, which is a server at home and may simply be off.
-  if (nJ == 0 && ((querTrakt && trakt_continuar_falhou()) || (querFloppy && floppy_continuar_falhou()))) {
+  int remotoFalhou = (querTrakt && trakt_ativo() && trakt_continuar_falhou()) ||
+                     (querSimkl && simkl_continuar_falhou && simkl_continuar_falhou()) ||
+                     (querFloppy && floppy_continuar_falhou());
+  if (nJ == 0 && remotoFalhou) {
     int k = cat_copiar_fileira("continue_watching", saida, max, NULL);
     if (!ajustes_cw_proximo()) {
       int w = 0;
@@ -3989,6 +4081,38 @@ static int montarContinuar(CatItem *saida, int max) {
              : doFloppy && juntos[i].item >= doFloppy && juntos[i].item < doFloppy + CONT_MAX ? "floppy"
              : "trakt");
   }
+  // Casa (2026-12-14): A SERVICE THAT DID NOT ANSWER DOES NOT TAKE ITS CARDS AWAY. The row used to go from
+  // 40 to 27 cards and back. What is on screen and nobody contradicted stays, in its place by date.
+  if (remotoFalhou && nJ < max) {
+    CatItem *tela = malloc(sizeof *tela * CONT_MAX);
+    int nTela = 0, w, ig = 0, mantidos = 0;
+    if (tela) {
+      nTela = cat_copiar_fileira("continue_watching", tela, CONT_MAX, NULL);
+      nTela = filtrarRemoto(tela, nTela, cwSempre, &ig);
+    }
+    for (i = 0; i < nTela && nJ < max; i++) {
+      int ja = prog_removido_vence(tela[i].imdb, tela[i].retomadoMs) ||
+               prog_oculto_vence(tela[i].imdb, tela[i].retomadoMs);
+      for (j = 0; j < nJ && !ja; j++) ja = mesmaObra(&saida[j], &tela[i]);
+      if (ja) continue;
+      w = nJ++;
+      // Casa (2026-12-15): a kept card does not climb above a new episode at the top (cwNovidade), and a
+      // kept new episode goes back above the others.
+      if (ajustes_cw_ordem() == CWO_PADRAO) {
+        long long ag = (long long)time(NULL) * 1000LL;
+        int tn = cwNovidade(&tela[i], ag);
+        while (w > 0) {
+          int sn = cwNovidade(&saida[w - 1], ag);
+          if (!((tn && !sn) || (tn == sn && saida[w - 1].retomadoMs < tela[i].retomadoMs))) break;
+          saida[w] = saida[w - 1]; w--;
+        }
+      }
+      saida[w] = tela[i];
+      mantidos++;
+    }
+    free(tela);
+    if (mantidos) printf("[desc] continuar assistindo: servico sem resposta, %d card(s) mantido(s)\n", mantidos);
+  }
   // What was already localized earlier comes in HERE, without network: the row does not flicker into
   // English at every rebuild. What is still missing is fetched after publication
   // (localizarContinuarPublicado), so the new text never delays the row.
@@ -4001,6 +4125,7 @@ static int montarContinuar(CatItem *saida, int max) {
   free(doSimkl); free(doFloppy);
   return nJ;
 }
+static int montarContinuar(CatItem *saida, int max) { return montarContinuarDe(saida, max, 0); }
 
 // --- REBUILDING "CONTINUE WATCHING" OUTSIDE THE CYCLE (issue #38) ------------
 //
@@ -4017,6 +4142,54 @@ static volatile int cwVivo, cwDeNovo;
 static pthread_mutex_t cwFilaTrava = PTHREAD_MUTEX_INITIALIZER;
 void desc_refazer_continuar(void);
 
+// Casa (2026-12-14): THE ROW GOES TO DISK WHEN IT ARRIVES. The catalog cache was written at the end of the
+// discovery cycle, always BEFORE the slower services answered, so the saved home never had "Continue
+// watching" and every start waited for the network again. With a cycle in the air nothing is written
+// here: that cycle saves at its end, with this row already in the block.
+// With it go the release dates: the card of the saved row asks them whether its episode is new, and the
+// services only answer seconds later.
+#define CW_ESTREIAS_ARQ "cw-estreias.txt"
+static void cwEstreiasGravar(void) {
+  size_t cap = 200 * 72, n = 0;
+  char *b = malloc(cap), id[64];
+  long long ms;
+  if (!b) return;
+  b[0] = 0;
+  for (int i = 0; n + 72 < cap && cwo_estreia_em(i, id, sizeof id, &ms); i++)
+    if (ms != CWO_SEM_DATA) n += (size_t)snprintf(b + n, cap - n, "%s %lld\n", id, ms);
+  if (n) dados_gravar_leve(CW_ESTREIAS_ARQ, b);
+  free(b);
+}
+static void cwEstreiasLer(void) {
+  char *b = dados_ler(CW_ESTREIAS_ARQ), id[64];
+  long long ms;
+  // Casa (2026-12-16): optional test file with one series id: its episodes read as released a day ago
+  // (cwo_teste_novidade), so the "new episode" card can be checked on the TV without waiting for one.
+  char *t = dados_ler("cw-novidade-teste.txt");
+  if (t && sscanf(t, "%31s", id) == 1 && id[0] == 't') {
+    cwo_teste_novidade(id, ((long long)time(NULL) - 86400) * 1000LL);
+    printf("[desc] teste novidade: %s estreia ontem\n", id);
+  }
+  free(t);
+  for (char *p = b; p && *p; ) {
+    if (sscanf(p, "%63s %lld", id, &ms) == 2 && cwo_estreia(id) == CWO_SEM_DATA) cwo_marcar_estreia(id, ms);
+    p = strchr(p, '\n');
+    if (p) p++;
+  }
+  free(b);
+}
+static void cwGuardarNoDisco(NvPerfilSessao sessao) {
+  int ocupado;
+  const char *dono = sessao_usuario();
+  pthread_mutex_lock(&listaTrava);
+  ocupado = buscando || repetirAoFim;
+  pthread_mutex_unlock(&listaTrava);
+  if (ocupado || parcialNaTela || !dirArteDesc[0] || cat_home_apenas_fixas()) return;
+  cat_gravar_cache_se_sessao(dirArteDesc, dono ? dono : "", perfis_ativo(), sessao);
+  cwEstreiasGravar();
+}
+static int cwPuladas;   // rounds skipped in a row; only the cwVivo thread touches it
+
 static void *fioContinuar(void *u) {
   // static: 40 CatItem are ~680 KB; one rebuild thread at a time (cwVivo).
   static CatItem lote[CONT_MAX];
@@ -4027,10 +4200,33 @@ static void *fioContinuar(void *u) {
   if (!descSessaoVincular(sessao)) goto fim;
   pthread_mutex_lock(&contTrava);
   if (!descSessaoAtual()) { pthread_mutex_unlock(&contTrava); goto fim; }
+  // Casa (2026-12-14): nothing on screen yet = first what this device already knows, at once.
+  int naTela = cat_copiar_fileira("continue_watching", lote, CONT_MAX, NULL);
+  if (naTela < 1 && (trakt_ativo() || simkl_ativo() || floppy_ativo())) {
+    n = montarContinuarDe(lote, CONT_MAX, 1);
+    minhaGer = __atomic_load_n(&cwGer, __ATOMIC_RELAXED);
+    if (n > 0 && nv_perfil_sessao_travar(sessao)) {
+      pthread_mutex_lock(&cwPubTrava);
+      if (minhaGer >= cwGerNaTela) {
+        cat_trocar_continuar(lote, n);
+        cwGerNaTela = minhaGer;
+      }
+      pthread_mutex_unlock(&cwPubTrava);
+      nv_perfil_sessao_destravar();
+      naTela = n;
+    }
+  }
   n = montarContinuar(lote, CONT_MAX);
   minhaGer = __atomic_load_n(&cwGer, __ATOMIC_RELAXED);
   pthread_mutex_unlock(&contTrava);
-  if (nv_perfil_sessao_travar(sessao)) {
+  // Casa (2026-12-14): another round is already asked for and the row is on screen: this result is already
+  // old, and publishing it only makes the cards jump twice. At most one skipped in a row.
+  pthread_mutex_lock(&cwFilaTrava);
+  int pular = cwDeNovo && naTela > 0 && cwPuladas < 1;
+  pthread_mutex_unlock(&cwFilaTrava);
+  cwPuladas = pular ? cwPuladas + 1 : 0;
+  if (pular) printf("[desc] continuar assistindo: volta intermediaria nao publicada\n");
+  if (!pular && nv_perfil_sessao_travar(sessao)) {
     pthread_mutex_lock(&cwPubTrava);
     if (minhaGer >= cwGerNaTela) {
       cat_trocar_continuar(lote, n);
@@ -4039,6 +4235,7 @@ static void *fioContinuar(void *u) {
     pthread_mutex_unlock(&cwPubTrava);
     nv_perfil_sessao_destravar();
     localizarContinuarPublicado();
+    cwGuardarNoDisco(sessao);
   }
 fim:
   pthread_mutex_lock(&cwFilaTrava);
@@ -4713,6 +4910,21 @@ static void esperarConta(unsigned minhaGeracao) {
 static void scoutLargar(void);
 static int scoutOcupado(void);
 static int scoutCopiar(CatItem *dst, int max);
+// Casa (2026-12-15): upcoming movies row (embreve.inc, included at the end of this file). It goes below Continue
+// Watching and the first EMBREVE_DEPOIS catalog rows: a new Home does not open on it, and it is not lost at the bottom.
+#define EMBREVE_MAX 20
+#define EMBREVE_DEPOIS 3
+static void emBreveLargar(void);
+static int emBreveEsperando(void);
+static int emBreveCopiar(CatItem *dst, int max);
+static int emBrevePosicao(const CatFileira *f, int n) {
+  int i, cat = 0;
+  for (i = 0; i < n; i++) {
+    if (f[i].base[0] && !(heroAlimChave[0] && !strcmp(f[i].chave, heroAlimChave))) cat++;
+    if (cat >= EMBREVE_DEPOIS) return i + 1;
+  }
+  return n;
+}
 
 static void *montar(void *u) {
   // The batch also grows: it was sized by CAT_MAX and therefore inherited the same arbitrary ceiling.
@@ -4802,6 +5014,7 @@ static void *montar(void *u) {
   socialGeracao = recomenda_geracao();
   social = socialLargar();
   scoutLargar();
+  emBreveLargar();   // Casa (2026-12-15): in parallel with the catalogs, so it is usually ready when they are
   // THE MANIFESTS START ARRIVING NOW, not six seconds from now. See the header of maniLargar: they do not depend
   // on Trakt, and they were the 7 s block right after it.
   versaoLargada = addons_versao();
@@ -5584,6 +5797,35 @@ static void *montar(void *u) {
   // Reattaching lines without a response happens after the network calls. Applying the saved order to the whole set
   // stops a partial response from shifting those lines to the end of the Home.
   ordenarPorSnapshot(filsLote, nFilsLote);
+  // Casa (2026-12-15): "Filmes em breve" (embreve.inc). AFTER the snapshot order on purpose: a key the snapshot does
+  // not know sinks to the end there, and on every TV that already has a Home this row would be born below all the
+  // catalogs. Placed here it lands in the same spot for everybody; the person's own order (Settings > rows, fil_unir
+  // in home.c) still wins. A fixed row (empty base): it takes no slot of the catalog limit and asks nothing of the
+  // addons. The first list ever may still be on the network: it waits 3 s at most, then the next cycle has it.
+  {
+    Uint32 desde = SDL_GetTicks();
+    int nEb;
+    while (emBreveEsperando() && SDL_GetTicks() - desde < 3000) {
+      if (CONDENADA("waiting for upcoming movies")) goto condenada;
+      SDL_Delay(20);
+    }
+    if (nFilsLote < CAT_FIL_MAX - (nContinuar ? 0 : 1)) {
+      GARANTE(EMBREVE_MAX);
+      nEb = EMBREVE_MAX <= cap - n ? emBreveCopiar(lote + n, EMBREVE_MAX) : 0;
+      if (nEb > 0) {
+        int pos = emBrevePosicao(filsLote, nFilsLote);
+        CatFileira *fe;
+        memmove(filsLote + pos + 1, filsLote + pos, sizeof(CatFileira) * (size_t)(nFilsLote - pos));
+        fe = &filsLote[pos];
+        memset(fe, 0, sizeof *fe);
+        snprintf(fe->chave, sizeof fe->chave, "%s", DESC_EM_BREVE_CHAVE);
+        snprintf(fe->titulo, sizeof fe->titulo, "Filmes em breve");
+        snprintf(fe->tipo, sizeof fe->tipo, "movie");
+        fe->ini = n; fe->n = nEb;
+        n += nEb; nFilsLote++;
+      }
+    }
+  }
   // PERSONAL SERVER ROWS (jellyfin.h). Copied from the module's snapshot, no
   // network here; the module fetched them on its own worker. Fixed rows
   // (empty base) so they never take an addon row's place in the limit, placed
@@ -5924,8 +6166,12 @@ void desc_remontar_fileiras(void) {
   if (nFileirasMontadas < 1) return;
 
   // 1. the fixed ones first, in the order they already had.
-  for (i = 0; i < nFileirasMontadas && nOut < CAT_FIL_MAX; i++)
+  // Casa (2026-12-15): except "Filmes em breve", which goes back below the first catalogs (emBrevePosicao) after step 3.
+  int emBreve = -1;
+  for (i = 0; i < nFileirasMontadas && nOut < CAT_FIL_MAX; i++) {
+    if (!strcmp(filsMontadas[i].chave, DESC_EM_BREVE_CHAVE)) { emBreve = i; continue; }
     if (!filsMontadas[i].base[0]) saidaFil[nOut++] = filsMontadas[i];
+  }
 
   // 2. as de catalogo, filtradas pelas mesmas regras de desligada().
   for (i = 0; i < nFileirasMontadas; i++) {
@@ -6006,6 +6252,13 @@ void desc_remontar_fileiras(void) {
   if (teto < 1 || teto > CAT_FIL_MAX) teto = CAT_FIL_MAX;
   for (k = 0; k < nCat && nOut < teto && nOut < CAT_FIL_MAX; k++)
     saidaFil[nOut++] = filsMontadas[idxCat[ordem[k]]];
+  // Casa (2026-12-15): see step 1.
+  if (emBreve >= 0 && nOut < CAT_FIL_MAX) {
+    int pos = emBrevePosicao(saidaFil, nOut);
+    memmove(saidaFil + pos + 1, saidaFil + pos, sizeof(CatFileira) * (size_t)(nOut - pos));
+    saidaFil[pos] = filsMontadas[emBreve];
+    nOut++;
+  }
 
   // #327: the row that is only for the highlight stays, outside the limit's count.
   if (heroAlimChave[0] && nOut < CAT_FIL_MAX) {
@@ -6403,7 +6656,7 @@ static int metaTextos(const char *corpo, char *tit, size_t nt, char *sin, size_t
   while (*m == ' ' || *m == ':' || *m == '\n' || *m == '\t' || *m == '\r') m++;
   if (*m != '{') return 0;
   if (!js_texto_raiz_em(m, NULL, "name", tit, nt) || !tit[0]) return 0;
-  if (sin && ns) js_texto_raiz_em(m, NULL, "description", sin, ns);
+  if (sin && ns) { js_texto_raiz_em(m, NULL, "description", sin, ns); descSinopseLingua(sin); }
   return 1;
 }
 
@@ -6426,14 +6679,21 @@ static int textoDoAddon(const char *tipo, const char *id, char *tit, size_t nt,
 // `logo` (may be NULL): with "Arte localizada" on, the TMDB logo IN THE LANGUAGE of the metadata, in the same request
 // (append_to_response=images). Only the one in that language: the no-language one and the English one are what Continue Watching
 // already has (metahub).
+// Casa (2026-12-15): `poster` (may be NULL) gets the root poster_path of the same localized response, the poster TMDB
+// picks for the language; `semLogo` is set when the language logo was looked for, none exists and the localized title
+// differs from the original one, i.e. any logo the catalog sends is written in another language ("Proxies" vs
+// "In nome di altri").
 static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
-                       char *sin, size_t ns, char *logo, size_t nl) {
+                       char *sin, size_t ns, char *logo, size_t nl,
+                       char *poster, size_t np, int *semLogo) {
   const char *chave = desc_chave_tmdb();
   int serie = !strcmp(tipo, "series");
   int querLogo = logo && nl && ajustes_tmdb_arte();
   char url[460], *c;
   long idT = 0;
   if (logo && nl) logo[0] = 0;
+  if (poster && np) poster[0] = 0;
+  if (semLogo) *semLogo = 0;
   if (!chave[0] || (!ajustes_tmdb_basico() && !querLogo)) return 0;
   snprintf(url, sizeof url, "%s/find/%s?api_key=%s&external_source=imdb_id",
            TMDB, id, chave);
@@ -6473,9 +6733,21 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
         snprintf(logo, nl, "https://image.tmdb.org/t/p/w500%s", fp);
       p = js_prox(f);
     }
+    if (!logo[0] && semLogo) {
+      char tl[160] = "", to[160] = "";
+      if (js_texto_raiz(c, serie ? "name" : "title", tl, sizeof tl) && tl[0] &&
+          js_texto_raiz(c, serie ? "original_name" : "original_title", to, sizeof to) &&
+          to[0] && strcmp(tl, to))
+        *semLogo = 1;
+    }
+  }
+  if (poster && np) {
+    char pp[160] = "";
+    if (js_texto_raiz(c, "poster_path", pp, sizeof pp) && pp[0] == '/' && !ehSvg(pp))
+      snprintf(poster, np, "https://image.tmdb.org/t/p/w500%s", pp);
   }
   free(c);
-  return tit[0] || sin[0] || (logo && nl && logo[0]);
+  return tit[0] || sin[0] || (logo && nl && logo[0]) || (poster && np && poster[0]);
 }
 
 // Logo and background of the ROOT of the meta of the first metadata addon that knows `id` (#213). It is the addon the person chose with
@@ -6513,9 +6785,12 @@ static int arteDoAddon(const char *tipo, const char *id, char *logo, size_t nl,
 // later. Measured in the G5 log (ru): "[t] 2110 trakt continuar assistindo" with aplicarLocCache empty, and the Russian text only after
 // fioLocalizar. With the file, the first frame is already in the language; the disk entry serves to paint, and the network still redoes
 // it once per session (`doDisco`) so as not to freeze.
-#define LOC_N 64
+// Casa (2026-12-15): 256 entries (was 64) and two more fields, the language poster and "no logo in the language":
+// the Top 10 rows of the home ask for them too now (desc_loc_arte), not only Continue Watching.
+#define LOC_N 256
 static struct { char chave[64]; char titulo[160]; char sinopse[900];
-                char logo[512]; char fundo[512]; int ok, doDisco; long quando; }
+                char logo[512]; char fundo[512]; char poster[160]; int semLogo;
+                int ok, doDisco; long quando; }
   locCache[LOC_N];
 static int locProx;
 static pthread_mutex_t locTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -6549,7 +6824,8 @@ static int locLerEx(const char *chave, char *tit, size_t nt, char *sin, size_t n
 }
 
 static void locGuardar(const char *chave, const char *tit, const char *sin,
-                       const char *logo, const char *fundo, int ok) {
+                       const char *logo, const char *fundo, const char *poster,
+                       int semLogo, int ok) {
   int i, vaga = -1;
   pthread_mutex_lock(&locTrava);
   for (i = 0; i < LOC_N; i++)
@@ -6560,6 +6836,8 @@ static void locGuardar(const char *chave, const char *tit, const char *sin,
   snprintf(locCache[vaga].sinopse, sizeof locCache[vaga].sinopse, "%s", ok ? sin : "");
   snprintf(locCache[vaga].logo, sizeof locCache[vaga].logo, "%s", ok && logo ? logo : "");
   snprintf(locCache[vaga].fundo, sizeof locCache[vaga].fundo, "%s", ok && fundo ? fundo : "");
+  snprintf(locCache[vaga].poster, sizeof locCache[vaga].poster, "%s", ok && poster ? poster : "");
+  locCache[vaga].semLogo = ok && semLogo;
   locCache[vaga].ok = ok;
   locCache[vaga].doDisco = 0;
   locCache[vaga].quando = (long)time(NULL);
@@ -6617,6 +6895,7 @@ static void locIdentidade(char *dst, size_t n) {
 
 static void locSalvarDisco(void) {
   char caminho[600], tmp[620], ident[128];
+  __typeof__(locCache[0]) *copia;
   FILE *f;
   int i, n = 0;
   if (!locCaminho(caminho, sizeof caminho)) return;
@@ -6626,17 +6905,25 @@ static void locSalvarDisco(void) {
   f = fopen(tmp, "w");
   if (!f) { LOC_FS_LIBERAR(); return; }
   fprintf(f, "%s\n", ident);
+  // Casa (2026-12-15): copy under the lock, write outside it. The draw thread reads this cache (desc_loc_arte) and
+  // must not wait for a slow flash write of up to 256 entries.
+  copia = malloc(sizeof locCache);
+  if (!copia) { fclose(f); remove(tmp); LOC_FS_LIBERAR(); return; }
   pthread_mutex_lock(&locTrava);
+  memcpy(copia, locCache, sizeof locCache);
+  pthread_mutex_unlock(&locTrava);
   for (i = 0; i < LOC_N; i++) {
-    if (!locCache[i].chave[0] || !locCache[i].ok) continue;
-    locEscapar(f, locCache[i].chave);   fputc('\t', f);
-    locEscapar(f, locCache[i].titulo);  fputc('\t', f);
-    locEscapar(f, locCache[i].sinopse); fputc('\t', f);
-    locEscapar(f, locCache[i].logo);    fputc('\t', f);
-    locEscapar(f, locCache[i].fundo);   fputc('\n', f);
+    if (!copia[i].chave[0] || !copia[i].ok) continue;
+    locEscapar(f, copia[i].chave);   fputc('\t', f);
+    locEscapar(f, copia[i].titulo);  fputc('\t', f);
+    locEscapar(f, copia[i].sinopse); fputc('\t', f);
+    locEscapar(f, copia[i].logo);    fputc('\t', f);
+    locEscapar(f, copia[i].fundo);   fputc('\t', f);
+    locEscapar(f, copia[i].poster);  fputc('\t', f);
+    fputs(copia[i].semLogo ? "1" : "", f); fputc('\n', f);
     n++;
   }
-  pthread_mutex_unlock(&locTrava);
+  free(copia);
   if (fclose(f) != 0 || rename(tmp, caminho) != 0) remove(tmp);
   LOC_FS_LIBERAR();
   LOC_MARCAR_SUJO();
@@ -6646,7 +6933,7 @@ static void locSalvarDisco(void) {
 
 // Once per process, on first use. It does not overwrite an entry the network has already given.
 static void locLerDisco(void) {
-  char caminho[600], ident[128], linha[2400];
+  char caminho[600], ident[128], linha[3000];
   FILE *f;
   int n = 0;
   if (__atomic_exchange_n(&locDiscoLido, 1, __ATOMIC_ACQ_REL)) return;
@@ -6677,8 +6964,14 @@ static void locLerDisco(void) {
     snprintf(locCache[vaga].chave, sizeof locCache[vaga].chave, "%s", chave);
     p = locCampo(p, locCache[vaga].titulo, sizeof locCache[vaga].titulo);
     p = locCampo(p, locCache[vaga].sinopse, sizeof locCache[vaga].sinopse);
+    descSinopseLingua(locCache[vaga].sinopse);
     p = locCampo(p, locCache[vaga].logo, sizeof locCache[vaga].logo);
-    locCampo(p, locCache[vaga].fundo, sizeof locCache[vaga].fundo);
+    p = locCampo(p, locCache[vaga].fundo, sizeof locCache[vaga].fundo);
+    // Casa (2026-12-15): poster and no-language-logo flag, absent in files written before.
+    { char flag[4] = "";
+      p = locCampo(p, locCache[vaga].poster, sizeof locCache[vaga].poster);
+      locCampo(p, flag, sizeof flag);
+      locCache[vaga].semLogo = flag[0] == '1'; }
     locCache[vaga].ok = 1;
     locCache[vaga].doDisco = 1;
     locCache[vaga].quando = (long)time(NULL);
@@ -6726,8 +7019,8 @@ static int locChaveDoItem(const CatItem *c, char *id, size_t nid, const char **t
 static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt,
                           char *sin, size_t ns, char *logo, size_t nl,
                           char *fundo, size_t nf) {
-  char chave[64], logoTmdb[512] = "";
-  int ok = 0, externo = ajustes_meta_externo(), naoIng = idiomaNaoIngles(), lido;
+  char chave[64], logoTmdb[512] = "", poster[160] = "";
+  int ok = 0, externo = ajustes_meta_externo(), naoIng = idiomaNaoIngles(), lido, semLogo = 0;
   logo[0] = fundo[0] = 0;
   if (!externo && !naoIng) return 0;
   locLerDisco();
@@ -6740,12 +7033,13 @@ static int localizarTexto(const char *tipo, const char *id, char *tit, size_t nt
     ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
   } else {
     ok = textoDoTmdb(tipo, id, tit, nt, sin, ns,
-                     naoIng ? logoTmdb : NULL, sizeof logoTmdb);
+                     naoIng ? logoTmdb : NULL, sizeof logoTmdb,
+                     naoIng ? poster : NULL, sizeof poster, &semLogo);
     if (!tit[0] && !sin[0]) ok = textoDoAddon(tipo, id, tit, nt, sin, ns, NULL);
   }
   if (arteDoAddon(tipo, id, logo, nl, fundo, nf)) ok = 1;
   if (!logo[0] && logoTmdb[0]) { snprintf(logo, nl, "%s", logoTmdb); ok = 1; }
-  DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, ok));
+  DESC_PUBLICAR(locGuardar(chave, tit, sin, logo, fundo, poster, semLogo, ok));
   return ok;
 }
 
@@ -6789,16 +7083,17 @@ static int aplicarLocCache(CatItem *v, int n) {
 // saved there may have come out before the translation arrived. No network; only the main thread, at opening (home_iniciar), before discovery
 // starts publishing.
 int desc_localizar_catalogo_cache(void) {
-  int i, n = cat_n(), mudou = 0;
+  int i, n = cat_n(), mudou = 0, loc = ajustes_meta_externo() || idiomaNaoIngles();
   CatItem *e;
-  if (!ajustes_meta_externo() && !idiomaNaoIngles()) return 0;
   e = malloc(sizeof *e);
   if (!e) return 0;
   for (i = 0; i < n; i++) {
     const CatItem *o = cat_item(i);
     if (!o) continue;
     *e = *o;
-    if (aplicarLocItem(e)) { descCatAtualizar(cat_atualizar_item, i, e); mudou++; }
+    // Casa (2026-12-14): the saved catalog may still hold plots in the original language.
+    int limpo = descSinopseLingua(e->sinopse);
+    if ((loc && aplicarLocItem(e)) || limpo) { descCatAtualizar(cat_atualizar_item, i, e); mudou++; }
   }
   free(e);
   if (mudou) {
@@ -6812,6 +7107,10 @@ int desc_localizar_catalogo_cache(void) {
 // state matters, as in the Continue Watching rebuild).
 #define LOC_LOTE 32
 static int locIdx[LOC_LOTE], locNIdx;
+// Casa (2026-12-15): titles asked by id from the drawing (desc_loc_arte), outside the index list.
+#define LOC_PED_N 48
+static struct { char id[24]; char tipo[8]; } locPed[LOC_PED_N];
+static int locPedN;
 static NvPerfilSessao locSessao;
 static volatile int locVivo, locDeNovo;
 static pthread_mutex_t locFilaTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -6827,7 +7126,31 @@ static void *fioLocalizar(void *u) {
     memcpy(lista, locIdx, sizeof(int) * (size_t)n);
     locDeNovo = 0;
     pthread_mutex_unlock(&locFilaTrava);
-    if (!descSessaoVincular(sessao)) n = 0;
+    if (!descSessaoVincular(sessao)) {
+      n = 0;
+      pthread_mutex_lock(&locFilaTrava); locPedN = 0; pthread_mutex_unlock(&locFilaTrava);
+    }
+    // Casa (2026-12-15): the titles the drawing asked for by id. Each one leaves the list only after its answer is in the
+    // cache, so the drawing does not queue it again meanwhile.
+    for (;;) {
+      char pid[24], ptipo[8], tit[160], sin[900], logo[512], fundo[512];
+      int j;
+      pthread_mutex_lock(&locFilaTrava);
+      if (!locPedN) { pthread_mutex_unlock(&locFilaTrava); break; }
+      snprintf(pid, sizeof pid, "%s", locPed[0].id);
+      snprintf(ptipo, sizeof ptipo, "%s", locPed[0].tipo);
+      pthread_mutex_unlock(&locFilaTrava);
+      if (localizarTexto(ptipo, pid, tit, sizeof tit, sin, sizeof sin,
+                         logo, sizeof logo, fundo, sizeof fundo)) novos++;
+      pthread_mutex_lock(&locFilaTrava);
+      for (j = 0; j < locPedN; j++)
+        if (!strcmp(locPed[j].id, pid) && !strcmp(locPed[j].tipo, ptipo)) {
+          memmove(&locPed[j], &locPed[j + 1], sizeof locPed[0] * (size_t)(locPedN - j - 1));
+          locPedN--;
+          break;
+        }
+      pthread_mutex_unlock(&locFilaTrava);
+    }
     for (k = 0; k < n; k++) {
       // Copy under the catalog's lock: this thread does not become a frame, so a cat_item() pointer here could point to a block already freed
       // (revision 2.0.3, like fioSinopseHero; tests/localizar_corrida.sh).
@@ -6877,6 +7200,65 @@ void desc_localizar_indices(const int *idx, int n) {
   else pthread_detach(t);
 }
 
+// Casa (2026-12-15): what the localized cache knows of the item's art, for the drawing (no network, never waits on it).
+// A title the cache does not know yet, or knows only from a file written before the poster field existed, goes to the
+// thread's queue. The Top X rows send a wide cover with the rank printed on it, the portrait card swaps it for the title's
+// own poster (artehero_poster_vertical), and metahub's is TMDB's default, which for "In nome di altri" is the Spanish
+// one: the language one comes from here. 1 = known; `poster` and `titulo` may come back empty.
+int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,
+                  int *semLogo) {
+  char id[24], chave[64];
+  const char *tipo;
+  int i, achou = 0, pedir = 0, lido;
+  if (poster && np) poster[0] = 0;
+  if (titulo && nt) titulo[0] = 0;
+  if (semLogo) *semLogo = 0;
+  if (!idiomaNaoIngles()) return 0;
+  if (!locChaveDoItem(c, id, sizeof id, &tipo)) return 0;
+  // Casa (2026-12-15): this runs on the draw thread, so it never reads the file itself: until a network thread has
+  // loaded it (locLerDisco in localizarTexto) the title just goes to the queue.
+  lido = __atomic_load_n(&locDiscoLido, __ATOMIC_ACQUIRE);
+  locChave(chave, sizeof chave, tipo, id);
+  pthread_mutex_lock(&locTrava);
+  for (i = 0; lido && i < LOC_N; i++) {
+    if (!locCache[i].chave[0] || strcmp(locCache[i].chave, chave)) continue;
+    if (!locCache[i].ok && time(NULL) - locCache[i].quando > 600) { pedir = 1; break; }
+    achou = 1;
+    if (locCache[i].ok) {
+      if (poster && np) snprintf(poster, np, "%s", locCache[i].poster);
+      if (titulo && nt) snprintf(titulo, nt, "%s", locCache[i].titulo);
+      if (semLogo) *semLogo = locCache[i].semLogo;
+    }
+    if (locCache[i].doDisco && !locCache[i].poster[0]) pedir = 1;
+    break;
+  }
+  pthread_mutex_unlock(&locTrava);
+  if (!achou) pedir = 1;
+  if (pedir) {
+    pthread_t t;
+    int j, novo = 1;
+    pthread_mutex_lock(&locFilaTrava);
+    for (j = 0; j < locPedN; j++)
+      if (!strcmp(locPed[j].id, id) && !strcmp(locPed[j].tipo, tipo)) { novo = 0; break; }
+    if (novo && locPedN < LOC_PED_N) {
+      snprintf(locPed[locPedN].id, sizeof locPed[0].id, "%s", id);
+      snprintf(locPed[locPedN].tipo, sizeof locPed[0].tipo, "%s", tipo);
+      locPedN++;
+      if (locVivo) locDeNovo = 1;
+      else {
+        locSessao = nv_perfil_sessao_ler();
+        locVivo = 1;
+        pthread_mutex_unlock(&locFilaTrava);
+        if (pthread_create(&t, NULL, fioLocalizar, NULL) != 0) locVivo = 0;
+        else pthread_detach(t);
+        return achou;
+      }
+    }
+    pthread_mutex_unlock(&locFilaTrava);
+  }
+  return achou;
+}
+
 // The "Continue Watching" row is already on screen: it asks for the localized text of the cards. This is what the highlight (hero) reads when
 // the catalog's first item is Continue.
 static void localizarContinuarPublicado(void) {
@@ -6903,7 +7285,13 @@ static void localizarContinuarPublicado(void) {
 // could not get a synopsis (network, sheet without description) does NOT leave the highlight: it appears without one, and the failure goes to the log,
 // with the id, so that it is not silent.
 static void completarRaso(CatItem *dst, const char *corpo, const char *tipo);
-#define HSIN_LOTE 10
+// Casa (2026-12-15): a wide picture of its own (not the poster stretched). The hero needs one, so a title without it
+// is fetched too, not only one without plot or logo.
+static int hsTemFundo(const CatItem *c) {
+  return (c->backdrop[0] && strcmp(c->backdrop, c->poster)) || c->backdropCatalogo[0] ||
+         c->backdropTmdb[0] || c->backdropTrakt[0];
+}
+#define HSIN_LOTE 20   // Casa (2026-12-15): was 10; the hero now gathers up to 20 candidates (HOME_HERO_CAP) and keeps those with art
 #define HSIN_PAUSA_MS 150
 #define HSIN_NEG_N 32
 #define HSIN_NEG_S 600
@@ -6934,6 +7322,22 @@ static void hsNegGuardar(const char *imdb) {
   pthread_mutex_unlock(&hsTrava);
 }
 
+// The English plot starting from the IMDb id.
+static int descSinopseInglesaImdb(const char *tipo, const char *id, char *sin, size_t ns) {
+  const char *chave = desc_chave_tmdb();
+  int serie = !strcmp(tipo, "series");
+  char url[320], *c;
+  long idT = 0;
+  if (!chave || !chave[0] || !ajustes_tmdb_basico()) return 0;
+  snprintf(url, sizeof url, "%s/find/%s?api_key=%s&external_source=imdb_id", TMDB, id, chave);
+  c = rede_baixar(url, 8);
+  if (!c) return 0;
+  { const char *p = js_array(c, NULL, serie ? "tv_results" : "movie_results");
+    if (p) idT = (long)js_num(p, js_fim(p), "id", 0.0); }
+  free(c);
+  return descSinopseInglesa(idT, serie, sin, ns);
+}
+
 // Completes the text and logo of ONE shallow item. -1 = nothing to do (already has both, channel, id that is not from IMDb); 1 = filled
 // in; 0 = tried and lacked text/logo.
 // `get` is the network provider (NULL = the usual one); the test passes its own.
@@ -6942,9 +7346,16 @@ int desc_sinopse_completar_item(CatItem *c, MetaprovGet get, void *ctx) {
   const char *tipo;
   char *corpo;
   int prov = -1;
-  if (!c || (c->sinopse[0] && c->logo[0]) || !locChaveDoItem(c, id, sizeof id, &tipo)) return -1;
+  if (!c || (c->sinopse[0] && c->logo[0] && hsTemFundo(c)) || !locChaveDoItem(c, id, sizeof id, &tipo)) return -1;   // Casa (2026-12-15): + backdrop
   int tinhaSinopse = c->sinopse[0] != 0;
   char chave[96];
+  // Casa (2026-12-14): the language of the app first (the text cache, then TMDB, then the add-ons), then the catalog sheet,
+  // which falls back to English, then TMDB in English. The test that passes its own network skips the two TMDB steps.
+  if (!get && !c->sinopse[0] && idiomaNaoIngles()) {
+    char logo[512], fundo[512];
+    if (localizarTexto(tipo, id, tit, sizeof tit, sin, sizeof sin, logo, sizeof logo, fundo, sizeof fundo) && sin[0])
+      snprintf(c->sinopse, sizeof c->sinopse, "%s", sin);
+  }
   desc_meta_chave(chave, sizeof chave, tipo, id);
   corpo = metaCacheObter(chave);
   if (!corpo) {
@@ -6953,7 +7364,9 @@ int desc_sinopse_completar_item(CatItem *c, MetaprovGet get, void *ctx) {
     if (corpo) metaCacheGuardar(chave, corpo);
   }
   tit[0] = sin[0] = 0;
-  if (!corpo || !metaTextos(corpo, tit, sizeof tit, sin, sizeof sin)) {
+  int temFicha = corpo && metaTextos(corpo, tit, sizeof tit, sin, sizeof sin);
+  if (!get && !sin[0] && !c->sinopse[0]) descSinopseInglesaImdb(tipo, id, sin, sizeof sin);
+  if (!temFicha && !sin[0] && !c->sinopse[0]) {
     const char *porque = corpo ? "a ficha nao tem descricao" : "sem resposta da rede";
     free(corpo);
     printf("[hero] sinopse NAO preenchida %s (%s)\n", id, porque);
@@ -6961,9 +7374,9 @@ int desc_sinopse_completar_item(CatItem *c, MetaprovGet get, void *ctx) {
     return 0;
   }
   if (!c->sinopse[0] && sin[0]) snprintf(c->sinopse, sizeof c->sinopse, "%s", sin);
-  completarRaso(c, corpo, tipo);
+  if (temFicha) completarRaso(c, corpo, tipo);
   free(corpo);
-  if (!c->logo[0] && (tinhaSinopse || !c->sinopse[0])) return 0;
+  if (!c->logo[0] && !hsTemFundo(c) && (tinhaSinopse || !c->sinopse[0])) return 0;   // Casa (2026-12-15): a backdrop alone is worth publishing
   if (!c->titulo[0] && tit[0]) snprintf(c->titulo, sizeof c->titulo, "%s", tit);
   printf("[hero] sinopse preenchida %s (%d caracteres, %s)\n", id, (int)strlen(c->sinopse),
          prov == METAPROV_CINEMETA ? "Cinemeta" : "catalogo do Nuvio/cache");
@@ -6989,14 +7402,24 @@ static void *fioSinopseHero(void *u) {
       char imdb[64];
       int r;
       if (!e) continue;
-      if (!cat_copiar_item(lista[k], e) || (e->sinopse[0] && e->logo[0])) { free(e); continue; }
+      // Casa (2026-12-15): a catalog plot in a language nobody asked for counts as missing (owner: Korean and
+      // Japanese plots in the hero); it is swapped below only while the item still holds it.
+      char alheia[sizeof e->sinopse];
+      alheia[0] = 0;
+      if (!cat_copiar_item(lista[k], e)) { free(e); continue; }
+      if (e->sinopse[0] && lt_estrangeiro(e->sinopse, desc_tmdb_idioma())) {
+        snprintf(alheia, sizeof alheia, "%s", e->sinopse);
+        e->sinopse[0] = 0;
+      }
+      if (e->sinopse[0] && e->logo[0] && hsTemFundo(e)) { free(e); continue; }   // Casa (2026-12-15): + backdrop
       snprintf(imdb, sizeof imdb, "%s", e->imdb);
       if (hsNegativo(imdb)) { free(e); continue; }
       r = desc_sinopse_completar_item(e, NULL, NULL);
-      if (r == 0) DESC_PUBLICAR(hsNegGuardar(imdb));
+      if (r == 0 || !e->sinopse[0] || !e->logo[0] || !hsTemFundo(e)) DESC_PUBLICAR(hsNegGuardar(imdb));   // Casa (2026-12-15): + backdrop
       // Publica somente lacunas, revalidando identidade; preserva outros escritores.
       if (r == 1) {
-        descCatSinopse(lista[k], imdb, e->sinopse, e->titulo);
+        if (alheia[0] && e->sinopse[0]) DESC_PUBLICAR(cat_trocar_sinopse(lista[k], imdb, alheia, e->sinopse));
+        else descCatSinopse(lista[k], imdb, e->sinopse, e->titulo);
         descCatBasico(lista[k], e);
       }
       free(e);
@@ -7023,7 +7446,10 @@ void desc_sinopse_hero(const int *idx, int n) {
   if (n > HSIN_LOTE) n = HSIN_LOTE;
   for (i = 0; i < n; i++) {
     const CatItem *o = idx[i] >= 0 && idx[i] < cat_n() ? cat_item(idx[i]) : NULL;
-    if (o && (!o->sinopse[0] || !o->logo[0])) { falta = 1; break; }
+    // Review fix: titles already in the negative cache do not count, so a title without a backdrop does not start a
+    // useless thread at every focus change.
+    if (o && !hsNegativo(o->imdb) && (!o->sinopse[0] || !o->logo[0] || !hsTemFundo(o) ||
+              lt_estrangeiro(o->sinopse, desc_tmdb_idioma()))) { falta = 1; break; }   // Casa (2026-12-15)
   }
   if (!falta) return;
   pthread_mutex_lock(&hsTrava);
@@ -7035,6 +7461,147 @@ void desc_sinopse_hero(const int *idx, int n) {
   pthread_mutex_unlock(&hsTrava);
   if (pthread_create(&t, NULL, fioSinopseHero, NULL) != 0) hsVivo = 0;
   else pthread_detach(t);
+}
+
+// Casa (2026-12-15): THE PLOT OF ONE EPISODE, for the hero over "Continue watching". The row only knows the
+// name of the episode. TMDB in the metadata language, then in English; kept on disk so that the next opening
+// has it at the first frame. 1 = `dst` filled; 0 = not known (yet): the call itself puts it in the queue.
+// Called from the drawing, so it never touches the network and the lock is held only for a copy.
+#define EPS_MAX 96
+#define EPS_ARQ "ep-sinopse.txt"
+enum { EPS_VAZIO, EPS_PEDIDO, EPS_TEM, EPS_NAO };
+static struct { char chave[56]; char sin[900]; int estado; long quando; unsigned uso; } epsT[EPS_MAX];
+static unsigned epsUso;
+static int epsVivo, epsLido;
+static pthread_mutex_t epsTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static void epsLer(void) {   // under epsTrava
+  char *t, *p;
+  int n = 0;
+  if (epsLido) return;
+  epsLido = 1;
+  t = dados_ler(EPS_ARQ);
+  for (p = t; p && *p && n < EPS_MAX; ) {
+    char *fim = strchr(p, '\n'), *tab;
+    if (fim) *fim = 0;
+    tab = strchr(p, '\t');
+    if (tab && tab > p && tab[1]) {
+      *tab = 0;
+      snprintf(epsT[n].chave, sizeof epsT[n].chave, "%s", p);
+      snprintf(epsT[n].sin, sizeof epsT[n].sin, "%s", tab + 1);
+      epsT[n++].estado = EPS_TEM;
+    }
+    p = fim ? fim + 1 : NULL;
+  }
+  free(t);
+}
+static void epsGravar(void) {
+  size_t cap = EPS_MAX * (sizeof epsT[0].chave + sizeof epsT[0].sin + 2) + 1, w = 0;
+  char *t = malloc(cap);
+  int i;
+  if (!t) return;
+  t[0] = 0;
+  pthread_mutex_lock(&epsTrava);
+  for (i = 0; i < EPS_MAX; i++)
+    if (epsT[i].estado == EPS_TEM)
+      w += (size_t)snprintf(t + w, cap - w, "%s\t%s\n", epsT[i].chave, epsT[i].sin);
+  pthread_mutex_unlock(&epsTrava);
+  dados_gravar_leve(EPS_ARQ, t);
+  free(t);
+}
+// Only the worker calls it, and there is one worker at a time.
+static int epsBaixar(const char *id, int temp, int ep, const char *lingua, char *sin, size_t ns) {
+  static struct { char id[24]; long tv; } serie[32];
+  static int giro;
+  const char *k = desc_chave_tmdb();
+  char url[360], *c;
+  long tv = 0;
+  int i;
+  sin[0] = 0;
+  if (!k || !k[0] || !ajustes_tmdb_basico()) return 0;
+  for (i = 0; i < 32 && !tv; i++) if (!strcmp(serie[i].id, id)) tv = serie[i].tv;
+  if (!tv) {
+    snprintf(url, sizeof url, "%s/find/%s?api_key=%s&external_source=imdb_id", TMDB, id, k);
+    c = rede_baixar(url, 8);
+    if (!c) return 0;
+    { const char *p = js_array(c, NULL, "tv_results");
+      if (p) tv = (long)js_num(p, js_fim(p), "id", 0.0); }
+    free(c);
+    if (tv <= 0) return 0;
+    snprintf(serie[giro].id, sizeof serie[giro].id, "%s", id);
+    serie[giro].tv = tv;
+    giro = (giro + 1) % 32;
+  }
+  for (i = 0; i < 2 && !sin[0]; i++) {
+    if (i && !strncmp(lingua, "en", 2)) break;
+    snprintf(url, sizeof url, "%s/tv/%ld/season/%d/episode/%d?api_key=%s&language=%s",
+             TMDB, tv, temp, ep, k, i ? "en-US" : lingua);
+    c = rede_baixar(url, 8);
+    if (!c) continue;
+    js_texto_raiz(c, "overview", sin, ns);
+    free(c);
+  }
+  for (char *p = sin; *p; p++) if (*p == '\t' || *p == '\n' || *p == '\r') *p = ' ';
+  return sin[0] != 0;
+}
+static void *fioSinopseEp(void *u) {
+  int novos = 0;
+  (void)u;
+  for (;;) {
+    char chave[56], id[24], lingua[16], sin[900];
+    int i, q = -1, temp = 0, ep = 0, ok;
+    pthread_mutex_lock(&epsTrava);
+    for (i = 0; i < EPS_MAX; i++)   // the last one looked at first: it is the one on screen
+      if (epsT[i].estado == EPS_PEDIDO && (q < 0 || epsT[i].uso > epsT[q].uso)) q = i;
+    if (q < 0 && !novos) { epsVivo = 0; pthread_mutex_unlock(&epsTrava); return NULL; }
+    if (q >= 0) snprintf(chave, sizeof chave, "%s", epsT[q].chave);
+    pthread_mutex_unlock(&epsTrava);
+    if (q < 0) { epsGravar(); novos = 0; continue; }
+    ok = sscanf(chave, "%23[^:]:%d:%d|%15s", id, &temp, &ep, lingua) == 4 &&
+         epsBaixar(id, temp, ep, lingua, sin, sizeof sin);
+    pthread_mutex_lock(&epsTrava);
+    if (!strcmp(epsT[q].chave, chave)) {
+      snprintf(epsT[q].sin, sizeof epsT[q].sin, "%s", ok ? sin : "");
+      epsT[q].estado = ok ? EPS_TEM : EPS_NAO;
+      epsT[q].quando = (long)time(NULL);
+      novos += ok;
+    }
+    pthread_mutex_unlock(&epsTrava);
+  }
+}
+int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *dst, size_t n) {
+  char chave[56];
+  size_t ni;
+  int i, vaga = 0, tem = 0, abrir = 0;
+  if (!imdb || strncmp(imdb, "tt", 2) || temporada <= 0 || episodio <= 0 || !dst || !n) return 0;
+  ni = strcspn(imdb, ":");
+  if (ni > 20) return 0;
+  snprintf(chave, sizeof chave, "%.*s:%d:%d|%.15s", (int)ni, imdb, temporada, episodio, desc_tmdb_idioma());
+  pthread_mutex_lock(&epsTrava);
+  epsLer();
+  for (i = 0; i < EPS_MAX && strcmp(epsT[i].chave, chave); i++)
+    if (epsT[i].uso < epsT[vaga].uso) vaga = i;
+  if (i < EPS_MAX) {
+    vaga = i;
+    tem = epsT[i].estado == EPS_TEM;
+    if (tem) snprintf(dst, n, "%s", epsT[i].sin);
+    // Nothing found (or no network): asked again after ten minutes.
+    else if (epsT[i].estado == EPS_NAO && (long)time(NULL) - epsT[i].quando > 600) { epsT[i].estado = EPS_PEDIDO; abrir = 1; }
+  } else {
+    snprintf(epsT[vaga].chave, sizeof epsT[vaga].chave, "%s", chave);
+    epsT[vaga].sin[0] = 0;
+    epsT[vaga].estado = EPS_PEDIDO;
+    abrir = 1;
+  }
+  epsT[vaga].uso = ++epsUso;
+  if (abrir && !epsVivo) {
+    pthread_t t;
+    epsVivo = 1;
+    if (pthread_create(&t, NULL, fioSinopseEp, NULL) != 0) epsVivo = 0;
+    else pthread_detach(t);
+  }
+  pthread_mutex_unlock(&epsTrava);
+  return tem;
 }
 
 // Publishes the critical part before any optional enrichment. That way the episodes row appears after the first response, without waiting for
@@ -7310,9 +7877,11 @@ static int tmdbElenco(const char *json, CatItem *d, int soVazios) {
 }
 
 // Blocking lookup for the detail worker. Never confuse transport errors with absence.
+// Casa (2026-12-16): the app's key even with "TMDB data" off, because this runs only on an explicit OK on a
+// face (see resolverId in pessoa.c). Before, those accounts got "try again" on every actor.
 long desc_buscar_pessoa(const char *nome, long titulo, const char *tipo) {
   char termo[193], url[600];
-  const char *chave = desc_chave_tmdb(), *p, *resultados;
+  const char *chave = desc_chave_tmdb_reserva(), *p, *resultados;
   long melhor = 0;
   int melhorTitulo = 0;
   double popularidade = -1;
@@ -7645,6 +8214,7 @@ static int parsearEpisodios(const char *corpo, CatEp *eps, int max) {
       if (!e->nome[0]) js_texto(p, f, "title", e->nome, sizeof e->nome);
       js_texto(p, f, "overview", e->sinopse, sizeof e->sinopse);
       if (!e->sinopse[0]) js_texto(p, f, "description", e->sinopse, sizeof e->sinopse);
+      descSinopseLingua(e->sinopse);
       js_texto(p, f, "thumbnail", e->thumb, sizeof e->thumb);
       js_texto(p, f, "runtime", e->duracao, sizeof e->duracao);
       metaprov_duracao(e->duracao, sizeof e->duracao);   // "25min" -> "25 min"
@@ -9932,3 +10502,4 @@ void desc_abrir_sessao(void) {
 }
 
 #include "scout.inc"
+#include "embreve.inc"   // Casa (2026-12-15): upcoming movies row

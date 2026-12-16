@@ -91,7 +91,9 @@ static void doTitulo(const CatItem *ci, IlhaCartao *c) {
 
 void ilhacart_player_saiu(int indice, double posSeg, double durSeg, int t, int e) {
   ilhacart_validar_identidade();
-  const CatItem *ci = sessao_logada() && sessao_usuario()[0] &&
+  // Casa (2026-12-14): "Retomar agora" off in Nuviofy = no mini window, so no live card to put in it either.
+  // Casa (2026-12-15): and in every other Home too: the clock's resume card is a "Resume now" as well (owner: remove it everywhere).
+  const CatItem *ci = sessao_logada() && sessao_usuario()[0] && ajustes_retomar_agora() &&
                      home_retorno_vale(indice, posSeg, durSeg) ? cat_item(indice) : NULL;
   if (!ci || !ci->imdb[0]) { temVivo = 0; ilha_cartao(ILHA_VIVO, NULL); return; }
   memset(&vivo, 0, sizeof vivo);

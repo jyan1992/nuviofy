@@ -288,9 +288,15 @@ void desc_mesclar_episodios(CatEp *base, int nb, const CatEp *outro, int no,
 // metadata addon when the person prefers it, or TMDB in the configured language (#176). A cheap, repeatable call: what was
 // already resolved comes from the cache.
 void desc_localizar_indices(const int *idx, int n);
+// Casa (2026-12-15): language poster, localized title and "the language has no logo" from the localized cache, for the
+// drawing; an unknown title is queued for the network. 1 = known.
+int desc_loc_arte(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,
+                  int *semLogo);
 // Synopsis of the candidates for the highlight (catalog indices), requested from the same /meta as the detail, on its own
 // thread and one request at a time. Whoever fails stays without a synopsis, with the failure in the log. See the block in descoberta.c.
 void desc_sinopse_hero(const int *idx, int n);
+// Casa (2026-12-15): the plot of one episode (imdb with or without ":s:e"). 1 = filled; 0 = not known yet.
+int desc_sinopse_episodio(const char *imdb, int temporada, int episodio, char *dst, size_t n);
 // Already-known localized text and art (memory + loc-texto.txt) applied to the catalog that came from the cache, without
 // network (#213). Returns how many changed.
 int desc_localizar_catalogo_cache(void);
@@ -344,6 +350,13 @@ int desc_scout_refazer(void);            // works the list out again in the back
 typedef struct { short num, eps; } DescScoutTemp;
 unsigned desc_scout_temporadas_pedir(const char *imdb, long tmdb);
 int desc_scout_temporadas_ler(unsigned bilhete, DescScoutTemp *t, int max);
+
+// Casa (2026-12-15): the "Filmes em breve" Home row (embreve.inc): movies coming out in the next months, from TMDB.
+// Its key, for whoever has to tell it apart (home.c draws the release date on its cards, fileiras.c files it as an
+// app row). `desc_em_breve_data` writes the short release date ("12 fev", "12 FEV" with `maiusc`) of a title of that
+// row; 0 when the title is not in it. Cheap: a lock and a scan of 20, safe from the drawing thread.
+#define DESC_EM_BREVE_CHAVE "upcoming_movies"
+int desc_em_breve_data(const char *imdb, int maiusc, char *dst, size_t cap);
 
 // THE FIRST UNWATCHED EPISODE ON THE TV (vistonao_primeira), set by app.c. Without it, the "next" of Continuar assistindo
 // stays as the remote gave it.

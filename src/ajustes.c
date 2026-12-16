@@ -2,6 +2,7 @@
 // Todas as preferencias abrem um seletor com rascunho; OK confirma e Voltar
 // cancela. A lista mostra valor e chevron, a ficha explica alcance e padrao.
 // IDs, chaves persistidas e indices de valores continuam os legados.
+#include "teclach.h"
 #include "ajustes.h"
 #include "legfontes.h"
 #include "logrede.h"
@@ -57,6 +58,7 @@
 #include "contalib.h"
 #include "sync.h"
 #include "perfis.h"
+#include "menu.h"   // Casa (2026-12-15): menu_pedir_trocar
 #include "ltv.h"
 #include "guia.h"
 #include "perfilinfantil.h"
@@ -155,7 +157,11 @@ static GfxRect ajTelaR(void) { return (GfxRect){0, 0, NV_VTELA_W, NV_VTELA_H}; }
 #ifndef NV_VERSAO
 #define NV_VERSAO "dev"
 #endif
-#define AJ_VERSAO       NV_VERSAO
+// Casa (2026-12-14): an alpha build shows its whole number ("2.1.5-alpha.2"); the suffix comes from tools/env.sh.
+#ifndef NV_VERSAO_PRE
+#define NV_VERSAO_PRE ""
+#endif
+#define AJ_VERSAO       NV_VERSAO NV_VERSAO_PRE
 
 // TEXTO SOBRE A COR DE REALCE: BRANCO, a nao ser que o realce seja branco (ou
 // quase). Regra do dono (21/09/2026): "se nao for branco o accent, a cor de
@@ -741,6 +747,17 @@ typedef enum {
   AJ_TAXA_FILME,    // Casa (2026-12-14): TV refresh rate follows the film even when the switch blanks the screen. Android-only, LOCAL, append-only.
   AJ_LEMBRAR_PERFIL, // Casa (2026-12-14): from Nuvio Legacy 2.0.9 (Namer03, GPL-3.0). Open the last profile at launch. V_LIGA, off by default. LOCAL, append-only.
   AJ_WETRAKR,       // Casa (2026-12-14): WeTrakr sign-in (wetrakr.h). Action, per profile, append-only.
+  AJ_CANAL_ATUAL,   // Casa (2026-12-14): update channel, Beta (normal releases) or Alpha (also pre-releases). LOCAL, append-only.
+  AJ_RETOMAR_AGORA, // Casa (2026-12-14): "Resume now" (the strip, or the mini window in Nuviofy) on/off. V_LIGA, off by default since 2026-12-15 (owner: "off by default everywhere"). LOCAL, append-only.
+  AJ_HERO_ESTILO,   // Casa (2026-12-14): hero style of the Nuviofy home (AJ_HERO_ESTILO_*). LOCAL, append-only.
+  AJ_CW_VISUAL,     // Casa (2026-12-14): shape of "Continue watching" on the Nuviofy home (AJ_CW_VISUAL_*). LOCAL, append-only.
+  AJ_HERO_CW,       // Casa (2026-12-14): the hero shows the title under the focus in "Continue watching" too. V_LIGA, on by default. LOCAL, append-only.
+  AJ_FUNDO_NUV,     // Casa (2026-12-14): Nuviofy home background tinted with the colour of the hero's art. V_LIGA, on by default. LOCAL, append-only.
+  AJ_LIVE_SETAS,    // Casa (2026-12-15): Up/Down on a live channel zap (0, default) or open the channel list (1). Reddit, Nvidia Shield user. LOCAL, append-only.
+  AJ_SEGNALA,       // Casa (2026-12-15): "Report a problem", a QR to download a short cleaned log (logrede.h). Action, append-only.
+  AJ_SELO_ESTILO,   // Casa (2026-12-15): item 52, Details age badge, old TV badges (0, default) or official Italian age (1). LOCAL, append-only.
+  AJ_SELO_ICONES,   // Casa (2026-12-15): Details page, content icons (violence, sex, language, drugs, fear) next to the age badge. V_LIGA, on by default. LOCAL, append-only.
+  AJ_DOWNMIX,       // Casa (2026-12-16): Reddit (Historical_Ice_6826), surround audio mixed down to stereo by the app (DownmixAudioProcessor.kt). V_LIGA, off by default. Android-only, LOCAL, append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -848,6 +865,22 @@ static const char *V_PROPORCAO[] = { "Último usado", "Original", "Recortar", "E
 static const char *V_LOGO_APP[] = { "Novo", "Clássico" };
 static const char *V_BUSCA_NUVIO[] = { "Primeiro", "Por último", "Desligado" };
 static const char *V_BUSCA_ESTILO[] = { "Clássica", "Unificada" };   // Casa (2026-12-14)
+// Casa (2026-12-14): hero style of the Nuviofy home; the order is the AJ_HERO_ESTILO_* enum of ajustes.h.
+static const char *V_HERO_ESTILO[] = { "Carrossel suspenso", "Horizonte", "Programação", "Tela cheia" };
+// Casa (2026-12-14): the order is the AJ_CW_VISUAL_* enum of ajustes.h.
+static const char *V_CW_VISUAL[] = { "Pílulas", "Episódio", "Painel", "Zoom" };   // Casa (2026-12-15): "Zoom" appended, the new default
+// Casa (2026-12-16): the Nuviofy background gained a third value, pure black for OLED screens (owner's request,
+// a user asked for an AMOLED mode). The indices are the old V_LIGA ones (0 = tinted, 1 = near black), so the
+// saved value keeps its meaning; 2 is new and turns every page background to #000.
+static const char *V_FUNDO_NUV[] = { "Cor do destaque", "Quase preto", "Preto AMOLED" };
+// Casa (2026-12-14): update channel. The index is what is saved: 0 = Beta (normal releases, the old behaviour), 1 = Alpha
+// (also the GitHub pre-releases, tags like v2.1.5-alpha.1). Never reorder; a third channel goes at the end.
+static const char *V_CANAL_ATUAL[] = { "Beta", "Alpha" };
+// Casa (2026-12-15): what Up/Down do on a live channel with the controls hidden.
+static const char *V_LIVE_SETAS[] = { "Trocam de canal", "Abrem a lista" };
+// Casa (2026-12-15): item 52, the age badge of the Details page. Index saved: 0 = old Italian TV badges (green/yellow/red
+// figure), 1 = official Italian age in a circle (T, 6+, 14+, 18+). Never reorder.
+static const char *V_SELO_ESTILO[] = { "Bolinhas da TV antiga", "Idade oficial (Itália)" };
 static const char *V_TAXA_FILME[] = { "Só sem interrupção", "Sempre" };   // Casa (2026-12-14)
 static const char *V_ABERTURA[] = { "Padrão", "Só esmaece", "Direto" };
 // #202: "Instantâneo" e 15/30 s, como o "Stream Selection Timeout" do
@@ -1907,6 +1940,17 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Frequência da tela igual à do vídeo", V_TAXA_FILME, 2),   // local: taxaFilmeLocal
   ESC("Lembrar o último perfil", V_LIGA, 2),                    // local: lembrarPerfilLocal
   ACAO("WeTrakr"),                                  // Casa (2026-12-14): wetrakr.h
+  ESC("Canal de atualização", V_CANAL_ATUAL, 2),            // local: canalAtualLocal
+  ESC("Retomar agora", V_LIGA, 2),                          // local: retomarAgoraLocal2
+  ESC("Estilo do destaque", V_HERO_ESTILO, 4),              // Casa (2026-12-14): local: heroEstiloLocal
+  ESC("Formato de Continuar assistindo", V_CW_VISUAL, 4),   // local: cwVisualLocal2 (Casa 2026-12-15: + Zoom)
+  ESC("Destaque segue Continuar assistindo", V_LIGA, 2),    // local: heroCwLocal
+  ESC("Fundo da tela", V_FUNDO_NUV, 3),                     // local: fundoHeroLocal (Casa 2026-12-16: + AMOLED)
+  ESC("Cima e baixo no canal ao vivo", V_LIVE_SETAS, 2),    // Casa (2026-12-15): local: liveSetasLocal
+  ACAO("Relatar um problema"),                              // Casa (2026-12-15): logrede_segnala_aprire
+  ESC("Estilo do selo de idade", V_SELO_ESTILO, 2),         // Casa (2026-12-15): item 52, local: seloEstiloLocal
+  ESC("Ícones de conteúdo", V_LIGA, 2),                     // Casa (2026-12-15): local: seloIconesLocal
+  ESC("Converter o áudio para estéreo", V_LIGA, 2),         // Casa (2026-12-16): local: downmixLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2254,6 +2298,17 @@ static const char *CHAVE[] = {
   "taxaFilmeLocal",
   "lembrarPerfilLocal",
   "-wetrakr",   // Casa (2026-12-14): an action, nothing stored here (wetrakr-p<N>.txt)
+  "canalAtualLocal",     // Casa (2026-12-14): update channel
+  "retomarAgoraLocal2",  // Casa (2026-12-15): renamed so the new factory value (off) reaches TVs that stored the old "on" default, at the owner's request
+  "heroEstiloLocal",     // Casa (2026-12-14): hero style of the Nuviofy home
+  // Casa (2026-12-15): cwVisualLocal became cwVisualLocal2 so the new factory shape (Zoom) reaches the TVs that
+  // stored the old "Pills" default (the file always wins over the default), as done for retomarAgoraLocal2.
+  "cwVisualLocal2", "heroCwLocal", "fundoHeroLocal",   // Casa (2026-12-14); the last one was fundoNuviofyLocal, off, in the test builds
+  "liveSetasLocal",      // Casa (2026-12-15): Up/Down on a live channel
+  "-segnala",            // Casa (2026-12-15): "Report a problem", an action, nothing stored
+  "seloEstiloLocal",     // Casa (2026-12-15): item 52, age badge style of the Details page
+  "seloIconesLocal",     // Casa (2026-12-15): content icons next to the age badge of the Details page
+  "downmixLocal",        // Casa (2026-12-16): surround to stereo, Android player
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -2735,6 +2790,11 @@ static int apoioAberto;   // painel com os QRs de "Apoiar o projeto" (ajustes_ux
 static void apoioAbrir(void);
 static void apoioEvento(const SDL_Event *e);
 static void apoioDesenhar(void);
+// Casa (2026-12-15): "Report a problem" panel with the QR of the report (ajustes_ux_apoio.inc).
+static int segnalaAberto;
+static void segnalaAbrir(void);
+static void segnalaEvento(const SDL_Event *e);
+static void segnalaDesenhar(void);
 int  ajustes_opcao_em_foco(void) { return focoOp; }
 // Categoria mostrada na lista. Com o foco no indice ela e a categoria em foco
 // la; com o foco na lista, a do item.
@@ -3072,6 +3132,15 @@ int ajustes_taxa_filme(void) {
   return 0;
 #endif
 }
+// Casa (2026-12-16): asked on Reddit. 1 = the Android player decodes every audio track in the app and mixes it
+// down to two channels (no passthrough), for TV speakers, headphones and soundbars that get quiet dialogue.
+int ajustes_downmix(void) {
+#ifdef NV_ANDROID
+  return lig(AJ_DOWNMIX);
+#else
+  return 0;
+#endif
+}
 int ajustes_fonte_escopo(void)      { int v = valor[AJ_FONTE_ESCOPO]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_fonte_regex_modo(void)  { int v = valor[AJ_FONTE_REGEX]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_fonte_usar_outros(void) { return lig(AJ_FONTE_OUTROS); }
@@ -3310,7 +3379,7 @@ static int ajOpcaoDisponivel(int op) {
   if ((op == AJ_ENVIAR_LOG || op == AJ_ENVIO_AUTO) && !ajRecUrl()[0]) return 0;
   if (op == AJ_NOVIDADES20 && ajustes_home_nuviofy()) return 0;
 #ifndef NV_ANDROID
-  if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING || op == AJ_TAXA_FILME) return 0;
+  if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING || op == AJ_TAXA_FILME || op == AJ_DOWNMIX) return 0;   // Casa (2026-12-16): + downmix
 #endif
 #ifndef NV_TOUCH_UI
   if (op == AJ_INTERFACE_MODO) return 0;
@@ -3957,6 +4026,20 @@ int ajustes_cw_do_episodio_mais_alto(void) { return lig(AJ_CW_FURTHEST); }
 int ajustes_cw_mostrar_nao_exibidos(void)  { return lig(AJ_CW_NAO_EXIBIDOS); }
 int ajustes_cw_ordem(void)            { return valor[AJ_CW_ORDEM]; }
 int ajustes_cw_retido_tambem(void)    { return lig(AJ_CW_RETIDO_TAMBEM); }
+// Casa (2026-12-14): 1 = Alpha channel (pre-releases too), 0 = Beta (normal releases only, the old behaviour).
+int ajustes_canal_alfa(void)          { return valor[AJ_CANAL_ATUAL] == 1; }
+// Casa (2026-12-14): 0 = no "Resume now": no strip on any Home, no mini window in Nuviofy (and the title stays in "Continue watching").
+int ajustes_retomar_agora(void)       { return lig(AJ_RETOMAR_AGORA); }
+// Casa (2026-12-14): 0..3 (AJ_HERO_ESTILO_*); a saved value out of range counts as the default.
+int ajustes_hero_estilo(void)         { int v = valor[AJ_HERO_ESTILO]; return v >= 0 && v < AJ_HERO_ESTILO_N ? v : AJ_HERO_ESTILO_CARROSSEL; }
+// Casa (2026-12-14): shape of "Continue watching" on the Nuviofy home, hero following that row, tinted page.
+int ajustes_cw_visual(void)           { int v = valor[AJ_CW_VISUAL]; return v >= 0 && v < AJ_CW_VISUAL_N ? v : AJ_CW_VISUAL_ZOOM; }   // Casa (2026-12-15): falls back on the new default
+int ajustes_hero_cw(void)             { return lig(AJ_HERO_CW); }
+int ajustes_fundo_nuv(void)           { return lig(AJ_FUNDO_NUV) && ajustes_home_nuviofy(); }
+int ajustes_amoled(void)              { return valor[AJ_FUNDO_NUV] == 2 && ajustes_home_nuviofy(); }   // Casa (2026-12-16)
+int ajustes_live_setas_lista(void)    { return valor[AJ_LIVE_SETAS] == 1; }   // Casa (2026-12-15)
+int ajustes_selo_oficial(void)        { return valor[AJ_SELO_ESTILO] == 1; }   // Casa (2026-12-15): item 52
+int ajustes_selo_icones(void)         { return lig(AJ_SELO_ICONES); }   // Casa (2026-12-15): content icons of the Details badge line
 int ajustes_ps_continuar(void)        { return lig(AJ_PS_CONTINUAR); }
 int ajustes_dts_ac3(void)             { return valor[AJ_DTS_AC3] == 1; }
 // .tpk: HLS (o TS continuo e so a troca automatica de video_tpk.c) ou desligado.
@@ -6250,6 +6333,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_QUALIDADE_IMG:  /* resolucao da arte decodificada: idem */
     case AJ_ENVIO_AUTO:     /* consentimento de envio de registro deste aparelho */
     case AJ_LOG_REDE:       /* pagina de registro na rede desta casa */
+    case AJ_SEGNALA:        /* Casa (2026-12-15): the report comes from this TV's log */
     case AJ_ANIM:           /* animacoes reduzidas: acessibilidade nesta TV */
     case AJ_FIL_LIMITE:     /* fileiras da home: por aparelho (fileirasui-p<N>.txt) */
     case AJ_FIL_ORDEM:
@@ -6299,6 +6383,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_LIVETV_RES: case AJ_LIVETV_FORMATO: case AJ_LIVETV_ESPERA:
     case AJ_LIVETV_DIAG: case AJ_LIVETV_MODO: case AJ_LIVETV_PROXY: /* rede e provedor desta casa: o web nao tem */
     case AJ_LIVETV_SUGERIR:
+    case AJ_LIVE_SETAS:     /* Casa (2026-12-15): how this TV's remote is used */
     case AJ_PERFIL_PESQ:    /* estado em recomenda.c, por conta: nunca no blob */
     case AJ_PERFIL_EDITAR:
     case AJ_PERFIL_INFANTIL: /* marca por perfil em perfilinfantil.c; a conta nao tem a coluna */
@@ -6314,6 +6399,12 @@ static int somenteDesteAparelho(int op) {
     case AJ_BUSCA_CINEMETA: /* o web nao tem esta escolha */
     case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM: /* idem (#311) */
     case AJ_BUSCA_ESTILO:   /* Casa (2026-12-14): a taste of this TV's owner, the web has no such choice */
+    case AJ_CANAL_ATUAL:    /* Casa (2026-12-14): which app builds this TV is offered; the web has no such choice */
+    case AJ_RETOMAR_AGORA:  /* Casa (2026-12-14): a taste of this TV's owner; the web has no such choice */
+    case AJ_HERO_ESTILO:    /* Casa (2026-12-14): idem, a choice of this TV */
+    case AJ_CW_VISUAL: case AJ_HERO_CW: case AJ_FUNDO_NUV:   /* Casa (2026-12-14): idem */
+    case AJ_SELO_ESTILO:    /* Casa (2026-12-15): item 52, a taste of this TV's owner; the web has no such choice */
+    case AJ_SELO_ICONES:    /* Casa (2026-12-15): idem */
     case AJ_ESMAECER: case AJ_BRILHO_PLAYER: /* o painel OLED e desta TV */
     case AJ_PROPORCAO_PADRAO: /* o aspecto e a tela desta TV */
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO:
@@ -6346,6 +6437,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_LOGO_TRAILER:   /* so a protecao de OLED desta TV */
     case AJ_TUNNELING:     /* Hardware playback capabilities belong to this device. */
     case AJ_TAXA_FILME:    /* Casa (2026-12-14): the modes on offer are this TV's */
+    case AJ_DOWNMIX:       /* Casa (2026-12-16): the speakers are this TV's */
     case AJ_LEMBRAR_PERFIL: /* Casa (2026-12-14): who opens the app is a matter of this TV */
     case AJ_MDB_VISTO:     /* Casa (2026-12-14): goes with the key typed on this TV */
     case AJ_HDR_INTERFACE: /* HDR output belongs to this panel. */
@@ -6420,13 +6512,15 @@ static int soNaTv(int op) {
     case AJ_DESCANSO_ESTILO: case AJ_DESCANSO_FONTE:
     case AJ_CACHE_SEEK: case AJ_TRAILER_ZOOM_TPK: case AJ_LEG_SYNC_AUDIO:
     case AJ_LIVETV_RES: case AJ_LIVETV_FORMATO: case AJ_LIVETV_ESPERA:
-    case AJ_LIVETV_DIAG: case AJ_LIVETV_MODO: case AJ_LIVETV_PROXY:
+    case AJ_LIVETV_DIAG: case AJ_LIVETV_MODO: case AJ_LIVETV_PROXY: case AJ_LIVE_SETAS:
     case AJ_P2P_LIGADO: case AJ_JF_LIGADO: case AJ_POSTER_PROV: case AJ_EPG_PAIS:
     case AJ_P2P_LIMITE: case AJ_P2P_DESTINO: case AJ_RELOGIO_12H:
     case AJ_AUDIO_OFFSET: case AJ_DTS_AC3: case AJ_DV_MKV: case AJ_DV7:
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO: case AJ_BUFFER:
     case AJ_INTERFACE_MODO: case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
     case AJ_TUNNELING: case AJ_TAXA_FILME: case AJ_LEMBRAR_PERFIL: case AJ_MDB_VISTO: case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_LEG_SYNC_AUTO:
+    case AJ_DOWNMIX:       /* Casa (2026-12-16) */
+    case AJ_CANAL_ATUAL:   /* Casa (2026-12-14): the app is one per TV, so is its update channel */
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: case AJ_VIDRO_QUALIDADE:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA:
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_TEXTO: case AJ_FONTE_PRAZO:
@@ -7015,7 +7109,7 @@ static int foraDestaPlataforma(int op) {
   if (op == AJ_DV7) return 1;
 #endif
 #ifndef NV_ANDROID
-  if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_TUNNELING || op == AJ_TAXA_FILME) return 1;
+  if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_TUNNELING || op == AJ_TAXA_FILME || op == AJ_DOWNMIX) return 1;   // Casa (2026-12-16): + downmix
 #endif
 #if defined(NV_ANDROID) && !defined(NV_P2P_MOTOR)
   if (op == AJ_P2P_LIMITE || op == AJ_P2P_DESTINO) return 1;
@@ -7164,7 +7258,10 @@ void ajustes_encerrar(void) {
   if (fileirasBusca) { fileirasBusca = 0; desc_repetir(); }
   faRetornarFolha = 0; pfSaida(); uxCancelar(); uxRetornarOp = -1; guiaFechar(); ajlog_vazar_tudo();
 }
-int ajustes_quer_sair(void) { return sair; }
+// Casa (2026-12-15): the request is consumed when read, like explorar/perfil/agenda. Left set, it
+// fired again on the next frame after the top bar had opened over the screen, and with the exit key
+// already forgotten the app went back to Home: "in Search, Left or Up at the edge goes back".
+int ajustes_quer_sair(void) { int v = sair; sair = 0; return v; }
 
 // Valor das linhas so de leitura. O espaco em disco NAO e um numero inventado:
 // vem do cache de texturas, que e exatamente o que "imagens" consome no
@@ -7702,6 +7799,10 @@ static int inativa(int op) {
     // O fundo em tela cheia e da Moderna: no Padrao o destaque e um banner e na
     // Dinamica ele e sempre de ponta a ponta e rola junto com as fileiras.
     case AJ_HERO_CHEIO:   return ajustes_home_layout() != HOME_LAYOUT_MODERNA || ajustes_home_nuviofy();   // Casa: Nuviofy forces it
+    case AJ_HERO_ESTILO:  return !ajustes_home_nuviofy();   // Casa (2026-12-14): only the Nuviofy home has these hero styles
+    case AJ_CW_VISUAL:    return !ajustes_home_nuviofy() || !ajustes_cw_ligado() || valor[AJ_CW_ESTILO] == 2;   // Casa (2026-12-14): 2 = plain posters
+    case AJ_HERO_CW:      return !ajustes_home_nuviofy() || !ajustes_cw_ligado();
+    case AJ_FUNDO_NUV:    return !ajustes_home_nuviofy();
     case AJ_EP_TAMANHO:   return ajustes_home_layout() != HOME_LAYOUT_MODERNA;
     // #162: o Descobrir do app web (navegar catalogos por tipo e genero) ainda
     // nao existe nesta TV — o "Explorar" daqui e outra tela. A escolha vem e
@@ -8351,7 +8452,9 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_BUSCA_ORIGEM: return "Ligado (padrão): cada grupo de resultados diz de qual fonte veio, como de AIOMetadata. Desligado: só o nome do grupo. Com uma única fonte de busca ativa, a fonte nunca aparece.";
     case AJ_ENQUETES: return "Ligado, o Nuvio pode convidar você a votar numa enquete curta na ilha do relógio. Desligado, nenhuma aparece. A escolha fica na sua conta.";
     case AJ_RELOGIO: return "Desligado, a pílula do relógio não fica na tela em repouso. Os avisos continuam saindo dela: ela aparece só para o aviso e some depois.";
-    case AJ_SAIDA_PLAYER: return "Ao sair de um filme ou episódio no meio. Home: o vídeo encolhe até a pílula do relógio, que fica com o título para você retomar (CH+). Página do título: volta para onde você estava. Só vale com o relógio na tela; terminar o título segue para o próximo episódio como sempre.";
+    // Casa (2026-12-14): the CH+ is only named when the remote has it (teclach.h).
+    case AJ_SAIDA_PLAYER: return teclach_existe() ? "Ao sair de um filme ou episódio no meio. Home: o vídeo encolhe até a pílula do relógio, que fica com o título para você retomar (CH+). Página do título: volta para onde você estava. Só vale com o relógio na tela; terminar o título segue para o próximo episódio como sempre."
+      : "Ao sair de um filme ou episódio no meio. Home: o vídeo encolhe até a pílula do relógio, que fica com o título para você retomar. Página do título: volta para onde você estava. Só vale com o relógio na tela; terminar o título segue para o próximo episódio como sempre.";
     case AJ_TAM_MAX: return "Na escolha automática, fontes maiores que este tamanho ficam para o fim da fila. Serve para quem tem franquia de internet limitada. Só vale para arquivos com tamanho conhecido; se só houver fontes fora da faixa, a melhor delas ainda toca.";
     case AJ_FONTE_ESCOPO: return "De onde o automático pode tocar: todas as fontes, só os add-ons instalados ou só os plugins ligados. Fica no seu perfil.";
     case AJ_FONTE_ADDONS_PERM: return "Os add-ons que o automático usa primeiro, como os do seu idioma. Nenhum marcado = todos. A lista de fontes continua mostrando tudo.";
@@ -8364,7 +8467,8 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_FONTE_REGEX_MODELO: return "Padrões prontos: idiomas como os add-ons escrevem, áudio MULTI ou DUAL, 4K e Remux. Escolher um troca o padrão da regex.";
     case AJ_ESPACO_FILEIRAS: return "O espaço vertical entre uma fileira da Home e a seguinte. Com menos cabem mais fileiras na tela, com mais a Home fica mais arejada.";
     case AJ_ESPACO_TITULOS: return "O espaço horizontal entre os cartazes de uma fileira da Home.";
-    case AJ_TAXA_FILME: return "Só sem interrupção (padrão): a TV muda de frequência apenas quando consegue sem apagar a imagem. Sempre: a TV passa para a frequência do vídeo (24, 25, 50 Hz) mesmo que a tela fique preta por um instante, e volta ao sair. Vale a partir do próximo vídeo.";
+    case AJ_DOWNMIX: return "Ligado: o app decodifica todo áudio surround (5.1, 7.1, Dolby, DTS) e o mistura em dois canais, com o canal das falas em primeiro plano. Serve para alto-falantes da TV, fones e barras de som em que as vozes ficam baixas. O som não vai mais em bitstream para o receiver. Vale a partir do próximo vídeo.";   // Casa (2026-12-16)
+    case AJ_TAXA_FILME: return "Só sem interrupção (padrão): a TV muda de frequência apenas quando consegue sem apagar a imagem. Sempre: a TV passa para a frequência do vídeo (24, 25, 50 Hz) mesmo que a tela fique preta por um instante, e os canais ao vivo a 25 fps vão para 50 Hz. Ao sair, 24 e 25 Hz voltam ao normal; 50 Hz fica, para a tela não apagar de novo. Vale a partir do próximo vídeo.";
     case AJ_TUNNELING: return "Sincronização de áudio e vídeo por hardware. Pode melhorar a reprodução em alguns aparelhos Android TV. Vale a partir do próximo vídeo.";
     case AJ_HDR_INTERFACE: return "HDR experimental para os menus. Branco limitado a 203 nits. Reinicie o app após mudar. Sem suporte, usa SDR.";
     case AJ_AMPLIAR_UI: return "Só vale com a resolução em 1080p ou 720p: o app amplia a interface para a tela (usa mais GPU). Na Automática e na 4K quem amplia é a TV. Reinicie o app depois de mudar.";
@@ -8388,6 +8492,17 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_DV_MKV: return "Arquivos MKV em Dolby Vision perfil 5 ou 8 tocam com o Dolby Vision ligado, em vez de HDR10. O áudio Dolby Digital e Dolby Digital Plus vai direto para a TV. Se a conexão não acompanhar, o vídeo continua em HDR10. Só em TVs LG com webOS 4 ou mais novo.";
     case AJ_DV7: return "Converte MKV Dolby Vision perfil 7 para 8.1. Mantém o vídeo base e os metadados dinâmicos; descarta a camada de melhoria, incluindo FEL. Vale para o próximo vídeo.";
     case AJ_CW_RETIDO_TAMBEM: return "Quando o título está na ilha ou em Retomar agora, mostra também na fileira Continuar assistindo.";
+    // Casa (2026-12-14): asked on Reddit ("Resume now" repeats "Continue watching").
+    case AJ_HERO_ESTILO: return "Escolhe o formato do destaque no topo da tela inicial Nuviofy.";   // Casa (2026-12-14)
+    // Casa (2026-12-15): new text for the Zoom shape (to be translated).
+    case AJ_CW_VISUAL: return "Zoom (padrão): o card em foco cresce bem, com a imagem nítida e os detalhes escritos por cima. Pílulas: o card em foco se abre em uma pílula larga. Episódio: a imagem do episódio se abre com os detalhes. Painel: os detalhes ficam parados à esquerda e os títulos passam ao lado. Vale só nesta TV.";
+    case AJ_HERO_CW: return "Ligado (padrão): com o foco em Continuar assistindo, o destaque no topo mostra o título escolhido. Desligado: o destaque fica no título em que estava. Vale só nesta TV.";
+    case AJ_LIVE_SETAS: return "Com os comandos escondidos num canal ao vivo. Trocam de canal (padrão): cima e baixo passam ao canal seguinte ou anterior. Abrem a lista: cima e baixo abrem a lista dos canais, onde dá para escolher sem trocar a cada toque.";   // Casa (2026-12-15)
+    // Casa (2026-12-16): three values now, see V_FUNDO_NUV.
+    case AJ_FUNDO_NUV: return "Cor do destaque (padrão): o fundo da tela inicial acompanha, bem escuro e esfumado, a cor da arte do destaque. Quase preto: o fundo escuro de sempre. Preto AMOLED: preto puro em todas as telas, para TVs OLED. Vale só nesta TV.";
+    case AJ_RETOMAR_AGORA: return "Mostra o título que você deixou no meio: a fileira Retomar agora ou, na home Nuviofy, a janelinha no canto. Desligado, nada disso aparece, o título fica só em Continuar assistindo e o vídeo não espera pausado ao sair do player.";
+    // Casa (2026-12-14): the two channels of the in-app update (atualizacao.c).
+    case AJ_CANAL_ATUAL: return "Beta (padrão): só as versões normais, que reúnem várias novidades já testadas. Alpha: também as versões de teste, que saem com mais frequência e podem ter defeitos. Vale na próxima busca por atualização.";
     case AJ_EP_TAMANHO: return "Pequeno, Médio (padrão) ou Grande. Tamanho dos episódios na página de séries. Vale só nesta TV.";
     case AJ_ABERTURA_ADDON: return "Desligado (padrão): a tela Cinema mostra só a arte, o logo e a barra. Ligado: o nome do add-on aparece sob a barra. Vale só nesta TV.";
     case AJ_TELA_ABERTURA: return "Cinema (padrão): a arte e o logo do título ficam na tela até o vídeo entrar. Detalhada: a fonte, o add-on e cada passo da abertura. Na Cinema, Para cima ou Para baixo mostra os detalhes. Vale só nesta TV.";
@@ -8415,8 +8530,8 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_ANIM: return "Use Reduzidas para movimentos mais discretos ao navegar pela interface.";
     case AJ_RESOLUCAO: return "Resolução controla a nitidez; efeitos controlam a velocidade. Automática nunca baixa para 720p. Reinicie após mudar a resolução; o vídeo não muda.";
     case AJ_LEMBRAR_PERFIL: return "Abre o último perfil escolhido ao iniciar o app, sem perguntar. Desligado por padrão, só nesta TV. Perfis com PIN continuam pedindo o PIN. Dá para trocar de perfil pelo menu a qualquer momento.";
-    case AJ_PERFIL_ATIVO: return "Perfil em uso nesta TV. Trocar de perfil é feito na tela de perfis, ao abrir o app.";
-    case AJ_SYNC: return "Estado da última troca de dados com a sua conta: addons, progresso, coleções e preferências.";
+    case AJ_PERFIL_ATIVO: return "Perfil em uso nesta TV. OK abre a escolha de perfil.";
+    case AJ_SYNC: return "Estado da última troca de dados com a sua conta: addons, progresso, coleções e preferências. OK sincroniza agora.";
     case AJ_ADDONS: return "Adicione, altere ou remova os addons da sua conta, e ligue ou desligue cada um.";
     case AJ_PLUGINS: return "Scrapers em JavaScript dos repositórios de plugins do Nuvio, como mais uma fonte na lista, ao lado dos add-ons. Os repositórios vêm da sua conta. Desligado por padrão.";
     case AJ_TRAKT: return "Conecta a sua conta do Trakt para marcar o que assistiu e usar a sua lista.";
@@ -8439,13 +8554,17 @@ static const char *ajudaOpcaoBase(int op) {
 #endif
     case AJ_MEDIDOR: return "Mostra quadros por segundo, o pior quadro e a memória dentro da ilha do relógio, atualizados a cada 3 s. Mínimo fica na linha da hora, Menor ganha uma segunda linha e Grande abre o painel completo. Quando a ilha mostra um aviso, o medidor se recolhe e volta depois.";
     case AJ_AVISO_LEGAL: return "Aviso legal";
-    case AJ_GUIA: return "O que o Nuvio faz, em 12 capítulos. Cada recurso diz onde fica e tem um atalho para ele.";
+    case AJ_GUIA: return "O que o Nuviofy faz, capítulo por capítulo. Cada recurso diz onde fica e, quando houver, tem um atalho para ele.";   // Casa (2026-12-15): the guide was rewritten for Nuviofy (7 chapters)
     case AJ_DICASCONTROLE: return "Dicas do controle";
     case AJ_NOVIDADES20: return "O tour do que mudou na 2.0, capítulo por capítulo, com o que vale neste aparelho. Abre do começo.";
     // Casa (2026-12-14): the panel now says by itself whose code is whose (the small ones sit under "support the
     // original project too"), so the text speaks only of the large one.
     case AJ_APOIAR: return "Se quiser apoiar o desenvolvimento do Nuviofy, faça uma doação: aponte a câmera do celular para o QR grande. O app vai ser sempre gratuito e nunca vai pedir um pagamento obrigatório: é só uma ajuda a mais, se você puder.";   // Casa (2026-12-14): Gianluca's wording, Nuviofy first, then the original author's two.
     case AJ_LOG_REDE: return "Mostra o registro desta TV numa página da sua rede: abra o endereço abaixo no celular ou no computador, na mesma rede. Sem senhas nem chaves; endereços vão cortados no host. Desligue quando terminar.";
+    // Casa (2026-12-15): "Report a problem" (logrede_segnala_aprire).
+    case AJ_SELO_ESTILO: return "Bolinhas da TV antiga (padrão): na página do título, um círculo verde para todos, amarelo para ver com os pais ou vermelho para adultos, com os avisos de conteúdo ao lado. Idade oficial: o círculo mostra a idade da classificação italiana (T, 6+, 14+, 18+). Vale só nesta TV.";   // Casa (2026-12-15): item 52
+    case AJ_SELO_ICONES: return "Ligado (padrão): na página do título, ao lado do selo de idade, os ícones de violência, sexo, linguagem, drogas e medo. Desligado: só o selo de idade, que aparece sempre. Vale só nesta TV.";   // Casa (2026-12-15)
+    case AJ_SEGNALA: return "Mostra um código QR para baixar no celular um registro curto desta TV, só com erros e avisos, sem senhas nem chaves. Anexe o arquivo à sua mensagem.";
     case AJ_ENVIAR_LOG: return "Manda os últimos 200 KB do registro desta sessão (sem senhas nem chaves) para quem faz o app. Use quando algo estiver errado agora.";
     case AJ_ENVIO_AUTO: return "Ligado, o app manda o registro sozinho: o da sessão anterior ao abrir e o desta a cada minuto. Sem senhas nem chaves; serve para achar o que trava a Samsung. Desligue quando quiser.";
     case AJ_DIAGNOSTICO: return "Testa manifestos, fontes e artes dos addons, mede os tempos e aplica um perfil seguro de Qualidade ou Desempenho. O teste não marca títulos como assistidos.";
@@ -8582,6 +8701,9 @@ static const char *efeitoOpcao(int op) {
     case AJ_SAIR:
       return "Pede o OK duas vezes. Para voltar é preciso entrar de novo pelo QR.";
     case AJ_SALVOS_DEST:
+      // Casa (2026-12-14): say up front why a source cannot be picked.
+      if (!trakt_ativo() || !simkl_ativo())
+        return "Escolhe de onde vem a Biblioteca e para onde o + também publica. Trakt e Simkl só podem ser escolhidos depois de vincular a conta, em Conta e serviços.";
       return "Escolhe de onde vem a Biblioteca e para onde o + também publica. A lista desta TV recebe o título em todos os casos.";
     case AJ_WETRAKR:
       return wetrakr_ligado() ? "conectado — OK desconecta"
@@ -10159,6 +10281,9 @@ static int definirValorDireto(int op, int novo) {
   if (op == AJ_CW_FONTE || op == AJ_CW_PROXIMO) desc_refazer_continuar();
   if (op == AJ_CW_ORDEM || op == AJ_CW_NAO_EXIBIDOS || op == AJ_CW_CONCLUIDO || op == AJ_CW_MINIMO || op == AJ_CW_RETIDO_TAMBEM)
     desc_refazer_continuar();
+  // Casa (2026-12-14): a new update channel is asked about at once (the card opens by itself when something newer is
+  // there, and a version found on the other channel is dropped when it no longer counts).
+  if (op == AJ_CANAL_ATUAL) atualizacao_procurar_agora();
   if (op == AJ_TEX_MB) tex_definir_orcamento_mb(ajustes_tex_mb());
   if (op == AJ_EPG_MEMORIA) ajEpgMemoriaAplicar();
   // Picking 4K again = try again: forget that this TV did not hold it.
@@ -10224,6 +10349,7 @@ void ajustes_evento(const SDL_Event *e) {
   AJ_ESCALA_INI();
   if (guiaAberto) { guiaEvento(e); AJ_ESCALA_FIM(); return; }
   if (apoioAberto) { apoioEvento(e); AJ_ESCALA_FIM(); return; }
+  if (segnalaAberto) { segnalaEvento(e); AJ_ESCALA_FIM(); return; }   // Casa (2026-12-15)
   // Casa (07/12/2026): the Nuviofy group column has its own moves (ajustes_nuv.inc).
   if (e->type == SDL_KEYDOWN && ajNuvEvento(e->key.keysym.sym, e->key.repeat)) { AJ_ESCALA_FIM(); return; }
   eventoTela(e);
@@ -10298,6 +10424,18 @@ static void eventoTela(const SDL_Event *e) {
       if (TELA[focoItem].tipo == IT_MAIS) maisAberto[secAtual] = !maisAberto[secAtual];
       return;
     }
+    // Casa (2026-12-15): OK on the sync row did nothing (it is a status line), and the owner pressed it
+    // expecting a sync. It now starts one now, like "Update everything" in Rows: the row text itself
+    // shows "syncing…" and then the summary, so the press has a visible answer.
+    // Casa (2026-12-15): OK on the active profile row opens the profile chooser, as the owner expected.
+    if (focoOp == AJ_PERFIL_ATIVO) {
+      if (perfis_n() > 1) menu_pedir_trocar();
+      return;
+    }
+    if (focoOp == AJ_SYNC) {
+      if (sessao_logada()) { sync_iniciar(); desc_repetir(); }
+      return;
+    }
     if (OPCOES[focoOp].tipo != OP_ACAO) { uxAbrirEditor(focoOp); return; }
     // O contexto da modal de digitacao, se esta acao abrir uma: "Secao · Bloco".
     { char kc[200]; const char *b = uxBloco(focoOp);
@@ -10361,6 +10499,7 @@ static void eventoTela(const SDL_Event *e) {
     if (focoOp == AJ_DICASCONTROLE) { pediuDicasControle = 1; return; }
     if (focoOp == AJ_NOVIDADES20) { pediuNovidades20 = 1; return; }
     if (focoOp == AJ_APOIAR) { apoioAbrir(); return; }
+    if (focoOp == AJ_SEGNALA) { segnalaAbrir(); return; }   // Casa (2026-12-15)
     if (focoOp == AJ_ADDONS) { pediuAddons = 1; return; }
     if (focoOp == AJ_PLUGINS) { pediuPlugins = 1; return; }
     if (focoOp == AJ_FILTROS_FONTES) { ffAbrir(); return; }
@@ -11367,6 +11506,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_FONTE_ORDEM: case AJ_FONTE_ORDEM_USO:
       return AJPV_REPRO;
     case AJ_HOME_LAYOUT:
+    case AJ_HERO_ESTILO: case AJ_HERO_CW: case AJ_FUNDO_NUV:   // Casa (2026-12-14)
     case AJ_PALCO_FUNDO:
     case AJ_HERO_SINOPSE_TAM: case AJ_HERO_TAMANHO: case AJ_HERO_PASTA_DETALHES:
     case AJ_LANDSCAPE: case AJ_HERO_CHEIO: case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR: case AJ_HERO_FUNDO:
@@ -11383,13 +11523,15 @@ static AjPreview familiaPreviaOpcao(int op) {
       return AJPV_HOME;
     case AJ_CW_LIGADO: case AJ_CW_OK: case AJ_CW_FONTE:
     case AJ_CW_ESTILO: case AJ_CW_THUMB: case AJ_CW_BLUR_PROX:
-    case AJ_CW_FURTHEST: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_ORDEM: case AJ_CW_RETIDO_TAMBEM:
+    case AJ_CW_FURTHEST: case AJ_CW_NAO_EXIBIDOS: case AJ_CW_ORDEM: case AJ_CW_RETIDO_TAMBEM: case AJ_RETOMAR_AGORA: case AJ_CW_VISUAL:   // Casa (2026-12-14)
       return AJPV_CONTINUAR;
     case AJ_EP_TAMANHO:
     case AJ_DET_BLUR_NAO_VISTOS: case AJ_DET_TRAILER: case AJ_DET_META_EXT:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA: case AJ_BUSCA_NUVIO: case AJ_BUSCA_ORIGEM:
     case AJ_BUSCA_ESTILO:
     case AJ_DET_DATA_CHEIA: case AJ_DET_VEU: case AJ_DET_TRAILER_AUTO:
+    case AJ_SELO_ESTILO:   // Casa (2026-12-15): item 52
+    case AJ_SELO_ICONES:   // Casa (2026-12-15): idem
     case AJ_DET_TRAILER_SOM:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_FONTE: case AJ_TRAILER_ZOOM_TPK:
     case AJ_TRAILER_AUDIO:
@@ -11417,6 +11559,8 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_SALVOS_DEST: case AJ_TRAKT: case AJ_SIMKL: case AJ_FLOPPY: case AJ_WETRAKR: case AJ_DISCORD: case AJ_HIST_CONTA: case AJ_SOCIAL:
       return AJPV_RASTREIO;
     case AJ_VERSAO_I: case AJ_ATUALIZAR: case AJ_ENVIAR_LOG: case AJ_GUIA: case AJ_NOVIDADES20: case AJ_DICASCONTROLE: case AJ_APOIAR:
+    case AJ_CANAL_ATUAL:   // Casa (2026-12-14)
+    case AJ_SEGNALA:       // Casa (2026-12-15)
     case AJ_ENVIO_AUTO: case AJ_VER_REGISTRO: case AJ_LOG_REDE:
 #ifdef NV_ANDROID
     case AJ_BAIXAR_REGISTRO:
@@ -11540,6 +11684,7 @@ static void ajDesenharTudo(Uint32 agora) {
   // A modal de digitacao e a ultima: ela e sempre a pergunta mais recente da
   // tela, e tem de ficar por cima ate do cartao de vinculo.
   if (apoioAberto) apoioDesenhar();
+  if (segnalaAberto) segnalaDesenhar();   // Casa (2026-12-15)
   if (teclado_aberto()) teclado_desenhar(agora);
 }
 
@@ -11723,7 +11868,7 @@ int ajustes_teste_quadro(const char *id) {
   uxCancelar(); uxAviso[0] = 0; uxRetornarOp = -1;
   memset(maisAberto, 0, sizeof maisAberto);
   scrollY = velY = 0; paginaA = 1;
-  filAberta = 0; riscoFolha = 0; apoioAberto = 0;
+  filAberta = 0; riscoFolha = 0; apoioAberto = 0; segnalaAberto = 0;   // Casa (2026-12-15): segnalaAberto
   focarSecao(0); focoIndice = 1;
   ajArteFundoN = 12; ajMemFixa = 0; ajQuadroAddons = 0; ajQuadroPlugins = 0; ajVinculoTeste = 0;
   if (teclado_aberto()) { SDL_Event e = { 0 }; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_ESCAPE; teclado_evento(&e); }

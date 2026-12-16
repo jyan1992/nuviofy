@@ -45,6 +45,7 @@
 #include "velocidade.h"
 #include "redefit.h"
 #include "imgsub.h"
+#include "player.h"   // Casa (2026-12-15): player_eh_canal, for the live channel display mode
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -73,10 +74,13 @@ static unsigned preparoAdotar;
 static jmethodID mCache, mGanho, mBuffer, mKbps;
 // Warm resume (#492, optional too): titulo(id) and descartarGuardado().
 static jmethodID mRetida, mTrailer, mTitulo, mDescartar, mMorno, mQuadro;
+static jmethodID mCanal;   // Casa (2026-12-15): NvPlayer.canal, optional
 // #202 (optional, like the ones above): velocidade(centesimos). A shell without it =
 // no speed line.
 static jmethodID mVelocidade;
 static jmethodID mAudioAtraso;   // Casa: sincronia do audio (opcional)
+static jmethodID mInfoTaxas;     // Casa (2026-12-15): fps and refresh for the stats panel (optional)
+static jmethodID mRepreparar;    // Casa (2026-12-14): same player, same picture, load again (optional)
 
 static int resolverMetodos(JNIEnv *env) {
   mAbrir    = (*env)->GetStaticMethodID(env, gCls, "abrir", "(Ljava/lang/String;Ljava/lang/String;)V");
@@ -100,6 +104,9 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mCache = NULL; }
   mTrailer = (*env)->GetStaticMethodID(env, gCls, "trailer", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mTrailer = NULL; }
+  // Casa (2026-12-15): live channels at 25/50 fps ask the TV for 50 Hz (NvPlayer.canal50); optional.
+  mCanal = (*env)->GetStaticMethodID(env, gCls, "canal", "(I)V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mCanal = NULL; }
   mRetida = (*env)->GetStaticMethodID(env, gCls, "retida", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mRetida = NULL; }
   mTitulo = (*env)->GetStaticMethodID(env, gCls, "cacheTitle", "(Ljava/lang/String;)V");
@@ -108,6 +115,8 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mDescartar = NULL; }
   mMorno = (*env)->GetStaticMethodID(env, gCls, "morno", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mMorno = NULL; }
+  mInfoTaxas = (*env)->GetStaticMethodID(env, gCls, "infoTaxas", "(I)I");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mInfoTaxas = NULL; }
   mQuadro = (*env)->GetStaticMethodID(env, gCls, "quadro", "(I)I");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mQuadro = NULL; }
   mBuffer = (*env)->GetStaticMethodID(env, gCls, "buffer", "(I)V");
@@ -120,6 +129,8 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mVelocidade = NULL; }
   mAudioAtraso = (*env)->GetStaticMethodID(env, gCls, "audioAtraso", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mAudioAtraso = NULL; }
+  mRepreparar = (*env)->GetStaticMethodID(env, gCls, "repreparar", "()V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mRepreparar = NULL; }
   mPreparar = (*env)->GetStaticMethodID(env, gCls, "preparar", "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mPreparar = NULL; }
   mPrepararProximo = (*env)->GetStaticMethodID(env, gCls, "prepararProximo", "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;I)V");
@@ -414,6 +425,12 @@ static int reconAudio = -1, reconLeg = -1;
 static volatile int reconFaixasPend;
 static int reconBuscarMs = -1;
 static int reconPausado;
+// Casa (2026-12-14): RECONNECTING WITHOUT LOSING THE PICTURE. Every attempt used to open the URL again from
+// scratch: the surface went away, the screen turned black and the opening screen came back, as if the film were
+// starting. The first two attempts now ask the SAME player to load again (NvPlayer.repreparar): the last frame
+// stays and only the small loading mark shows. The third one still opens from scratch, in case the player
+// itself is what broke. 1 = such an attempt is running, until Media3 reports READY.
+static volatile int reconMacio;
 static int recarregarPausa = -1, recarregarPosMs;
 static char erroTxt[64];
 
@@ -767,6 +784,12 @@ JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeSemDolby(JNIEnv *
   return !ajustes_dolby_vision();
 }
 
+// Casa (2026-12-16): "Convert audio to stereo" (DownmixAudioProcessor.kt).
+JNIEXPORT jboolean JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeDownmix(JNIEnv *env, jclass cls) {
+  (void)env; (void)cls;
+  return ajustes_downmix();
+}
+
 JNIEXPORT jint JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeLimitedStatus(JNIEnv *env, jclass cls) {
   XtreamConta c;
   (void)env; (void)cls;
@@ -812,7 +835,7 @@ JNIEXPORT void JNICALL Java_casa_nuviofy_tv_NvPlayer_nativeEvento(JNIEnv *env, j
       if (a < 100 && !bufferando) {
         bufferando = 1; bufferDesde = SDL_GetTicks();
       }
-      else if (a >= 100) bufferando = 0;
+      else if (a >= 100) { bufferando = 0; reconMacio = 0; }
       break;
     case EV_PRIMEIRO_QUADRO: marco("video: primeiro quadro (android)"); primeiroQuadro = 1; break;
     case EV_SUPERFICIE_ESTAVEL: superficieEstavel = 1; break;
@@ -884,6 +907,8 @@ static int abrirSessao(int inicioMs, int fracao) {
   }
   // Casa (2026-12-12): only the full-screen player may change the TV's refresh rate (NvPlayer.trailer).
   if (mTrailer) { (*env)->CallStaticVoidMethod(env, gCls, mTrailer, (jint)!playerSessao); fimChamada(env); }
+  // Casa (2026-12-15): a live channel at 25/50 fps gets a 50 Hz display mode instead of the firmware's guess.
+  if (mCanal) { (*env)->CallStaticVoidMethod(env, gCls, mCanal, (jint)(playerSessao && player_eh_canal())); fimChamada(env); }
   if (mCache && cacheSessao != cacheEnviado) {
     (*env)->CallStaticVoidMethod(env, gCls, mCache, (jint)cacheSessao);
     fimChamada(env);
@@ -985,7 +1010,7 @@ int video_tocar_retomada(const char *u, double segundos, double pct) {
   if (limited) capmkv_zerar(); else capmkv_iniciar(urlAtual);
   nv_recon_zerar(&recon);
   reconPermitida = reconProxima; reconProxima = 0;
-  reconIniciou = 0; reconErroPend = 0;
+  reconIniciou = 0; reconErroPend = 0; reconMacio = 0;
   reconAudio = reconLeg = -1; reconFaixasPend = 0; reconBuscarMs = -1; reconPausado = 0;
   recarregarPausa = -1;
   playerSessao = cacheArmado >= 0;
@@ -1005,6 +1030,12 @@ void cacheboost_backend_morno(int ligado) { if (mMorno) kInt(mMorno, ligado); }
 int cacheboost_backend_quadro(int acao) {
   JNIEnv *env = ambiente(); int r = 0;
   if (env && mQuadro) { r = (*env)->CallStaticIntMethod(env, gCls, mQuadro, acao); fimChamada(env); }
+  return r;
+}
+// Casa (2026-12-15): issue #2. qual 0 = video frame rate, 1 = TV refresh rate, both x1000; 0 = unknown.
+int video_android_info_taxa(int qual) {
+  JNIEnv *env = ambiente(); int r = 0;
+  if (env && mInfoTaxas) { r = (*env)->CallStaticIntMethod(env, gCls, mInfoTaxas, qual); fimChamada(env); }
   return r;
 }
 void cacheboost_backend_ganho(int pct) {
@@ -1033,7 +1064,7 @@ int video_recarregar(void) {
   return 1;
 }
 int  video_reconectando(void) {
-  return nv_recon_ativa(&recon) && (recon.pendente || !prontoLoad) ? recon.tentativa : 0;
+  return nv_recon_ativa(&recon) && (recon.pendente || !prontoLoad || reconMacio) ? recon.tentativa : 0;
 }
 
 void video_bombear(void) {
@@ -1058,7 +1089,7 @@ void video_bombear(void) {
     vel_log(velEnviada, "enviado ao ExoPlayer");
   }
   if (prontoLoad && pos > 0.5) reconIniciou = 1;
-  if (prontoLoad && reconBuscarMs < 0) nv_recon_progresso(&recon, pos);
+  if (prontoLoad && reconBuscarMs < 0 && !reconMacio) nv_recon_progresso(&recon, pos);
   // The seek of the reload goes out with the player already playing.
   if (reconBuscarMs >= 0 && prontoLoad &&
       (video_retomada_inicial_estado() != 0 || tocando || reconPausado)) {
@@ -1067,7 +1098,7 @@ void video_bombear(void) {
     fflush(stdout);
     reconBuscarMs = -1;
   }
-  if (!falhou && (!prontoLoad || reconBuscarMs >= 0 || (!pausaPedida && bufferando)) &&
+  if (!falhou && (!prontoLoad || reconMacio || reconBuscarMs >= 0 || (!pausaPedida && bufferando)) &&
       nv_recon_expirou(&recon, SDL_GetTicks())) {
     reconErroCod = 2002; reconErroPend = 1;
     snprintf(erroTxt, sizeof erroTxt, "2002 player error: recovery timeout");
@@ -1081,7 +1112,7 @@ void video_bombear(void) {
   if (reconErroPend) {
     int antes = recon.tentativa;
     int rede = erroDeRede(reconErroCod);
-    reconErroPend = 0;
+    reconErroPend = 0; reconMacio = 0;
     if (!(xtream_url_limitada(urlAtual) && (reconErroCod == 403 || reconErroCod == 458 || reconErroCod == 509)) &&
         reconPermitida && urlAtual[0] && (reconIniciou || recon.tentativa) &&
         nv_recon_erro(&recon, rede, SDL_GetTicks(),
@@ -1106,6 +1137,12 @@ void video_bombear(void) {
   if (nv_recon_vencida(&recon, SDL_GetTicks())) {
     printf("[video] reconectando: alvo %.0fs, tentativa %d\n", recon.alvo, recon.tentativa);
     fflush(stdout);
+    // Tracks, position and pause live in the player, which stays: nothing to apply again afterwards.
+    if (mRepreparar && prontoLoad && primeiroQuadro && recarregarPausa < 0 && recon.tentativa < NV_RECON_MAX) {
+      reconMacio = 1;
+      kSemArg(mRepreparar);
+      return;
+    }
     reconFaixasPend = 1;
     reconBuscarMs = recarregarPausa < 0 && recon.alvo > 1.0 ? (int)(recon.alvo * 1000.0) : -1;
     if (!abrirSessao(recarregarPausa >= 0 ? recarregarPosMs :
@@ -1125,7 +1162,7 @@ void video_parar(void) {
   novaRetomada(-1);
   limparImagem();
   capmkv_zerar();   // a chapter thread in flight does not feed the next title
-  nv_recon_zerar(&recon);
+  nv_recon_zerar(&recon); reconMacio = 0;
   reconErroPend = 0; reconErroVideo = 0; reconFaixasPend = 0; reconBuscarMs = -1; reconPausado = 0;
   recarregarPausa = -1;
   if (ativo) {
@@ -1158,6 +1195,7 @@ void video_volume(int pct) { kInt(mVolume, pct); }
 void video_android_audio_atraso(int ms) { if (mAudioAtraso) kInt(mAudioAtraso, ms); }
 void video_buscar(double s) {
   posMs = (int)(s * 1000.0);   // the bar must not go back while the seek runs
+  if (nv_recon_ativa(&recon)) recon.alvo = s;   // Casa (2026-12-14): chosen during a drop, it is the point to come back to
   acaoMs = SDL_GetTicks();
   kInt(mBuscar, posMs);
   terminou = 0;

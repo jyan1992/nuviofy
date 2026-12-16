@@ -17,6 +17,7 @@
 // from the phone keeps arriving (that does exist, and it is the pull). Promising two-way
 // sync would be the same family of defect as the "NUVIO" badge stamped on the Library
 // and the invented "14" rating: information that looks like data.
+#include "teclach.h"
 #include "salvosintro.h"
 #include "salvos.h"
 #include "sessao.h"
@@ -275,7 +276,8 @@ void sintro_desenhar(Uint32 agora) {
   // list at any time") it started to break into two lines and pushed
   // EVERYTHING 30 px down: on the TV capture the footer tip fell on top of
   // the Trakt pill and the Settings row came out cut off by the card's edge.
-  { const float lado = 46.0f, rec = 62.0f;
+  // Casa (2026-12-14): nothing about CH+ on a remote without it (teclach.h).
+  if (teclach_existe()) { const float lado = 46.0f, rec = 62.0f;
     float alturaTexto;
     sintro_tecla_atalho(x, y - 2.0f, lado, a);
     alturaTexto = txt_bloco(TXT_CAPTION,
@@ -285,8 +287,7 @@ void sintro_desenhar(Uint32 agora) {
     // occupies: the button has `lado`, the text has what txt_bloco returned. Comparing `y` with 46 (it was my first
     // reflex) tests the position on screen, not the height, and would let the next block rise
     // over the drawing.
-    y += alturaTexto > lado ? alturaTexto : lado; }
-  y += 24.0f;
+    y += (alturaTexto > lado ? alturaTexto : lado) + 24.0f; }
 
   // The poster block ONLY EXISTS if there is a poster. See juntarMinis.
   if (nMinis > 0) {

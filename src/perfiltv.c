@@ -143,7 +143,11 @@ int ptv_tex_auto_mb(PtvPlataforma p, long mem) {
   if (p == PTV_ANDROID) {
     if (!mem || mem < 1500) return 32;
     // Keep several poster rows resident; OS memory pressure still trims the cache.
-    if (mem < 2000) return 96;
+    // Casa (2026-12-15): "2 GB" boxes report 1.8-1.99 GB (Mi Box: 1917 MB). At 96 MB the Home filled the cache
+    // (90 of 96 MB) and evicted Continue Watching art that came back a frame later; 128 MB keeps those rows warm.
+    // Playback and onTrimMemory still shrink the effective ceiling (pressaoPlay, pressaoPct).
+    if (mem < 1800) return 96;
+    if (mem < 2000) return 128;
     if (mem < 3000) return 160;
     if (mem < 4000) return 192;
     return 256;

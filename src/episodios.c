@@ -843,7 +843,8 @@ void episodios_evento(const SDL_Event *ev) {
   }
   int nt = nTemporadas(), n = nLinhas();
   if (k == SDLK_UP) { if (grupo == 1 && foco > 0) foco--; else grupo--; }
-  if (k == SDLK_DOWN) { if (grupo < 1) grupo++; else if (foco < n - 1) foco++; }
+  if (k == SDLK_DOWN) { if (grupo < 1) { if (grupo < 0 || n > 0) grupo++; } else if (n > 0 && foco < n - 1) foco++; }   // Casa (2026-12-15): n==0 (season not loaded yet) must not move focus onto an empty list
+
   if (grupo < -1) grupo = -1;
   // ESQUERDA/DIREITA TROCAM DE TEMPORADA TAMBEM COM O FOCO NUM EPISODIO (dono,
   // 03/10): a lista e vertical, entao os lados nao tem outro uso ali. O foco
@@ -987,7 +988,13 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
     float b = y + row.h > base ? base : y + row.h;
     if (b > t) ponteiro_alvo(row.x, t, row.w, b - t, ponteiroEpLinha, NULL, i, 0);
   }
-  if (selF > 0.005f) plrui_linha_foco(row, 22.0f, ra * selF);
+  if (selF > 0.005f) {
+    plrui_linha_foco(row, 22.0f, ra * selF);
+    // Casa (2026-12-15): the selected episode was only a faint grey plate; a 3.5 px white ring (same
+    // language as the Home card focus ring) plus a light wash makes it stand out. Height is unchanged.
+    gfx_cor(row, 22.0f / row.h, 1, 1, 1, 0.07f * ra * selF);
+    gfx_anel(row, 22.0f / row.h, 3.5f, 1, 1, 1, 0.95f * ra * selF);
+  }
   const char *arte = ep->thumb[0] ? ep->thumb : (ci ? ci->backdrop : "");
   GLuint tex = tex_obter_larg(arte, 240);
   // Still que nao existe (nem metahub nem TMDB): o fundo da serie.
@@ -1026,7 +1033,8 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
   { float tx = tr.x + tr.w + 20.0f, w = row.x + row.w - 16.0f - tx, ty = y + 14.0f;
     char num[48], estado[96], dur[32];
     snprintf(num, sizeof num, i18n("Episódio %d"), ep->episodio);
-    plrui_kicker(num, tx, ty, 243, 242, 239, ra * 0.42f);
+    // Casa (2026-12-15): kicker alpha 0.42 -> 0.72 for legibility at TV distance.
+    plrui_kicker(num, tx, ty, 243, 242, 239, ra * 0.72f);
     ty += 22.0f;
     { TxtLinha l = txt_linha_corta(TXT_ILHA_NOME, ep->nome[0] ? ep->nome : num, 243, 242, 239, sel ? 255 : 224, w);
       txt_desenhar_alpha(l, tx, ty, ra); ty += (float)l.h + 6.0f; }
@@ -1039,11 +1047,12 @@ static void linhaEp(int i, const CatItem *ci, float lx, float lw, float y, float
     } else {
       if (visto == 1) snprintf(estado, sizeof estado, "%s%s%s", i18n("Assistido"), dur[0] ? " \xc2\xb7 " : "", dur);
       else snprintf(estado, sizeof estado, "%s%s%s", ep->data, ep->data[0] && dur[0] ? " \xc2\xb7 " : "", dur);
-      txt_desenhar_alpha(txt_linha_corta(TXT_ILHA_APOIO, estado, 243, 242, 239, 128, w), tx, ty, ra);
+      // Casa (2026-12-15): date/duration at 19 px (META) and brighter, was 16 px at alpha 128.
+      txt_desenhar_alpha(txt_linha_corta(TXT_ILHA_META, estado, 243, 242, 239, 200, w), tx, ty, ra);
     }
     ty += 20.0f + 8.0f;
     if (selF > 0.02f && ep->sinopse[0])
-      sinopse_bloco_corta(TXT_ILHA_APOIO, ep->sinopse, 243, 242, 239, tx, ty, w, 23.0f, ra * 0.5f * selF, 2);
+      sinopse_bloco_corta(TXT_ILHA_APOIO, ep->sinopse, 243, 242, 239, tx, ty, w, 23.0f, ra * 0.85f * selF, 2);   // Casa (2026-12-15): synopsis alpha 0.5 -> 0.85; its two lines are reserved inside the fixed row height
   }
 }
 

@@ -259,12 +259,13 @@ int main(void) {
     assert(nPost == 0);
     OK("(b) titulo no Simkl: movies/shows so com ids; desmarcar serie exige temporadas"); }
 
-  // not_found with ids: 201 is not a success (the doc says to look at not_found).
+  // not_found with ids: the title is unknown to Simkl. Casa (2026-12-15): settled, not a failure, so the resend
+  // journal drops it instead of posting it every cycle forever (issue #8 log).
   respostaSimkl = "{\"added\":{},\"not_found\":{\"movies\":[],\"shows\":[{\"ids\":{\"imdb\":\"tt0903747\"}}]}}";
   zerar();
-  assert(!simkl_episodios_marcar("tt0903747", tres, 3, 1));
+  assert(simkl_episodios_marcar("tt0903747", tres, 3, 1));
   respostaSimkl = "{\"added\":{\"episodes\":3},\"not_found\":{\"movies\":[],\"shows\":[]}}";
-  OK("(b) 201 com not_found preenchido conta como falha");
+  OK("(b) 201 com not_found preenchido nao volta para a fila de reenvio");
 
   // ---------- (c) whole season with the three destinations: ONE request each
   assert(trakt_definir(TK_TRAKT, "cli-trakt"));

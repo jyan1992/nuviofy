@@ -44,6 +44,7 @@
 #include "anim.h"
 #include "layout.h"
 #include "idioma.h"
+#include "teclach.h"   // Casa (2026-12-15)
 #define NV_ESCALA_TELA_ATIVA   // measures by the screen of the active factor (escala.h)
 #include "escala.h"
 #include <stdio.h>
@@ -429,7 +430,8 @@ static void recintro_desenharCorpo_(Uint32 agora) {
   y = RI_Y + dy + 96.0f;
   if (pagina == 0) {
     y += feature(RI_TXT_X + dx, y, RI_TXT_W, "menu_library",
-          "Está no CH+",
+          // Casa (2026-12-15): CH+ is only named when the remote has it (teclach.h).
+          teclach_existe() ? "Está no CH+" : "Está em Salvos",
           "O painel de Salvos ganhou uma segunda aba, Social — é ali que chega "
           "o que os seus amigos mandaram.", ap);
     y += feature(RI_TXT_X + dx, y, RI_TXT_W, "recomendar",

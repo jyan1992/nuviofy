@@ -245,7 +245,7 @@ static int observarHold(void *u, SDL_Event *e) {
 // juntava contava UMA linha para o contrato e escrevia sete — e o teto de sete
 // era exatamente o que deixava o Destaque 4:3 e a faixa com titulo de fora do
 // menu. Agora elas moram em estLin[FIL_TIPO_N], do tamanho do enum.
-#define CTX_MAX 9
+#define CTX_MAX 11   // Casa (2026-12-15): the page and the trailer came in on top
 static struct { const char *rot; int acao; } ops[CTX_MAX];
 static int nOps;
 static float focoAnim[CTX_MAX];
@@ -253,14 +253,13 @@ static int holdObservador;
 enum { OP_LISTA = 1, OP_ASSISTIDO, OP_TIRAR_CONTINUAR, OP_RECOMENDAR, OP_DISPENSAR,
        OP_ESTILO, OP_CATEGORIA, OP_DETALHES, OP_L_ABRIR, OP_L_FIXAR, OP_L_HOME,
        OP_OCULTAR_CONTINUAR,   // Casa (2026-12-14)
+       OP_TRAILER,             // Casa (2026-12-15)
        OP_EXTRA = 100 };   // OP_EXTRA + k = extras[k] (modo social)
 // "Mover para categoria" pedido no modo painel: o IMDb do titulo, consumido
 // uma vez pelo painel (ctx_pediu_categoria), que abre a escolha dele.
 static char pedCategoriaImdb[24];
-// "Ver detalhes" so no card de RETOMADA da home com "OK = tocar" (#350): ali o
-// OK nao abre a pagina e nao havia outra porta. Nos demais cartoes o toque ja
-// abre o titulo (dono, 06/10/2026).
-static int detalhesOk, detalhesPend, deOutraTela;
+static int deOutraTela;
+static int pedTitulo = -1, pedTituloTrailer;   // Casa (2026-12-15): asked for, taken once by app.c
 // Casa (2026-12-13): the menu was opened on a card of the Continue watching row.
 static int retomadaOk, retomadaPend;
 
@@ -381,6 +380,10 @@ static const CatItem *itemAtual(void) {
 
 // A extensao existe para TITULO: nao para a linha de um amigo (sem IMDb) nem
 // para o menu de lista ou de estilo.
+// Casa (2026-12-15): a film or a series, with a page and maybe a trailer.
+static int infoTitulo(const CatItem *ci) {
+  return ci && ci->imdb[0] && strcmp(ci->tipo, "channel") && strcmp(ci->tipo, "tv");
+}
 static int infoPossivel(const CatItem *ci) {
   return !ajustes_menu_cartaz_simples() && ci && !doLista && !soFileira && ci->imdb[0] && ci->titulo[0] &&
          strcmp(ci->tipo, "channel") && strcmp(ci->tipo, "tv");
@@ -465,7 +468,12 @@ static void montar(void) {
   // na extensao ao lado do menu (ctxinfo.h).
   // Sem IMDb nao ha endpoint remoto suportado para esta acao. Nao oferecer
   // um botao que so aparentaria funcionar e inventaria estado local.
-  if (detalhesOk && !doPainel && ci->imdb[0]) juntar("Ver detalhes", OP_DETALHES);
+  // Casa (2026-12-15): on every title the page and its trailer open the menu. On Continue watching OK plays,
+  // and elsewhere the trailer was two screens away; they are what a person holds the key for.
+  if (!doPainel && infoTitulo(ci)) {
+    juntar("Ver detalhes", OP_DETALHES);
+    juntar("Ver o trailer em tela cheia", OP_TRAILER);
+  }
   if (ci->imdb[0]) {
     // O MESMO VERBO DO PAINEL E DO BOTAO "+". Estava "Adicionar à biblioteca",
     // e "Biblioteca" e o nome de uma TELA — a pessoa lia o rotulo, ia ate a
@@ -620,7 +628,6 @@ void ctx_abrir(int indice) {
   soFileira = 0;
   doLista = 0;
   retomadaPend = !deOutraTela && home_foco_retomada();
-  detalhesPend = retomadaPend && ajustes_cw_ok_toca();
   abrirComum(indice);
   { HomeItem hi;
     // So um CARTAZ: o destaque tambem e "item focado", mas o retangulo dele e
@@ -660,6 +667,12 @@ void ctx_abrir_lista(const LstLista *l) {
   // antes (se havia) nao servem: lst_abrir comeca do zero.
   lst_abrir(&lista, lista.midia[0] ? lista.midia : "MOVIE");
 }
+int ctx_pediu_titulo(int *trailer) {
+  int i = pedTitulo;
+  pedTitulo = -1;
+  if (trailer) *trailer = pedTituloTrailer;
+  return i;
+}
 int ctx_pediu_lista(void) { int v = listaPedida; listaPedida = 0; return v; }
 int ctx_lista_alterou(void) { int v = listaAlterou; listaAlterou = 0; return v; }
 
@@ -694,7 +707,6 @@ static void abrirComum(int indice) {
   esperandoSoltura = !ponteiro_ok_longo();   // dedo ja entregou o par completo
   idx = indice; foco = 0; aberto = 1;
   dispensarOp = dispensarPend; dispensarPend = 0;
-  detalhesOk = detalhesPend; detalhesPend = 0;
   retomadaOk = retomadaPend; retomadaPend = 0;
   temCartaz = 0; cartazFixo = 0;
   pagina = soFileira ? 1 : 0;
@@ -1060,7 +1072,9 @@ static void aplicar(void) {
       if (recenviar_abrir(ci)) aberto = 0;
       break;
     case OP_DETALHES:
-      home_pedir_abrir();
+    case OP_TRAILER:   // app.c opens the page (ctx_pediu_titulo), from whatever screen the menu was on
+      pedTitulo = indiceAtual();
+      pedTituloTrailer = acao == OP_TRAILER;
       aberto = 0;
       pagina = 0;
       break;
@@ -2152,7 +2166,12 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     // fechar desfaz o mesmo caminho de volta ate o cartaz. A arte do cartaz
     // some na primeira metade e o conteudo so acende no fim (ele e posto na
     // caixa final: antes disso a caixa ainda nao o contem).
-    float e = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+    // Casa (2026-12-15): CLOSING NO LONGER RETRACES THE MORPH (owner, 15/12). Shrinking back onto the poster, the
+    // island passed over the card's white focus ring and cut it, a "white" edge chopped by the closing window.
+    // Now the island stays in its open box and only fades (a little faster than the spring), and the card below
+    // keeps its whole ring the entire time.
+    const int saindoMorph = !aberto;
+    float e = saindoMorph ? 1.0f : a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
     GfxRect P = cartazRect, C = cg.cartao, r;
     float raioP = ajustes_raio_poster_px() / gfx_escala_ui(), raioPx, sa, ca, artA;
     r.x = P.x + (C.x - P.x) * e; r.y = P.y + (C.y - P.y) * e;
@@ -2162,6 +2181,12 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     sa = anim_clamp(e * 3.0f, 0.0f, 1.0f);
     ca = anim_clamp((e - 0.8f) / 0.2f, 0.0f, 1.0f);
     artA = grande ? 1.0f : 1.0f - anim_clamp((e - 0.15f) / 0.55f, 0.0f, 1.0f);
+    if (saindoMorph) {
+      float f = anim_clamp(a * 1.4f - 0.4f, 0.0f, 1.0f);
+      f = f * f * (3.0f - 2.0f * f);
+      sa = ca = f;
+      if (!grande) artA = 0.0f;
+    }
     ilhaCtx(r, raioPx, sa);
     if (artA > 0.01f && cartazArte[0]) {
       GLuint t = tex_obter_larg(cartazArte, P.w);
@@ -2182,7 +2207,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     menuCaixa = (GfxRect){ cg.menuX, y, CTX_W, alt };
     // O menu sai da borda do cartao, acendendo depois dele.
     x -= (float)cg.lado * (1.0f - e) * 40.0f;
-    a = anim_clamp((e - 0.35f) / 0.65f, 0.0f, 1.0f);
+    a = saindoMorph ? sa : anim_clamp((e - 0.35f) / 0.65f, 0.0f, 1.0f);
   } else
   if (temCartaz && !doPainel && !cartazFixo && cartaoDaHome()) {
     /* feito */
@@ -2264,6 +2289,7 @@ static void ctx_desenharCorpo_(Uint32 agora) {
       case OP_DISPENSAR:  icone = "aj_x"; break;
       case OP_RECOMENDAR: icone = "aj_users"; break;
       case OP_DETALHES:   icone = "aj_info"; break;
+      case OP_TRAILER:    icone = "aj_clapperboard"; break;
       case OP_ESTILO:     icone = "aj_rows-3"; break;
       case OP_CATEGORIA:  icone = "aj_folders"; break;
       default:
@@ -2301,7 +2327,7 @@ void ctx_abrir_sessao(void) {
   nExtras = 0;
   extraPedido = confExtra = pendExtra = -1;
   pedCategoriaImdb[0] = 0;
-  detalhesOk = detalhesPend = deOutraTela = 0;
+  deOutraTela = 0; pedTitulo = -1;
   retomadaOk = retomadaPend = 0;
   dispensarPend = dispensarOp = 0;
   filChave[0] = filTitulo[0] = 0;

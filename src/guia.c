@@ -39,6 +39,8 @@
 // CONCURRENCY: the thread writes to s* (staging); when it finishes it raises
 // `pendPronto` and the draw thread copies into the published vectors. Readers never
 // touch the staging area, same discipline as epg.c.
+#include <ctype.h>
+#include "teclach.h"
 #include "horafmt.h"
 #include "guia.h"
 #include "idcanal.h"
@@ -81,6 +83,7 @@
 #include "anim.h"
 #include "layout.h"
 #include "segurar.h"
+#include "retomamorna.h" /* Casa (2026-12-15): cacheboost_backend_quadro, the zap's held picture in the preview */
 #include "idioma.h"
 #include "video.h"      /* preview of the focused channel in the corner of the guide */
 #include "player.h"     /* the preview is a "mini in the guide" session of the player */
@@ -182,6 +185,7 @@ static float gPreviewLargura(void);
 #define G_L_CEL      (G_L_ROW - 8.0f)
 #define G_L_HEAD     44.0f     // cabecalho de categoria, discreto (22 px)
 #define G_L_COL     400.0f
+#define G_L_NUM_W   64.0f   // Casa (2026-12-15): column of the channel number, before the logo
 #define G_L_FAIXA_X (G_AREA_X + G_L_COL + 8.0f)
 #define G_L_FAIXA_W (G_AREA_DIR - G_L_FAIXA_X)
 // 120 min window: at 1352 px that is 11.3 px per minute. A half hour measures 338 px,
@@ -516,7 +520,7 @@ typedef struct {
 static int sGruposEscolhidos(int f, const char **v, int max);
 static int nomeNaLista(const char *nome, const char *const *v, int n);
 static void cacheCru(int f, const char *grupo, const GCru *c);
-static int sCotaCompleta(void);
+static int sCotaCompleta(int f);
 static int sCategoriaOculta(int f,const char *nome);
 static void categoriasCopiar(void);
 static int sCategoriasTemOcultas(void);
@@ -588,7 +592,7 @@ static int sCanalAdd(int f, const GCru *c) {
       }
     }
   }
-  if (sNInventario >= G_INVENTARIO_MAX && sCotaCompleta()) { sLtvF[f].cortada = 1; return 0; }
+  if (sNInventario >= G_INVENTARIO_MAX && sCotaCompleta(f)) { sLtvF[f].cortada = 1; return 0; }
   if (c->id && c->id[0] && c->nome && c->nome[0] &&
       sNInventario < G_INVENTARIO_MAX &&
       (size_t)(sNInventario + G_INVENTARIO_POR_CAT) * sizeof *sInventario <= G_INVENTARIO_BYTES_MAX &&
@@ -621,17 +625,24 @@ static int sCanalAdd(int f, const GCru *c) {
     return 0;
   }
   if (quem != GF_TROCA &&
-      (sCotaCompleta() || sNCanais >= G_CANDIDATOS_MAX || (pendente && sPendentes >= G_MAX_PENDENTES))) {
+      (sCotaCompleta(f) || sNCanais >= G_CANDIDATOS_MAX ||
+       // Casa (2026-12-16): with filters or suggestions the quota above never fills, so one
+       // source may take at most two thirds of the candidates and later lists still get in.
+       sLtvF[f].nCanais >= G_CANDIDATOS_MAX / 3 * 2 || (pendente && sPendentes >= G_MAX_PENDENTES))) {
     sLtvF[f].cortada = 1; return 0;
   }
   // Stable rows cannot free slots later. Keep scanning for inventory and filters.
   if (quem != GF_TROCA && sFltLive.modo != GF_PREFERIR_4K && !ajustes_livetv_sugerir()) {
+    // Casa (2026-12-16): counted per source. A first big provider filled the shared caps and
+    // every list added after it was dropped while loading ("M3U 0" on Reddit); the fair
+    // split between sources is done later in selecionarSecoes().
     int nc = 0, found = 0;
     for (int i = 0; i < sNCats; i++) {
+      if (sCats[i].fonte != f) continue;
       nc++;
-      if (sCats[i].fonte == f && !strcmp(sCats[i].nome, grupo)) found = 1;
+      if (!strcmp(sCats[i].nome, grupo)) found = 1;
     }
-    if (sNCanais >= sTeto ||
+    if (sLtvF[f].nCanais >= sTeto ||
         (!found && nc >= GUIACORTE_MAX_CAT)) {
       sLtvF[f].cortada = 1; return 0;
     }
@@ -1244,6 +1255,10 @@ static int sFalhas, falhas;
 static int sXtFalha, xtFalha;
 // The HTTP code of the list when xtFalha == XT_HTTP (#158): 403, 429, 458...
 static int sXtHttp, xtHttp;
+// Casa (2026-12-14): the same for an M3U list. A list that failed left the screen saying "no channel add-on
+// and no IPTV portal", which is not what happened.
+enum { M3F_OK, M3F_SEM_RESPOSTA, M3F_HTTP, M3F_VAZIA };
+static int sM3uFalha, m3uFalha, sM3uHttp, m3uHttp;
 
 // Header text with the warning from the Xtream account; 0 when there is no warning.
 // Uses nCanais/nCats, so it is only valid after they are declared, which is why the
@@ -1428,13 +1443,17 @@ static int lerPagina(const GFonte *f, int fl, int skip, int *novos) {
 
 // With no filter rules, later pages cannot change a full final visible list.
 // Count eligible rows without applying caps or discarding staging candidates.
-static int sCotaCompleta(void) {
+// Casa (2026-12-16): the quota of one source (f), not of the whole guide, so a full first
+// source no longer stops the next ones from being read at all.
+static int sCotaCompleta(int f) {
   int nc = 0, n = 0, visiveis[GUIACORTE_MAX_CAT];
   if (sInventarioCat[0]) return sInventarioMais;
   if (sFltLive.modo != GF_TODAS || sFltLive.nCat || sFltLive.nCan || sPendentes || sCategoriasTemOcultas()) return 0;
+  if (f >= 0 && sLtvF[f].nCanais < sTeto) return 0;   // cannot be full yet: skip the scan
   for (int i = 0; i < sNCanais; i++) {
     const GCanal *g = &sCanais[i];
     int j;
+    if (g->fonte != f) continue;
     // Suggestions can still move a channel into or out of an admitted row.
     if (g->sug && ajustes_livetv_sugerir()) return 0;
     for (j = 0; j < nc && visiveis[j] != g->cat; j++) {}
@@ -1448,14 +1467,14 @@ static int sCotaCompleta(void) {
 }
 static int carregarCatalogo(const GFonte *f, int fl) {
   int ok = 0;
-  for (int skip = 0; cargaAtual() && !sCotaCompleta(); skip += G_PAGINA) {
+  for (int skip = 0; cargaAtual() && !sCotaCompleta(fl); skip += G_PAGINA) {
     int novos = 0, n = lerPagina(f, fl, skip, &novos);
     if (n <= 0) break;
     ok = 1;
     sLtvF[fl].respondeu = 1;
     if (n < G_PAGINA) break;
   }
-  if (sNCanais >= G_CANDIDATOS_MAX || sPendentes >= G_MAX_PENDENTES || sCotaCompleta())
+  if (sNCanais >= G_CANDIDATOS_MAX || sPendentes >= G_MAX_PENDENTES || sCotaCompleta(fl))
     sLtvF[fl].cortada = 1;
   return ok;
 }
@@ -1598,9 +1617,34 @@ static int m3uCanal(const LtvM3uCanal *m, void *u) {
   if(sCanalAdd(x->fl, &c) && x->conta && sNCanais>antes)x->indice[slot]=antes+1;
   return 1;
 }
-static int alimentarM3u(const char *d, size_t n, void *u) { return cargaAtual() && ltv_m3u_alimentar((LtvM3u *)u, d, n); }
+// Casa (2026-12-16): also keeps the first bytes of the answer, so an empty list can be diagnosed
+// without ever logging the playlist address or credentials (see m3uCabecaTipo).
+typedef struct { LtvM3u *p; char cabeca[200]; int nc; } M3uFluxo;
+static int alimentarM3u(const char *d, size_t n, void *u) {
+  M3uFluxo *f = u;
+  if (f->nc < (int)sizeof f->cabeca - 1) {
+    size_t k = n < sizeof f->cabeca - 1 - (size_t)f->nc ? n : sizeof f->cabeca - 1 - (size_t)f->nc;
+    memcpy(f->cabeca + f->nc, d, k); f->nc += (int)k; f->cabeca[f->nc] = 0;
+  }
+  return cargaAtual() && ltv_m3u_alimentar(f->p, d, n);
+}
+// Casa (2026-12-16): only the kind of answer goes to the log, never its bytes: a relative path or
+// an Xtream JSON answer would carry the user name and password in the clear.
+static const char *m3uCabecaTipo(const M3uFluxo *f) {
+  int i = 0;
+  if (f->nc >= 3 && (unsigned char)f->cabeca[0] == 0xEF && (unsigned char)f->cabeca[1] == 0xBB) i = 3;
+  while (i < f->nc && isspace((unsigned char)f->cabeca[i])) i++;
+  if (i >= f->nc) return "vazia";
+  if (f->cabeca[i] == '<') return "html";
+  if (f->cabeca[i] == '{' || f->cabeca[i] == '[') return "json";
+  if (!strncasecmp(f->cabeca + i, "#EXTM3U", 7)) return "m3u sem canais";
+  if (f->cabeca[i] == '#') return "m3u sem cabecalho";
+  return "texto";
+}
+// VLC User-Agent, same string as m3u.c (UA_VLC): some panels only serve players.
+static const char *const sUaVlcGuia[] = { "User-Agent: VLC/3.0.20 LibVLC/3.0.20", NULL };
 static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
-  static LtvM3u p;     // ~10 KB: outside the stack of the thread
+  static LtvM3u p;     // ~35 KB: outside the stack of the thread
   M3uCtx x;
   int st = 0, ok;
   long long bytes = 0;
@@ -1613,9 +1657,26 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
     x.capIndice=1;while(x.capIndice<(unsigned)G_CANDIDATOS_MAX*2+1)x.capIndice*=2;
     x.indice=calloc(x.capIndice,sizeof *x.indice);if(!x.indice)return 0;
   }
-  ltv_m3u_iniciar(&p, m3uCanal, &x);
-  ok = rede_baixar_fluxo(u->url, 120, NULL, alimentarM3u, &p, 200LL << 20, &st, &bytes);
-  ltv_m3u_fim(&p);
+  static M3uFluxo fl;   // static for the same reason as p (and one load at a time)
+  int tentativa;
+  time_t t0;
+  // Casa (2026-12-16): the list is asked for once with the default client and, if it was refused
+  // (401/403/404/406 or no answer) or came back with no channel, once more as VLC, as m3u.c already
+  // does for the Settings list. Nothing was added when p.nCanais is 0, so only the parser restarts.
+  for (tentativa = 0; tentativa < 2; tentativa++) {
+    memset(&fl, 0, sizeof fl); fl.p = &p;
+    st = 0; bytes = 0; t0 = time(NULL);
+    ltv_m3u_iniciar(&p, m3uCanal, &x);
+    ok = rede_baixar_fluxo(u->url, 120, tentativa ? sUaVlcGuia : NULL, alimentarM3u, &fl, 200LL << 20, &st, &bytes);
+    ltv_m3u_fim(&p);
+    if (p.nCanais || !cargaAtual()) break;
+    if (tentativa == 0 && ok) continue;
+    // No answer at all: retry only a quick failure, not a 120 s timeout on a dead host.
+    if (tentativa == 0 && st == 0 && time(NULL) - t0 < 20) continue;
+    // 404 included: a Reddit user's list answered 404 to the guide while other forks load it.
+    if (tentativa == 0 && (st == 401 || st == 403 || st == 404 || st == 406)) continue;
+    break;
+  }
   free(x.indice);
   snprintf(sLtvF[x.fl].urlTvg, sizeof sLtvF[x.fl].urlTvg, "%s", epgUrl && epgUrl[0] ? epgUrl : p.urlTvg);
   // The source key and the size; never the URL.
@@ -1623,9 +1684,17 @@ static int m3uCarregar(const LtvUrl *u, const char *chave, const char *epgUrl) {
          ok ? "ok" : "falhou", bytes / 1024, p.nCanais, sLtvF[x.fl].nCanais,
          p.urlTvg[0] ? ", com url-tvg" : "");
   if (!ok && st) printf("[ltv] m3u %s: HTTP %d\n", sLtvF[x.fl].chave, st);
+  if (!p.nCanais && cargaAtual()) {
+    printf("[ltv] m3u %s: lista vazia, HTTP %d, %lld bytes, resposta %s\n", sLtvF[x.fl].chave, st, bytes,
+           m3uCabecaTipo(&fl));
+  }
   fflush(stdout);
   sLtvF[x.fl].respondeu = ok;
   if (!ok && !sLtvF[x.fl].nCanais) sLtvF[x.fl].erro = 1;
+  if (cargaAtual() && !p.nCanais) {
+    sM3uFalha = ok ? M3F_VAZIA : st >= 400 ? M3F_HTTP : M3F_SEM_RESPOSTA;
+    sM3uHttp = st;
+  }
   return sLtvF[x.fl].nCanais;
 }
 
@@ -1693,71 +1762,119 @@ static void cacheCru(int f, const char *grupo, const GCru *c) {
   sCacheBytes += bytes;
 }
 
-static void cacheFonteGravar(int f) {
-  char nome[64], caminho[600], tmp[620];
+// Casa (2026-12-15): on the Mi Box the first open of the TV guide froze the screen ("[quadro] pior=3122ms",
+// then 1.4 s after a first fix) right before "[guia] cache gravado": every .tmp, its close, the rename and
+// the index were written on the draw thread. Now the draw thread only serialises into memory
+// (open_memstream) and, for a raw Xtream copy, hands over the staging tmpfile; one detached thread writes
+// every file, renames, then writes the index. One save at a time: while one runs, the next does the same
+// disk work inline under another .tmp name, so two writers never share a file.
+typedef struct { char *buf; size_t n; FILE *src; char tmp[620], caminho[600]; } GravaFonte;
+typedef struct { GravaFonte f[G_MAX_LTV]; int n; char nome[48]; char *indice; } GravaCache;
+#ifndef __EMSCRIPTEN__
+static int gravaCacheOcupada;
+#endif
+
+static int gravaFonteDisco(GravaFonte *g) {
+  int ok = 0;
+  FILE *fp;
+#ifdef __EMSCRIPTEN__
+  dados_fs_travar();
+#endif
+  fp = fopen(g->tmp, "wb");
+  if (fp) {
+    ok = fwrite(g->buf, 1, g->n, fp) == g->n;
+    if (ok && g->src) {
+      char b[16384]; size_t k;
+      if (fflush(g->src) != 0) ok = 0;
+      rewind(g->src);
+      while (ok && (k = fread(b, 1, sizeof b, g->src)) > 0) ok = fwrite(b, 1, k, fp) == k;
+      if (ferror(g->src)) ok = 0;
+    }
+    ok = (fclose(fp) == 0) && ok;
+    if (!ok || rename(g->tmp, g->caminho) != 0) { remove(g->tmp); ok = 0; }
+  }
+#ifdef __EMSCRIPTEN__
+  dados_fs_liberar();
+  dados_marcar_sujo(0);
+#endif
+  if (g->src) { fclose(g->src); g->src = NULL; }
+  free(g->buf); g->buf = NULL;
+  return ok;
+}
+
+static void gravaCacheDisco(GravaCache *gc, int fio) {
+  int i, falhas = 0;
+  Uint32 t0 = SDL_GetTicks();
+  for (i = 0; i < gc->n; i++) if (!gravaFonteDisco(&gc->f[i])) falhas++;
+  dados_gravar(gc->nome, gc->indice);
+  printf("[guia] cache em disco%s: %d fonte(s), %d falha(s), %u ms\n", fio ? " (segundo plano)" : "",
+         gc->n, falhas, (unsigned)(SDL_GetTicks() - t0));
+  fflush(stdout);
+  free(gc->indice);
+  free(gc);
+}
+
+#ifndef __EMSCRIPTEN__
+static void *fioGravaCache(void *arg) {
+  gravaCacheDisco(arg, 1);
+  __atomic_store_n(&gravaCacheOcupada, 0, __ATOMIC_RELEASE);
+  return NULL;
+}
+#endif
+
+// Serialises source f into g (memory only). Returns 0 when there is nothing to write.
+static int cacheFonteGravar(int f, GravaFonte *g, const char *sufixo) {
+  char nome[64];
   const GFonteLtv *F = &ltvF[f];
   FILE *fp;
   GGrupoInfo *originais = NULL;
   int ok, i;
   // A truncated raw prefix may omit admitted channels; save the displayed list instead.
   int raw = sCache[f] != NULL && !sCacheCortada[f];
-  if (sCacheErro[f]) return;
+  memset(g, 0, sizeof *g);
+  if (sCacheErro[f]) return 0;
   cacheNomeFonte(F->chave, nome, sizeof nome);
-  if (!dados_caminho(caminho, sizeof caminho, nome)) return;
-  snprintf(tmp, sizeof tmp, "%s.tmp", caminho);
-#ifdef __EMSCRIPTEN__
-  dados_fs_travar();
-#endif
-  fp = fopen(tmp, "wb");
-  if (fp) {
-    ok = cInt(fp, GC_MAGIA) && cInt(fp, GC_VERSAO) && cInt(fp, F->tipo) && cInt(fp, raw ? sCacheN[f] : F->nCanais) &&
-         cInt(fp, F->ngi) && cInt(fp, F->total) && cInt(fp, F->cortada) && cInt(fp, F->atualizada) &&
-         cStr(fp, F->nome) && cStr(fp, F->base) && cStr(fp, F->urlTvg);
-    // Reverse regrouping once per changed channel; leave published counts intact.
-    for (i = 0; ok && !raw && i < nCanais && F->ngi; i++) {
-      const GCanal *c = &canais[i];
-      if (c->fonte != f || !c->sug || !strcmp(c->grupoOriginal, cats[c->cat].nome)) continue;
-      if (!originais) {
-        originais = malloc(sizeof *originais * (size_t)F->ngi);
-        if (!originais) { ok = 0; break; }
-        memcpy(originais, F->gi, sizeof *originais * (size_t)F->ngi);
-        qsort(originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
-      }
-      GGrupoInfo key = {.nome = c->grupoOriginal};
-      GGrupoInfo *g = bsearch(&key, originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
-      if (g) g->n++;
-      key.nome = cats[c->cat].nome;
-      g = bsearch(&key, originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
-      if (g) g->n--;
+  if (!dados_caminho(g->caminho, sizeof g->caminho, nome)) return 0;
+  snprintf(g->tmp, sizeof g->tmp, "%s%s", g->caminho, sufixo);
+  fp = open_memstream(&g->buf, &g->n);
+  if (!fp) return 0;
+  ok = cInt(fp, GC_MAGIA) && cInt(fp, GC_VERSAO) && cInt(fp, F->tipo) && cInt(fp, raw ? sCacheN[f] : F->nCanais) &&
+       cInt(fp, F->ngi) && cInt(fp, F->total) && cInt(fp, F->cortada) && cInt(fp, F->atualizada) &&
+       cStr(fp, F->nome) && cStr(fp, F->base) && cStr(fp, F->urlTvg);
+  // Reverse regrouping once per changed channel; leave published counts intact.
+  for (i = 0; ok && !raw && i < nCanais && F->ngi; i++) {
+    const GCanal *c = &canais[i];
+    if (c->fonte != f || !c->sug || !strcmp(c->grupoOriginal, cats[c->cat].nome)) continue;
+    if (!originais) {
+      originais = malloc(sizeof *originais * (size_t)F->ngi);
+      if (!originais) { ok = 0; break; }
+      memcpy(originais, F->gi, sizeof *originais * (size_t)F->ngi);
+      qsort(originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
     }
-    for (i = 0; ok && i < F->ngi; i++) {
-      const GGrupoInfo *g = originais ? bsearch(&F->gi[i], originais, (size_t)F->ngi,
-                                               sizeof *originais, cacheGrupoComparar) : &F->gi[i];
-      ok = cStr(fp, F->gi[i].nome) && cInt(fp, g->n) && cInt(fp, F->gi[i].entra);
-    }
-    if (raw) {
-      char buf[8192]; size_t n;
-      if (fflush(sCache[f]) != 0) ok = 0;
-      rewind(sCache[f]);
-      while (ok && (n = fread(buf, 1, sizeof buf, sCache[f])) > 0)
-        ok = fwrite(buf, 1, n, fp) == n;
-      if (ferror(sCache[f])) ok = 0;
-    }
-    for (i = 0; !raw && ok && i < nCanais; i++) {
-      const GCanal *c = &canais[i];
-      if (c->fonte != f) continue;
-      ok = cStr(fp, c->sug ? c->grupoOriginal : cats[c->cat].nome) && cInt(fp, c->numero) && cStr(fp, c->id) && cStr(fp, c->nome) &&
-           cStr(fp, c->logo) && cStr(fp, c->desc) && cStr(fp, c->epgId) && cStr(fp, c->tvgNome) &&
-           cStr(fp, c->url) && cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug);
-    }
-    ok = (fclose(fp) == 0) && ok;
-    if (!ok || rename(tmp, caminho) != 0) remove(tmp);
+    GGrupoInfo key = {.nome = c->grupoOriginal};
+    GGrupoInfo *gg = bsearch(&key, originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
+    if (gg) gg->n++;
+    key.nome = cats[c->cat].nome;
+    gg = bsearch(&key, originais, (size_t)F->ngi, sizeof *originais, cacheGrupoComparar);
+    if (gg) gg->n--;
   }
+  for (i = 0; ok && i < F->ngi; i++) {
+    const GGrupoInfo *gg = originais ? bsearch(&F->gi[i], originais, (size_t)F->ngi,
+                                               sizeof *originais, cacheGrupoComparar) : &F->gi[i];
+    ok = cStr(fp, F->gi[i].nome) && cInt(fp, gg->n) && cInt(fp, F->gi[i].entra);
+  }
+  for (i = 0; !raw && ok && i < nCanais; i++) {
+    const GCanal *c = &canais[i];
+    if (c->fonte != f) continue;
+    ok = cStr(fp, c->sug ? c->grupoOriginal : cats[c->cat].nome) && cInt(fp, c->numero) && cStr(fp, c->id) && cStr(fp, c->nome) &&
+         cStr(fp, c->logo) && cStr(fp, c->desc) && cStr(fp, c->epgId) && cStr(fp, c->tvgNome) &&
+         cStr(fp, c->url) && cStr(fp, c->ua) && cStr(fp, c->ref) && cStr(fp, c->tipo) && cInt(fp, c->sug);
+  }
+  ok = (fclose(fp) == 0) && ok;   // fclose publishes buf/n
   free(originais);
-#ifdef __EMSCRIPTEN__
-  dados_fs_liberar();
-  dados_marcar_sujo(0);
-#endif
+  if (!ok) { free(g->buf); g->buf = NULL; return 0; }
+  if (raw) { g->src = sCache[f]; sCache[f] = NULL; }   // the raw rows follow the header; the writer closes it
+  return 1;
 }
 
 typedef struct { const char *p, *fim; int ok; } CLeitor;
@@ -1839,21 +1956,48 @@ static int cacheFonteLer(const char *chave) {
 }
 
 static void cacheGravar(void) {
-  char nome[48], buf[G_MAX_LTV * 32];
+  GravaCache *gc = calloc(1, sizeof *gc);
+  char buf[G_MAX_LTV * 32];
   size_t u = 0;
-  int i;
+  int i, fio = 0;
+  Uint32 t0 = SDL_GetTicks();   // Casa (2026-12-15): the draw thread's share, see gravaCacheDisco
+  const char *sufixo = ".tmp";
+#ifndef __EMSCRIPTEN__
+  fio = gc && !__atomic_exchange_n(&gravaCacheOcupada, 1, __ATOMIC_ACQ_REL);
+  if (!fio) sufixo = ".tmp2";
+#endif
   for (i = 0; i < nLtvF; i++) {
-    if (!ltvF[i].deCache && (sCacheN[i] > 0 || ltvF[i].nCanais > 0))
-      cacheFonteGravar(i);
+    if (gc && !ltvF[i].deCache && (sCacheN[i] > 0 || ltvF[i].nCanais > 0) &&
+        cacheFonteGravar(i, &gc->f[gc->n], sufixo))
+      gc->n++;
     if (sCache[i]) { fclose(sCache[i]); sCache[i] = NULL; }
     sCacheN[i] = 0;
     u += (size_t)snprintf(buf + u, sizeof buf - u, "%s\n", ltvF[i].chave);
   }
   buf[u] = 0;
-  cacheNomeIndice(nome, sizeof nome);
-  dados_gravar(nome, buf);
-  printf("[guia] cache gravado: %d canais em %d fonte(s)\n", nCanais, nLtvF);
+  printf("[guia] cache gravado: %d canais em %d fonte(s) (memoria %u ms)\n", nCanais, nLtvF,
+         (unsigned)(SDL_GetTicks() - t0));
   fflush(stdout);
+  if (!gc) return;
+  cacheNomeIndice(gc->nome, sizeof gc->nome);
+  gc->indice = strdup(buf);
+  if (!gc->indice) {
+    for (i = 0; i < gc->n; i++) { free(gc->f[i].buf); if (gc->f[i].src) fclose(gc->f[i].src); }
+    free(gc);
+#ifndef __EMSCRIPTEN__
+    if (fio) __atomic_store_n(&gravaCacheOcupada, 0, __ATOMIC_RELEASE);
+#endif
+    return;
+  }
+#ifndef __EMSCRIPTEN__
+  if (fio) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, fioGravaCache, gc) == 0) { pthread_detach(t); return; }
+    __atomic_store_n(&gravaCacheOcupada, 0, __ATOMIC_RELEASE);
+    fio = 0;
+  }
+#endif
+  gravaCacheDisco(gc, fio);
 }
 
 // Check installed sources directly: disabling an add-on must preserve its saved data.
@@ -2056,7 +2200,7 @@ static void *fioGuia(void *u) {
   (void)u;
   stagingZerar();
   sTeto = tetoCarga;
-  sFalhas = 0; sXtFalha = XT_OK; sXtHttp = 0;
+  sFalhas = 0; sXtFalha = XT_OK; sXtHttp = 0; sM3uFalha = M3F_OK; sM3uHttp = 0;
   // Sources of the rows first: zero extra network. The manifest probe completes with what
   // the home did not build. A DISABLED ADDON DOES NOT GET IN.
   sondaManifestos();
@@ -2288,15 +2432,41 @@ static void selecionarSecoes(void) {
   }
   guiafiltro_dup_zerar(&sDup);
   sNCanais = w; w = 0;
-  // One admission pass over final winners: category cap, then channel cap.
-  for (int i = 0, j; i < sNCanais; i++) {
-    GCanal *g = &sCanais[i];
-    for (j = 0; j < nc && visiveis[j] != g->cat; j++) {}
-    if ((j == nc && nc >= GUIACORTE_MAX_CAT) || w >= sTeto) {
-      sLtvF[g->fonte].cortada = 1; continue;
+  // Casa (2026-12-16): admission in two passes. First every source gets its fair share of
+  // the category and channel caps (a source that uses less leaves the rest to the others),
+  // then what is left is filled in server order as before. Order of the rows is unchanged.
+  {
+    int nf = 0, catsF[G_MAX_LTV] = {0}, canF[G_MAX_LTV] = {0}, tem[G_MAX_LTV] = {0};
+    unsigned char *entra = sNCanais ? calloc((size_t)sNCanais, 1) : NULL;
+    for (int i = 0; i < sNCanais; i++)
+      if (sCanais[i].fonte >= 0 && sCanais[i].fonte < G_MAX_LTV && !tem[sCanais[i].fonte]) { tem[sCanais[i].fonte] = 1; nf++; }
+    int rCat = nf ? GUIACORTE_MAX_CAT / nf : GUIACORTE_MAX_CAT, rCan = nf ? sTeto / nf : sTeto;
+    if (rCat < 1) rCat = 1;
+    if (rCan < 1) rCan = 1;
+    for (int passo = entra ? 0 : 1; passo < 2; passo++)
+      for (int i = 0, j; i < sNCanais; i++) {
+        GCanal *g = &sCanais[i];
+        int fo = g->fonte >= 0 && g->fonte < G_MAX_LTV ? g->fonte : 0;
+        if (entra && entra[i]) continue;
+        for (j = 0; j < nc && visiveis[j] != g->cat; j++) {}
+        if ((j == nc && nc >= GUIACORTE_MAX_CAT) || w >= sTeto) {
+          if (!entra) sLtvF[g->fonte].cortada = 1;
+          continue;
+        }
+        if (passo == 0 && ((j == nc && catsF[fo] >= rCat) || canF[fo] >= rCan)) continue;
+        if (j == nc) { visiveis[nc++] = g->cat; catsF[fo]++; }
+        canF[fo]++; w++;
+        if (entra) entra[i] = 1;
+        else sCanais[w - 1] = *g;   // no memory: the old single pass, in place
+      }
+    if (entra) {
+      w = 0;
+      for (int i = 0; i < sNCanais; i++) {
+        if (entra[i]) sCanais[w++] = sCanais[i];
+        else sLtvF[sCanais[i].fonte].cortada = 1;
+      }
+      free(entra);
     }
-    if (j == nc) visiveis[nc++] = g->cat;
-    sCanais[w++] = *g;
   }
   sNCanais = w;
 }
@@ -2501,7 +2671,7 @@ static void publicar(void) {
   // AN EMPTY NETWORK DOES NOT ERASE THE LIST WE HAVE: with no response at all (everything
   // down), yesterday's list stays valid, which beats an empty screen.
   if (sNCanais == 0 && nCanais > 0 && !sFiltrados) {
-    falhas = sFalhas; xtFalha = sXtFalha; xtHttp = sXtHttp;
+    falhas = sFalhas; xtFalha = sXtFalha; xtHttp = sXtHttp; m3uFalha = sM3uFalha; m3uHttp = sM3uHttp;
     memcpy(sabe, sSabe, sizeof sSabe); nSabe = sNSabe;
     stagingZerar();
     printf("[guia] rede sem canal nenhum: fica a lista que estava\n");
@@ -2513,7 +2683,7 @@ static void publicar(void) {
   { GCanal *f = linhaItem(focoLin, focoCol);
     if (f) snprintf(idFoco, sizeof idFoco, "%s", f->id); }
   memcpy(fontes, sFontes, sizeof sFontes); nFontes = sNFontes;
-  falhas = sFalhas; xtFalha = sXtFalha; xtHttp = sXtHttp;
+  falhas = sFalhas; xtFalha = sXtFalha; xtHttp = sXtHttp; m3uFalha = sM3uFalha; m3uHttp = sM3uHttp;
   memcpy(sabe, sSabe, sizeof sSabe); nSabe = sNSabe;
   adotarStaging();
   assinaturaPublicada = nova;
@@ -2717,6 +2887,15 @@ static Uint32  focoAnelTick;
 // the two in one spring pulled the list to the wrong place when switching modes.
 static int   janelaDesl;
 static float rolL, velL;
+// Casa (15/12/2026): continuous scrolling like TiviMate. janelaDesl stays the integer, logical offset (it picks the
+// focused program); janelaVis is the animated one the grid is DRAWN with, so a half-hour step slides instead of
+// jumping. focoSupY is the focus surface of the list, in content coordinates (y without the scroll), chasing the
+// focused row: the surface glides from row to row instead of hopping 80 px on every key repeat.
+static float janelaVis, janelaVelVis;
+static float focoSupY, focoSupV; static int focoSupOk;
+// When the current Up/Down hold began (0 = not held): the longer the hold, the more rows per key repeat.
+static Uint32 dirDesde;
+#define G_ROL_ATRASO_MAX 3.0f   // list scroll may lag at most this many rows behind the target (focus stays on screen)
 
 // Painel de addons por cima do guia.
 static int   painel, paFoco, paMexeu;
@@ -2784,6 +2963,13 @@ static float tempoDesloc(void) {
   if (toquerol_livre(&toqueTempo)) return toqueTempoMin;
 #endif
   return (float)janelaDesl;
+}
+// Casa (15/12/2026): the offset used only to DRAW the full-screen grid (animated, see janelaVis).
+static float tempoDeslocVis(void) {
+#ifdef NV_TOUCH_UI
+  if (toquerol_livre(&toqueTempo)) return toqueTempoMin;
+#endif
+  return janelaVis;
 }
 // The panel row that failed to install (-1 = none) and the reason, so the sentence is the
 // right one: "the account is full" and "could not be done" are different things to someone
@@ -3079,6 +3265,7 @@ void guia_overlay_abrir(void) {
   okDesde = 0; okLongo = 0;
   focoTopo = 0; painel = 0; catAberto = 0; opcoesAberto = 0;
   janelaDesl = 0; focoAnelOk = 0;
+  janelaVis = janelaVelVis = 0.0f; focoSupOk = 0;   // Casa (15/12/2026)
   focoValido();
 }
 
@@ -3584,6 +3771,7 @@ static void alternarModo(void) {
   // mode (the two springs are independent, see the declaration).
   velY = 0.0f; velL = 0.0f;
   janelaDesl = 0;
+  janelaVis = janelaVelVis = 0.0f; focoSupOk = 0;   // Casa (15/12/2026)
 }
 
 // --- addons panel -------------------------------------------------------------
@@ -4342,6 +4530,13 @@ void guia_evento(const SDL_Event *e) {
     if (k == SDLK_LEFT)  { if (topoCol > 0) topoCol--; return; }
     if (k == SDLK_RIGHT) { if (topoCol + 1 < G_TOPO_PRIMARIOS) topoCol++; return; }
     if (k == SDLK_DOWN)  { focoTopo = 0; if (barraVisivel()) fontesEntrar(); return; }
+    // Casa (2026-12-15): UP from the header goes up to the top bar (app.c opens it: quer_sair + a fresh UP). Same
+    // conditions as sidebar_permitida() in app.c, otherwise quer_sair would send the person Home.
+    if (k == SDLK_UP) {
+      if (!e->key.repeat && ajustes_menu_topo() && !overlay && (!player_mini_ativo() || player_mini_no_guia_ativo()))
+        querSair = 1;
+      return;
+    }
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
       if (!e->key.repeat) topoAcionar(topoCol);
       return;
@@ -4360,9 +4555,16 @@ void guia_evento(const SDL_Event *e) {
       return;
     }
     // Held Up/Down keep scrolling; the movement helpers clamp at the edges.
-    dirSeg = k;
-    dirTick = agora;
-    if (modoLista) moverLista(dir); else moverVertical(dir);
+    // Casa (15/12/2026): the longer the arrow is held, the more rows per repeat (1, then 2 after 0.9 s, 3 after 1.8 s):
+    // the scroll accelerates smoothly instead of crawling. The spring (and its lag cap) turn the larger steps into
+    // continuous movement.
+    // (a gap over 300 ms means taps, not a hold: no acceleration)
+    if (fresco || !dirSeg || dirSeg != k || agora - dirTick > 300) dirDesde = agora;
+    { Uint32 seg = agora - dirDesde;
+      int passos = seg > 1800 ? 3 : seg > 900 ? 2 : 1, p;
+      dirSeg = k;
+      dirTick = agora;
+      for (p = 0; p < passos; p++) { if (modoLista) moverLista(dir); else moverVertical(dir); } }
     return;
   }
   // Qualquer outra tecla desarma a direcao segurada.
@@ -4913,7 +5115,7 @@ void guia_atualizar(float dt, Uint32 agora) {
     const char *id = hc ? hc->id : "";
     if (strcmp(id, heroId)) {
       snprintf(heroId, sizeof heroId, "%s", id);
-      if (heroA > 0.4f) heroA = 0.4f;
+      // Casa (2026-12-15): no dip to 40% on every channel change: the owner's rule is no fades, the text just changes.
     }
     heroA = anim_mola(heroA, 1.0f, dt, 16.0f); }
 
@@ -4931,7 +5133,28 @@ void guia_atualizar(float dt, Uint32 agora) {
     if (!toquerol_livre(&toqueLista))
 #endif
       rolL = anim_mola2(&velL, rolL, alvo, dt, NV_MOLA_SCROLL);
+    // Casa (15/12/2026): holding the arrow the spring lags behind a target that keeps moving; cap the lag so the
+    // focused row never slides off the visible area (time-based spring, so it is the same at any frame rate).
+    // Casa (2026-12-15): only while the arrow is HELD (dirSeg): a single far jump (opening on a distant channel, a new
+    // filter) must glide, not snap to 3 rows away; and never during free touch scrolling.
+    if (dirSeg
+#ifdef NV_TOUCH_UI
+        && !toquerol_livre(&toqueLista)
+#endif
+       ) { float lag = G_ROL_ATRASO_MAX * G_L_ROW;
+      if (rolL < alvo - lag) rolL = alvo - lag;
+      if (rolL > alvo + lag) rolL = alvo + lag; }
+    // The focus surface follows the focused row, a little faster than the scroll, so it glides row to row.
+    { float ay = listaYDe(focoLin, focoCol);
+      if (!focoSupOk || fabsf(ay - focoSupY) > 8.0f * G_L_ROW) { focoSupY = ay; focoSupV = 0.0f; focoSupOk = 1; }
+      else focoSupY = anim_mola2(&focoSupV, focoSupY, ay, dt, 16.0f); }
   }
+  // Casa (15/12/2026): the time window slides: janelaVis chases the integer janelaDesl (full grid only; the strip stays on janelaIni).
+  if ((modoLista || overlay) && fabsf(janelaVis - (float)janelaDesl) > 0.01f) {
+    if (fabsf((float)janelaDesl - janelaVis) > 4.0f * G_L_PASSO_MIN) { janelaVis = (float)janelaDesl; janelaVelVis = 0.0f; }
+    else janelaVis = anim_mola2(&janelaVelVis, janelaVis, (float)janelaDesl, dt, 11.0f);
+  } else { janelaVis = (float)janelaDesl; janelaVelVis = 0.0f; }
+
   if (painel) {
     float areaH = NV_TELA_H - 80.0f - G_PA_LISTA_Y;
     float alvo = paItemY(paFoco) - areaH * 0.4f;
@@ -5418,7 +5641,16 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
     int focado = sessao || previewFocoEh(c->id);
     if (!focado) pc = c;
     if (!pc) pc = c;
-  if (sessao && focado && !anda && video_pronto() && !player_carregando()) {
+  // Casa (2026-12-15): ZAPPING IN THE GUIDE, as in full screen (owner's request). While the preview changes channel,
+  // the old channel's picture is held on the Android side (quadro(8): the kept player or the zap's PixelCopy still
+  // frame, armed by app.c before the old session closes; not quadro(3), which is also true for the warm-resume and
+  // PiP pictures of other titles): the hole stays open over it until the new first frame, instead of the logo box
+  // with "loading" (and the black blink between the two). Off Android quadro() answers 0: as before.
+  // Casa (2026-12-15): not after a failed open (review): player_carregando() ignores the source error, so a dead
+  // channel would keep the old picture under the new name until the 12 s safety timeout.
+  int zapSegura = sessao && focado && !anda && player_carregando() && !player_fonte_falhou() &&
+                  cacheboost_backend_quadro(8);
+  if (sessao && focado && !anda && ((video_pronto() && !player_carregando()) || zapSegura)) {
     gfx_furo_raio(pv, raio);
     // Casa (2026-12-12): no LIVE badge here: the one on the channel line below said the same
     // thing and this one floated in the middle of the picture.
@@ -5728,7 +5960,7 @@ static void desenharPainelCategorias(float a) {
 // The icons are still files (addon.png, portal.png, menu_guide.png): the shape lives in the alpha and the color comes
 // from here, which is the gfx_icone contract.
 static int guiaSemFonte(void) {
-  return ajustes_home_nuviofy() && aberta && !overlay && !falhas && !xtFalha && !nCanais &&
+  return ajustes_home_nuviofy() && aberta && !overlay && !falhas && !xtFalha && !m3uFalha && !nCanais &&
          fontesOk && !nFontes && estado != G_BAIXANDO;
 }
 // Casa (2026-12-12): one sentence and one button, which opens the settings where channels are added.
@@ -6080,7 +6312,7 @@ static int guiaVazioTelefone(void) {
 }
 static void ponteiroConfigGuia(int i, int b) {
   (void)i; (void)b;
-  if (!guiaVazioTelefone() || guiaCamadaAberta() || falhas || xtFalha) return;
+  if (!guiaVazioTelefone() || guiaCamadaAberta() || falhas || xtFalha || m3uFalha) return;
   focoTopo = 1; topoCol = G_TOPO_OPCOES;
 }
 static int toqueVazioRolar(const PonteiroRolagem *e) {
@@ -6376,6 +6608,10 @@ static float desenharTopo(float a) {
 static time_t janelaIni(time_t agoraT) {
   return (agoraT / 1800) * 1800 + (time_t)(tempoDesloc() * 60.0f);
 }
+// Casa (15/12/2026): same, with the animated offset: only for drawing the grid cells and the ruler.
+static time_t janelaIniVis(time_t agoraT) {
+  return (agoraT / 1800) * 1800 + (time_t)(tempoDeslocVis() * 60.0f);
+}
 
 // The instant that focus points to: now, or TEN MINUTES after the start of the window when it was moved ahead. The focused cell
 // is the program covering this instant. The ten minutes exist because the exact start of the window usually falls in the tail of
@@ -6385,36 +6621,36 @@ static time_t instanteFoco(time_t agoraT) {
   return janelaIni(agoraT) + 10 * 60;
 }
 
-static void desenharReguaEm(float a, time_t ini, float yR);
-static void desenharRegua(float a, time_t ini) { desenharReguaEm(a, ini, G_TOPO); }
-static void desenharReguaEm(float a, time_t ini, float yR) {
+// Casa (2026-12-15): pilX is the centre of the "now" hour pill drawn over the ruler (negative when there is
+// none). A half-hour label the pill would cover is skipped: at 17:01 the pill hid "17:00" and only its last
+// "0" peeked out on the right.
+static void desenharReguaEm(float a, time_t ini, float yR, float pilX);
+static void desenharRegua(float a, time_t ini, float pilX) { desenharReguaEm(a, ini, G_TOPO, pilX); }
+static void desenharReguaEm(float a, time_t ini, float yR, float pilX) {
   float ppm = G_L_FAIXA_W / (float)G_L_JANELA_MIN;
   int i, n = G_L_JANELA_MIN / G_L_PASSO_MIN;
-#ifdef NV_TOUCH_UI
-  time_t reguaIni = ini;
-  if (telefoneui_ativo()) {
-    reguaIni = (ini / (G_L_PASSO_MIN * 60)) * (G_L_PASSO_MIN * 60);
-    n++;
-  }
-#endif
+  // Casa (15/12/2026): ticks are anchored to real half hours and clipped to the time band, so while the window
+  // slides (janelaVis) they move with the cells and enter/leave at the edges instead of jumping.
+  time_t reguaIni = (ini / (G_L_PASSO_MIN * 60)) * (G_L_PASSO_MIN * 60);
+  n++;
+  gfx_recorte(G_L_FAIXA_X, yR - 2.0f, G_L_FAIXA_W, 40.0f);
   for (i = 0; i < n; i++) {
     char h[12];
-    float x = G_L_FAIXA_X + (float)(i * G_L_PASSO_MIN) * ppm;
+    time_t tick = reguaIni + (time_t)i * G_L_PASSO_MIN * 60;
+    float x = G_L_FAIXA_X + (float)(tick - ini) / 60.0f * ppm;
     TxtLinha t;
 #ifdef NV_TOUCH_UI
-    time_t tick = reguaIni + (time_t)i * G_L_PASSO_MIN * 60;
-    x = G_L_FAIXA_X + (float)(tick - ini) / 60.0f * ppm;
     if (telefoneui_ativo() && (x < G_L_FAIXA_X || x >= G_AREA_DIR)) continue;
-    fmtHora(tick, h, sizeof h);
-#else
-    fmtHora(ini + (time_t)i * G_L_PASSO_MIN * 60, h, sizeof h);
 #endif
+    if (x < G_L_FAIXA_X - (float)G_L_PASSO_MIN * ppm) continue;
+    fmtHora(tick, h, sizeof h);
     t = txt_linha(TXT_DET_META2, h, 160, 163, 172, 255);
     // Label just to the right of the tick, as in the reference grids: the tick marks the instant,
     // the label reads together with it.
 #ifdef NV_TOUCH_UI
     if (!gRetrato() || (float)t.w <= G_AREA_DIR - x - 10.0f)
 #endif
+    if (pilX < 0.0f || x + 10.0f + (float)t.w < pilX - 60.0f || x + 10.0f > pilX + 60.0f)
       txt_desenhar_alpha(t, x + 10.0f, yR + 2.0f, a);
     gfx_cor((GfxRect){ x, yR + 4.0f, 1.0f, 30.0f }, 0.0f, 1, 1, 1, 0.20f * a);
     // Meio da meia hora: tique curto.
@@ -6422,6 +6658,7 @@ static void desenharReguaEm(float a, time_t ini, float yR) {
       gfx_cor((GfxRect){ x + 15.0f * ppm, yR + 26.0f, 1.0f, 8.0f }, 0.0f,
               1, 1, 1, 0.12f * a);
   }
+  gfx_sem_recorte();
   gfx_cor((GfxRect){ G_AREA_X, yR + 34.0f, G_AREA_W, 1.0f }, 0.0f,
           1, 1, 1, 0.08f * a);
 }
@@ -6463,7 +6700,7 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
   if (passo == 0) {
     // GLASS UI: the channel column has no surface of its own; the focus is the surface of the WHOLE ROW (drawn by the
     // caller). Only the logo gets a plate.
-    GfxRect pl = { G_AREA_X + 8.0f, y + (h - 52.0f) * 0.5f, 96.0f, 52.0f };
+    GfxRect pl = { G_AREA_X + G_L_NUM_W + 8.0f, y + (h - 52.0f) * 0.5f, 96.0f, 52.0f };
     gfx_cor(pl, 0.28f, 1, 1, 1, (focada ? 0.12f : 0.07f) * a);
     if (gIdNoAr[0] && !strcmp(c->id, gIdNoAr)) {
       float ar, ag, ab;
@@ -6475,16 +6712,22 @@ static void desenharLinhaLista(GCanal *c, float y, int focada, float a,
     char num[16];
     TxtLinha n;
     snprintf(num, sizeof num, "%d", c->numero);
-    n = txt_linha(textoRetrato ? TXT_DET_META2 : TXT_ILHA_HORA, num, 172, 171, 169, 255);
-    { GfxRect cx = { G_AREA_X + 14.0f, y + (h - 44.0f) * 0.5f, 84.0f, 44.0f };
+    // Casa (2026-12-15): the channel number moved from a small line under the name to its own column before the logo,
+    // in the name's size (owner 15/12: "on the left, before the logo, and not so small"). Right-aligned, so 1 and 101
+    // line up like on a TV remote's list.
+    n = txt_linha(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, num, 172, 171, 169, 255);
+    // Casa (2026-12-15): a 4-5 digit number (M3U lists number from 1000 up) would touch the logo plate: it drops
+    // to the old small size instead, so the column never grows and the logos stay in line.
+    if ((float)n.w > G_L_NUM_W - 4.0f && textoRetrato) n = txt_linha(TXT_ILHA_NOME, num, 172, 171, 169, 255);
+    if ((float)n.w > G_L_NUM_W - 4.0f) n = txt_linha(TXT_DET_META2, num, 172, 171, 169, 255);
+    txt_desenhar_alpha(n, fmaxf(G_AREA_X, G_AREA_X + G_L_NUM_W - 4.0f - (float)n.w), y + (h - (float)n.h) * 0.5f, a);
+    { GfxRect cx = { G_AREA_X + G_L_NUM_W + 14.0f, y + (h - 44.0f) * 0.5f, 84.0f, 44.0f };
       logoNaCaixa(c, cx, 76.0f, 36.0f, G_LOGO_CLARO, a); }
-    { float nx = G_AREA_X + 120.0f;
-      float tw = G_L_COL - 120.0f - 16.0f - (c->fav ? 30.0f : 0.0f);
+    { float nx = G_AREA_X + G_L_NUM_W + 120.0f;
+      float tw = G_L_COL - G_L_NUM_W - 120.0f - 16.0f - (c->fav ? 30.0f : 0.0f);
       int ct = focada ? 255 : 222;
       TxtLinha t = txt_linha_corta(textoRetrato ? TXT_V2_ROT : TXT_ILHA_NOME, c->nome, ct, ct, ct - 4, 255, tw);
-      float bloco = (float)t.h + (float)n.h - 2.0f;
-      txt_desenhar_alpha(t, nx, y + (h - bloco) * 0.5f, a);
-      txt_desenhar_alpha(n, nx, y + (h - bloco) * 0.5f + (float)t.h - 2.0f, a);
+      txt_desenhar_alpha(t, nx, y + (h - (float)t.h) * 0.5f, a);
       if (c->fav) {
         TxtLinha st = txt_linha(TXT_DET_META2, "\xe2\x98\x85", 255, 214, 90, 255);
         txt_desenhar_alpha(st, G_AREA_X + G_L_COL - 16.0f - (float)st.w,
@@ -6975,7 +7218,7 @@ static void desenharBanda(float a, Uint32 agora) {
       if (fc && !strcmp(fc->id, player_id_canal())) r[0] = i18n("Guia completo"); }
     txt_desenhar_alpha(t, G_AREA_X, topo - 2.0f, a);
     plrui_dicas(k, r, 3, G_AREA_DIR, topo - 2.0f + (float)t.h * 0.5f, 1, a); }
-  desenharReguaEm(a, ini, yR);
+  desenharReguaEm(a, ini, yR, agoraVis ? agoraX : -1.0f);
 
   gCel = G_B_CEL;
   gIdNoAr = player_id_canal();
@@ -7498,6 +7741,11 @@ void guia_desenhar(Uint32 agora) {
                : xtFalha == XT_PAGINA
                ? i18n("O Xtream devolveu uma página da web em vez da lista.")
                : i18n("A lista do Xtream não respondeu."));
+    else if (m3uFalha == M3F_HTTP && !nCanais)
+      snprintf(sub, sizeof sub, i18n("O servidor da lista M3U respondeu com erro HTTP %d."), m3uHttp);
+    else if (m3uFalha && !nCanais)
+      snprintf(sub, sizeof sub, "%s", m3uFalha == M3F_VAZIA ? i18n("A lista M3U não traz nenhum canal.")
+                                                            : i18n("A lista M3U não respondeu."));
     else if (guiaSemFonte()) sub[0] = 0;   // the screen below says it
     else if (estado == G_FALHOU || (fontesOk && !nFontes && !nCanais))
       snprintf(sub, sizeof sub, "%s",
@@ -7509,6 +7757,8 @@ void guia_desenhar(Uint32 agora) {
     else if (xtFalha == XT_RECUSOU)
       snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · o Xtream recusou o usuário e a senha"),
                nCanais, nCats);
+    else if (m3uFalha)
+      snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · a lista M3U não respondeu"), nCanais, nCats);
     // THE XTREAM ACCOUNT, when there is something to say (#158): expired, disabled, full screens or expiring. It is the cause of "no channel plays"
     // that is known BEFORE trying a channel. Read from what the guide thread kept, with no network.
     else if (xtream_configurado() && xtAviso(sub, sizeof sub)) { }
@@ -7534,7 +7784,7 @@ void guia_desenhar(Uint32 agora) {
   // arrives, instead of vanishing for seconds (the subtitle already says "Carregando canais…").
   focoAnelTem = 0;
   if (modoLista && temLinhas) {
-    time_t ini = janelaIni(agoraT);
+    time_t ini = janelaIniVis(agoraT);   // Casa (15/12/2026): animated window, the grid slides
     int agoraVis = agoraT >= ini && agoraT < ini + (time_t)G_L_JANELA_MIN * 60;
     float agoraX = agoraVis ? G_L_FAIXA_X + (float)(agoraT - ini) / 60.0f
                               * (G_L_FAIXA_W / (float)G_L_JANELA_MIN)
@@ -7547,10 +7797,14 @@ void guia_desenhar(Uint32 agora) {
     ajustes_acento(&ar, &ag, &ab);
     if (fimY > G_L_BASE) fimY = G_L_BASE;
     // Rows share the page surface and extend through the screen edges.
-    desenharRegua(a, ini);
+    desenharRegua(a, ini, agoraVis ? agoraX : -1.0f);
     gfx_recorte(0.0f, G_L_TOPO - 8.0f, NV_TELA_W, G_L_BASE - G_L_TOPO + 8.0f);
     for (passo = 0; passo < 2; passo++) {
       float y = G_L_TOPO - rolL;
+      // Casa (15/12/2026): ONE focus surface that glides (focoSupY, animated in guia_atualizar) instead of one per
+      // row appearing at the focused index: holding Up/Down the highlight now moves continuously with the scroll.
+      if (passo == 0 && !focoTopo && focoSupOk)
+        plrui_linha_foco((GfxRect){0, G_L_TOPO - rolL + focoSupY - 4.0f, NV_TELA_W, G_L_CEL + 8.0f}, 0.0f, a);
       for (l = 0; l < nLinhas(); l++) {
         int n = linhaN(l);
         float dim = 1.0f;
@@ -7577,8 +7831,7 @@ void guia_desenhar(Uint32 agora) {
                                 G_L_TOPO - 8.0f, G_L_BASE, ponteiroCanal, NULL, l, i);
           if (passo == 0) {
             GfxRect row = {0, y - 4.0f, NV_TELA_W, G_L_CEL + 8.0f};
-            if (foc) plrui_linha_foco(row, 0.0f, a * dim);
-            else gfx_cor(row, 0, 1, 1, 1, 0.025f * a * dim);
+            if (!foc) gfx_cor(row, 0, 1, 1, 1, 0.025f * a * dim);
           }
           desenharLinhaLista(linhaItem(l, i), y, foc, a * dim, agoraT, ini, tFoco,
                              passo, agoraX, foc ? &alvo : NULL);
@@ -7667,8 +7920,9 @@ void guia_desenhar(Uint32 agora) {
     // TWO DOORS, and the message has to name both. It said only "instale um addon de canais" since the guide existed; with the IPTV portal coming in
     // through the same screen, whoever configured a portal and saw no channel would read a sentence about something else, and whoever has neither an
     // addon nor a portal does not even know the second door exists.
-    char msgHttp[240];
+    char msgHttp[240], msgM3u[240];
     const char *msg;
+    snprintf(msgM3u, sizeof msgM3u, i18n("O servidor da lista M3U respondeu com erro HTTP %d. Confira o endereço com o provedor."), m3uHttp);
     snprintf(msgHttp, sizeof msgHttp,
              i18n("O servidor Xtream respondeu com erro HTTP %d. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta."),
              xtHttp);
@@ -7679,12 +7933,17 @@ void guia_desenhar(Uint32 agora) {
       ? i18n("A lista de canais do Xtream não respondeu agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
       : xtFalha == XT_RECUSOU
       ? i18n("O Xtream recusou o usuário e a senha. Confira o cadastro em Ajustes › Conta.")
+      : m3uFalha == M3F_HTTP ? msgM3u
+      : m3uFalha == M3F_VAZIA
+      ? i18n("O endereço da lista M3U respondeu, mas não traz nenhum canal. Confira o endereço com o provedor.")
+      : m3uFalha
+      ? i18n("A lista M3U não respondeu agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
       : falhas
       ? i18n("Os addons de canais desta conta não responderam agora. O guia tenta de novo a cada 10 segundos enquanto esta tela estiver aberta.")
       : i18n("O guia se enche por dois caminhos: um addon de canais (como o FrostView TV) instalado na conta, ou um portal IPTV cadastrado em Ajustes › Conta.");
 #ifdef NV_TOUCH_UI
     if (telefoneui_ativo()) {
-      desenharVazioTelefone(msg, !falhas && !xtFalha, a);
+      desenharVazioTelefone(msg, !falhas && !xtFalha && !m3uFalha, a);
     } else
 #endif
     if (guiaSemFonte()) desenharSemFonte(a);
@@ -7694,7 +7953,7 @@ void guia_desenhar(Uint32 agora) {
     //
     // It explains WHERE channels come from: useful for whoever has neither of the two doors, and no help at all for whoever has an addon that is down
     // at this minute. There the sentence already says everything, and a diagram over it would be decoration getting in the way of reading.
-      if (!falhas && !xtFalha) {
+      if (!falhas && !xtFalha && !m3uFalha) {
       // ALIGNED TO THE MARGIN, not centered: the screen reads as a column, aligned to the header title.
         desenharDuasPortas(G_AREA_X, 196.0f, a);
         msgY = 560.0f;
@@ -7720,8 +7979,11 @@ void guia_desenhar(Uint32 agora) {
   // In list mode LEFT/RIGHT gained a function (the time window) and the bar has to say so. Yellow does not appear here on purpose: the segmented control
   // in the header is the path that is seen, and the bar is already long.
 #ifdef NV_ANDROID
-#define GUIA_FECHA_L i18n("OK troca de canal  ·  segure OK = favorito  ·  \xe2\x86\x90\xe2\x86\x92 adianta a grade  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou CH+ fecha")
-#define GUIA_FECHA_G i18n("OK troca de canal  ·  segure OK = favorito  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou CH+ fecha")
+// Casa (2026-12-14): without a CH+ on the remote the footer does not name it (teclach.h).
+#define GUIA_FECHA_L i18n(teclach_existe() ? "OK troca de canal  ·  segure OK = favorito  ·  \xe2\x86\x90\xe2\x86\x92 adianta a grade  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou CH+ fecha" \
+  : "OK troca de canal  ·  segure OK = favorito  ·  \xe2\x86\x90\xe2\x86\x92 adianta a grade  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar fecha")
+#define GUIA_FECHA_G i18n(teclach_existe() ? "OK troca de canal  ·  segure OK = favorito  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou CH+ fecha" \
+  : "OK troca de canal  ·  segure OK = favorito  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar fecha")
 #else
 #define GUIA_FECHA_L i18n("OK troca de canal  ·  segure OK = favorito  ·  \xe2\x86\x90\xe2\x86\x92 adianta a grade  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou Azul fecha")
 #define GUIA_FECHA_G i18n("OK troca de canal  ·  segure OK = favorito  ·  segure \xe2\x86\x91\xe2\x86\x93 pula seção  ·  Voltar ou Azul fecha")
@@ -7819,7 +8081,7 @@ void guia_abrir_sessao(void) {
   nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = 0;
   fontesOk = cacheLido = favLido = modoLido = previewLido = 0;
   modoLista = previewLigado = 0; assinaturaPublicada = 0;
-  falhas = xtFalha = xtHttp = 0;
+  falhas = xtFalha = xtHttp = m3uFalha = m3uHttp = 0;
   memset(&corte, 0, sizeof corte);
   memset(&ocultos, 0, sizeof ocultos); ocultosPerfil = -1;
   fltPerfil = -1;
@@ -7833,6 +8095,7 @@ void guia_abrir_sessao(void) {
   aberta = overlay = querSair = pediuCanal = 0;
   focoLin = focoCol = focoTopo = topoCol = 0;
   rolY = velY = rolL = velL = entrada = 0.0f;
+  janelaVis = janelaVelVis = 0.0f; focoSupOk = 0; dirDesde = 0;   // Casa (15/12/2026)
   free(rolXv); rolXv = NULL; capRolX = 0;
   memset(animTopo, 0, sizeof animTopo);
   nLtvF = nVis = nZapL = 0; filtro = G_FILTRO_TODAS; filtroChave[0] = 0;

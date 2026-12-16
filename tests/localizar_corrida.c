@@ -48,7 +48,7 @@ static void semear(const char *imdb, const char *tit) {
   char chave[64];
   locChave(chave, sizeof chave, "movie", imdb);
   locGuardar(chave, tit, "Sinopse no idioma.", "https://l.test/logo.png",
-             "https://l.test/fundo.jpg", 1);
+             "https://l.test/fundo.jpg", "https://l.test/poster.jpg", 0, 1);
 }
 
 #define NLOTE 32

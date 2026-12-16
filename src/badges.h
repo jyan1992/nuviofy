@@ -10,6 +10,8 @@ float badges_selo_visto(float px, float py, float w, float a);
 void badges_check_disco(float cx, float cy, float d, float a);
 float badges_check_cartao(GfxRect card, int redondo, float a);
 void badges_progresso(GfxRect card, float frac, float a);
+// Casa (2026-12-15): release date pill on the cards of the "Upcoming movies" row.
+float badges_data_cartao(GfxRect card, const char *txt, float a);
 void badges_carregar(const char *dir);
 uint64_t badges_detectar(const char *metadata);
 uint64_t badges_provedor(const char *name);

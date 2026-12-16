@@ -46,6 +46,7 @@ enum { FN_IDIOMA_NADA = 0, FN_IDIOMA_DUAL = 1, FN_IDIOMA_EXPLICITO = 2 };
 #define FN_A_BITRATE_CONFLITO     0x04  // declarado x tamanho/duracao discordam
 #define FN_A_UPSCALE              0x08  // 4K that is an upscale (by name or bitrate)
 #define FN_A_HI10P                0x10  // AVC 10-bit: sem decodificador de hardware
+#define FN_A_OUTRO_IDIOMA         0x20  // Casa (2026-12-16): audio named in another language only
 
 // Weights (points in streams.c; one resolution tier = 10000). The sum of the positive
 // shares stays within FN_MAX_EVIDENCIA, far from a tier.
@@ -67,6 +68,7 @@ enum { FN_IDIOMA_NADA = 0, FN_IDIOMA_DUAL = 1, FN_IDIOMA_EXPLICITO = 2 };
 #define FN_PTS_IDIOMA_DUAL  1200
 #define FN_PTS_HI10P      (-2500)
 #define FN_PTS_UPSCALE   (-10000)  // a whole tier: competes as 1080p
+#define FN_PTS_OUTRO_IDIOMA (-15000)  // Casa (2026-12-16): a step and a half, see fontenota_avaliar
 #define FN_MAX_EVIDENCIA (FN_PTS_REMUX + FN_PTS_BITRATE_MAX + FN_PTS_AUD_SEM_PERDA + FN_PTS_10BIT)
 
 typedef struct {
@@ -86,6 +88,11 @@ typedef struct {
   // on the sheet. idiomaDeclarado is FN_IDIOMA_EXPLICITO (the preference is in the list)
   // or FN_IDIOMA_NADA (the list does not have it).
   int temIdiomaDeclarado, idiomaDeclarado;
+  // Casa (2026-12-16): the title's original language (TMDB, may be NULL/empty) and whether the
+  // declared list has it. A source in the original language is never "another language":
+  // Japanese audio of an anime stays where it was.
+  const char *idiomaOriginal;
+  int declaradoOriginal;
 } FonteNotaEntrada;
 
 typedef struct {
@@ -118,5 +125,8 @@ void fontenota_explicar(const FonteNota *n, char *dst, size_t tam);
 // Parts used above, exposed for the test and for anyone who wants just one of them.
 int fontenota_bitrate_declarado(const char *texto);          // kbps; 0 = nenhum
 int fontenota_idioma(const char *texto, const char *pref);   // FN_IDIOMA_*
+// Casa (2026-12-16): 1 when the text names, as audio, a language other than pref and other
+// than the title's original (NULL or "" = unknown).
+int fontenota_idioma_outro(const char *texto, const char *pref, const char *original);
 
 #endif

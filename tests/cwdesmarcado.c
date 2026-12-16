@@ -175,6 +175,7 @@ int trakt_continuar(CatItem *s, int m) {
   item(&s[0], tkId, tkProg, tkMs);
   return 1;
 }
+void simkl_vistos_sincronizar(void) {}
 int simkl_continuar(CatItem *s, int m) {
   if (!skId || m < 1) return 0;
   item(&s[0], skId, 0, skMs);

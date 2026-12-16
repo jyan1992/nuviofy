@@ -120,4 +120,9 @@ int contalib_visto_supera(const char *id, int temporada, int episodio, long long
 int contalib_sementes_de(const ContaVisto *v, int n, ContaSemente *saida, int max,
                          int doMaisAlto);
 
+// Casa (2026-12-15): genre translator for the account items ("Sci-Fi & Fantasy" stayed in English in the
+// Nuviofy hero). A pointer and not a call, so this module and its test do not link the discovery (main.c sets it).
+typedef const char *(*ContaLibGeneroFn)(const char *g);
+void contalib_definir_genero(ContaLibGeneroFn f);
+
 #endif

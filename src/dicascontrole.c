@@ -12,6 +12,7 @@
 // It advances on its own (~5-6 s per tip), LEFT/RIGHT skip, OK/Voltar ends and records the mark. With reduced animations
 // nothing slides or pulses: each tip is a still frame in the same order. No blur and no own FBO (weak TV): the app keeps
 // being drawn underneath and this layer only dims the background.
+#include "teclach.h"
 #include "dicascontrole.h"
 #include "ajustes.h"
 #include "anim.h"
@@ -132,8 +133,10 @@ static void compFechar(int comp) {
     case COMP_MENU: if (menu_aberto()) menu_fechar(); break;
   }
 }
+// Casa (2026-12-14): three of the four tips are about CH+ and CH-; without the key only "hold OK" is left.
+static int paginaMin(void) { return dicascontrole_modo() == DICAS_TV_GTV && !teclach_existe() ? 3 : 0; }
 void dicascontrole_abrir(void) {
-  aberto = 1; automatico = 0; pagina = 0; entrada = 0; tempo = 0; espera = 0;
+  aberto = 1; automatico = 0; pagina = paginaMin(); entrada = 0; tempo = 0; espera = 0;
   compAberto = -1; compPedido = 0;
 }
 // Marker holds the app version that last showed the tips (per device).
@@ -177,7 +180,7 @@ static void concluir(int a, int b) {
 }
 static void ir(int p, int b) {
   (void)b;
-  if (!aberto || p < 0 || p > 3 || p == pagina) return;
+  if (!aberto || p < paginaMin() || p > 3 || p == pagina) return;
   if (compAberto >= 0) { compFechar(compAberto); compAberto = -1; }
   pagina = p; tempo = 0; compPedido = 0;
 }
@@ -597,7 +600,8 @@ void dicascontrole_desenhar(Uint32 agora) {
 
   // DOTS AND THE FINISH BUTTON (touch needs a touch target to finish; on TV, OK/Voltar of the remote do that).
   float dy = NV_TELA_H - 92;
-  for (int i = 0; i < 4; i++) {
+  // Casa (2026-12-14): a single page (remote without CH+) needs no dots.
+  for (int i = 0; i < 4 && paginaMin() < 3; i++) {
     GfxRect dot = {NV_TELA_W * .5f - 66 + i * 36, dy, 12, 12};
     gfx_cor(dot, .5f, 1, 1, 1, (i == pagina ? .95f : .25f) * a);
     if (aberto) ponteiro_alvo(dot.x - 16, dot.y - 16, 44, 44, NULL, ir, i, 0);
@@ -606,6 +610,6 @@ void dicascontrole_desenhar(Uint32 agora) {
   botao_pilula(fim, "Concluir", NULL, 1, 1, 0, a);
   if (aberto) ponteiro_alvo(fim.x, fim.y, fim.w, fim.h, NULL, concluir, 0, 0);
   texto(modo == DICAS_TOQUE ? "Deslize para trocar · Concluir termina"
-                            : "← → páginas · OK ou Voltar conclui",
+                            : paginaMin() < 3 ? "← → páginas · OK ou Voltar conclui" : "OK ou Voltar conclui",
         TXT_CAPTION, 0, NV_TELA_H - 132, NV_TELA_W, .5f * a);
 }

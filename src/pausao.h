@@ -54,6 +54,11 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
 
 // 1 from the frame in which the panel appears until the frame in which it disappears completely.
 int  pausao_visivel(void);
+// Casa (2026-12-14): 0..1, how much of the sheet is on screen (the controls fade their own title by it).
+float pausao_anim(void);
+// Casa (2026-12-14): Back over a paused film: the sheet fades out and stays away until the next key, so the
+// still picture can be looked at with nothing on it. Call it AFTER pausao_activity(), which re-arms it.
+void  pausao_dispensar(void);
 
 // SOMEONE TOUCHED THE CONTROL. Restarts the 4 s clock that makes the panel come
 // up, and that is what stops it returning over someone who is still using the
@@ -69,7 +74,11 @@ int  pausao_evento(const SDL_Event *e);
 
 // What the player knows and the panel does not: where the film stopped and the player's accent colour (already with the contrast
 // handled by corFocoPlayer). `dur` <= 0 removes the bar and the "ends at".
-typedef struct { float pos, dur; float fr, fg, fb; } PausaoCena;
+// Casa (2026-12-14): barraY > 0 = the sheet shares the screen with the controls: it sits above their bar
+// (barraY is its y), draws no bar, time or lower veil of its own and registers no pointer target. vaoCentro =
+// half the width taken by the big buttons in the middle of the screen (0 = none): the text stays left of them.
+// Casa (2026-12-16): semComentario = the player's cast panel is open on the right: the comment card stays away.
+typedef struct { float pos, dur; float fr, fg, fb; float barraY, vaoCentro; int semComentario; } PausaoCena;
 
 // The panel is a FULL-SCREEN LAYER (1920x1080 in layout units, whatever the drawable): a veil edge to edge, a "Paused" badge and clock
 // at the top, the card anchored to the bottom margin and, under it, the bar of where the film stopped (a 4 px track on the content

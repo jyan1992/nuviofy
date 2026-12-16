@@ -85,6 +85,9 @@ void home_fileiras_vistas(Uint32 agora);
 // Where the hero's ART was drawn in the last frame. The detail screen uses this to start with the backdrop in the same place: the detail
 // background IS the art of the focused title, and it must not reappear, it must carry on.
 void home_hero_rect(float *x, float *y, float *w, float *h);
+// Casa (2026-12-15): the short click's wave, 1 -> 0 (0 = none). The title page that grows out of the card covers the
+// card on the next frame, so the page draws the wave around its own growing rectangle.
+float home_clique_onda(void);
 // The META LINE of the top highlight: episode in progress, genre, year and duration, each under its own setting, with no gap (whatever
 // disappears closes the space). Kept apart from the drawing for the test of the settings combinations (tests/herometa.c).
 void hero_meta_linha(const CatItem *ci, char *dst, size_t n);
@@ -134,6 +137,8 @@ int  home_vitrine_layout(void);
 float home_vitrine_topo(float filH);
 float home_vitrine_texto(const CatItem *ci, float topo, float teto, float alfa);
 void home_vitrine_cartao(const CatItem *ci, GfxRect base, GfxRect card, float alfa, int redonda, float foco);
+// Casa (2026-12-14): the background that follows the hero (ajustes_fundo_nuv); main.c, before the clear.
+void home_fundo_quadro(float dt);
 #endif
 const char *home_rastro_foco(void);
 // DYNAMIC CAROUSEL: titles (catalog indices) of the row in focus and the position of the focused one; 0 outside the Dynamic layout or in a row that is not of titles.

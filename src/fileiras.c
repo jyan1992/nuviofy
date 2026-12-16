@@ -130,7 +130,10 @@ int fil_origem_de(const char *chave) {
   if (!strcmp(chave, "continue_watching") ||
       !strcmp(chave, "social_activity") ||
       !strcmp(chave, "last_session") ||
-      !strcmp(chave, "scout")) return FIL_ORIGEM_APP;  // Casa (05/12/2026): Scout
+      !strcmp(chave, "scout") ||   // Casa (05/12/2026): Scout
+      // Casa (2026-12-15): "Filmes em breve" (DESC_EM_BREVE_CHAVE, embreve.inc) is built by the app from TMDB, not an
+      // addon catalog: it must not take a slot of the catalog limit, queue or quota, which only count network catalogs.
+      !strcmp(chave, "upcoming_movies")) return FIL_ORIGEM_APP;
   if (!strncmp(chave, "collection_", 11)) return FIL_ORIGEM_COLECAO;
   return FIL_ORIGEM_CATALOGO;
 }

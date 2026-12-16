@@ -46,6 +46,14 @@
 #ifndef NV_VERSAO
 #define NV_VERSAO "dev"
 #endif
+// Casa (2026-12-14): the version this build compares with GitHub's tags. NV_VERSAO is plain x.y.z (appinfo.json is the single
+// source and the Gradle/Tizen packaging only takes numbers); a pre-release build (the Alpha channel, tag v2.1.5-alpha.1)
+// adds its suffix with -DNV_VERSAO_PRE=\"-alpha.1\", so the app knows it is below the final 2.1.5.
+#ifdef NV_VERSAO_PRE
+#define AT_VERSAO NV_VERSAO NV_VERSAO_PRE
+#else
+#define AT_VERSAO NV_VERSAO
+#endif
 
 // ===================== AUTO-UPDATE OF THE .tpk (ONLY NV_TPK) =====================
 // On a Samsung TV the native Nuvio IS libnuvio.so (UI, catalog, player, sync); the
@@ -136,8 +144,12 @@ static void at_sha256_hex(const unsigned char *buf, size_t n, char *hex65) {
 // name and another signature, so Android would refuse the APK or install a second app.
 #include "nuviofyrepo.h"
 #define AT_URL   "https://api.github.com/repos/" NV_REPO_SLUG "/releases/latest"
+// Casa (2026-12-14): Alpha channel = the list of releases (pre-releases included, drafts do not come without a token), the
+// newest 20 by creation date. One answer is some 20 KB per release; rede_baixar grows its buffer up to 32 MB, no cut.
+#define AT_URL_LISTA "https://api.github.com/repos/" NV_REPO_SLUG "/releases?per_page=20"
 #else
 #define AT_URL   "https://api.github.com/repos/iqui27/nuvio-native-legacy/releases/latest"
+#define AT_URL_LISTA "https://api.github.com/repos/iqui27/nuvio-native-legacy/releases?per_page=20"
 #endif
 #define AT_ARQ   "atualizacao-vista.txt"
 #ifdef NV_NUVIOFY
@@ -206,6 +218,10 @@ static int pronto, aberto;
 // rest of the app that also wakes up. ultFalhou: the last one got no answer (try
 // sooner).
 static int emCurso, disparos, consultas, ultFalhou;
+// Casa (2026-12-14): a manual query asked for while another one was running (typically: the update channel was changed
+// during the automatic query, which had already read the old channel). The running one still finishes, then
+// atualizacao_atualizar() starts a second one; its answer is the one the person sees.
+static int repetirBusca;
 static long ultRel;
 static Uint32 ultTk, naoAntesTk;
 // GENERATION: goes up on every query that brings a tag that is new and different
@@ -310,11 +326,14 @@ const char *atualizacao_nova(void) { return tagNova; }
 
 int atualizacao_aberta(void) { return aberto; }
 
-// "1.0.54" > "1.0.53"? Compares number by number; anything that is not a number counts as 0.
-static int maisNova(const char *a, const char *b) {
+// Casa (2026-12-14): version order with pre-release suffixes (semver, simplified). "1.0.54" > "1.0.53" compares number by
+// number (anything that is not a number counts as 0, a missing part is 0). With equal numbers a version WITHOUT suffix is above
+// one with it ("2.1.5" > "2.1.5-alpha.3"), and two suffixes compare identifier by identifier split at "." (numbers as numbers,
+// words alphabetically, a number below a word): "2.1.5-alpha.2" > "2.1.5-alpha.1" and "2.1.5-beta.1" > "2.1.5-alpha.9".
+static int cmpNum(const char *a, const char *b) {
   while (*a || *b) {
     long na = strtol(a, (char **)&a, 10), nb = strtol(b, (char **)&b, 10);
-    if (na != nb) return na > nb;
+    if (na != nb) return na > nb ? 1 : -1;
     if (*a == '.') a++;
     if (*b == '.') b++;
     if (!*a && !*b) break;
@@ -322,6 +341,74 @@ static int maisNova(const char *a, const char *b) {
         (*b && *b != '.' && (*b < '0' || *b > '9'))) break;
   }
   return 0;
+}
+// The text after the "-" of each version; NULL = no suffix (a final release).
+static int cmpPre(const char *a, const char *b) {
+  if (!a || !b) return a == b ? 0 : (a ? -1 : 1);
+  while (*a || *b) {
+    size_t la = strcspn(a, "."), lb = strcspn(b, ".");
+    int na = la && a[0] >= '0' && a[0] <= '9', nb = lb && b[0] >= '0' && b[0] <= '9';
+    int c;
+    if (!*a) return -1;   // the shorter list of identifiers is the lower one
+    if (!*b) return 1;
+    if (na && nb) {
+      long x = strtol(a, NULL, 10), y = strtol(b, NULL, 10);
+      c = x == y ? 0 : x > y ? 1 : -1;
+    } else if (na != nb) c = na ? -1 : 1;
+    else {
+      size_t m = la < lb ? la : lb;
+      c = strncmp(a, b, m);
+      if (!c) c = la == lb ? 0 : la > lb ? 1 : -1;
+      c = c > 0 ? 1 : c < 0 ? -1 : 0;
+    }
+    if (c) return c;
+    a += la; if (*a == '.') a++;
+    b += lb; if (*b == '.') b++;
+  }
+  return 0;
+}
+// a > b ?
+static int maisNova(const char *a, const char *b) {
+  const char *preA = strchr(a, '-'), *preB = strchr(b, '-');
+  char ca[48], cb[48];
+  size_t na = preA ? (size_t)(preA - a) : strlen(a), nb = preB ? (size_t)(preB - b) : strlen(b);
+  int c;
+  if (na >= sizeof ca) na = sizeof ca - 1;
+  if (nb >= sizeof cb) nb = sizeof cb - 1;
+  memcpy(ca, a, na); ca[na] = 0;
+  memcpy(cb, b, nb); cb[nb] = 0;
+  c = cmpNum(ca, cb);
+  if (c) return c > 0;
+  return cmpPre(preA ? preA + 1 : NULL, preB ? preB + 1 : NULL) > 0;
+}
+
+// Casa (2026-12-14): the next top-level {...} of a JSON array, from `p`. It knows strings (a "}" or a quote inside the notes
+// of a release does not count, \" is an escape). *ini = the "{", *fim = the byte after its "}". 0 when there is none left.
+static int proximoObjeto(const char *p, const char **ini, const char **fim) {
+  int nivel = 0, str = 0;
+  const char *s = NULL;
+  for (; *p; p++) {
+    if (str) {
+      if (*p == '\\' && p[1]) p++;
+      else if (*p == '"') str = 0;
+      continue;
+    }
+    if (*p == '"') str = 1;
+    else if (*p == '{') { if (!nivel++) s = p; }
+    else if (*p == '}' && nivel > 0 && !--nivel) { *ini = s; *fim = p + 1; return 1; }
+  }
+  return 0;
+}
+// 1 when the first `"chave": true` of the text is true (the root keys of a release come before its assets).
+static int jsonVerdadeiro(const char *obj, const char *chave) {
+  char busca[32];
+  const char *p;
+  snprintf(busca, sizeof busca, "\"%s\":", chave);
+  p = strstr(obj, busca);
+  if (!p) return 0;
+  p += strlen(busca);
+  while (*p == ' ') p++;
+  return !strncmp(p, "true", 4);
 }
 
 // Copies the value of the JSON string `chave`, decoding the escapes for real. js_texto
@@ -596,7 +683,8 @@ static void limparNotas(const char *md, char *dst, size_t tam) {
 // one found, so everything is read into LOCAL variables and only copied to the globals
 // under the mutex, and only when the release is newer than the installed one.
 static int fioConsulta(void *arg) {
-  char *corpo;
+  char *corpo, *corpoOrig;
+  int alfa;
   static char body[8192];          // only one query thread at a time (emCurso)
   char tag[48] = "";
   char lIpk[512] = "", lIpkH[80] = "";
@@ -627,7 +715,37 @@ static int fioConsulta(void *arg) {
   SDL_UnlockMutex(mtx);
   return 0;
 #endif
-  corpo = rede_baixar(AT_URL, 12);
+  // Casa (2026-12-14): Alpha channel asks for the list of releases and takes the highest non-draft one (pre-releases
+  // included); Beta keeps /releases/latest, which GitHub already limits to normal releases.
+  // The channel is read ONCE: the person can change it while the request is in flight, and the answer of one channel must
+  // not be parsed as the other's.
+  alfa = ajustes_canal_alfa();
+  corpoOrig = corpo = rede_baixar(alfa ? AT_URL_LISTA : AT_URL, 12);
+  if (corpo && alfa) {
+    const char *p = corpo, *ini, *fim, *mIni = NULL, *mFim = NULL;
+    char mTag[48] = "";
+    while (proximoObjeto(p, &ini, &fim)) {
+      char t[48] = "", salvo = *fim;
+      p = fim;
+      *(char *)fim = 0;                      // look only inside this release
+      textoJson(ini, "tag_name", t, sizeof t);
+      if (t[0] && !jsonVerdadeiro(ini, "draft")) {
+        const char *v = t[0] == 'v' ? t + 1 : t;
+        const char *mv = mTag[0] == 'v' ? mTag + 1 : mTag;
+        if (!mIni || maisNova(v, mv)) { mIni = ini; mFim = fim; snprintf(mTag, sizeof mTag, "%s", t); }
+      }
+      *(char *)fim = salvo;
+      if (!salvo) break;
+    }
+    if (mIni) {
+      *(char *)mFim = 0;                     // the chosen release is now a text of its own; free() uses corpoOrig
+      corpo = (char *)mIni;
+    } else {
+      printf("[atualizacao] canal Alpha: nenhuma release na lista\n"); fflush(stdout);
+      free(corpoOrig);
+      corpoOrig = corpo = NULL;
+    }
+  }
   if (!corpo) { printf("[atualizacao] sem resposta do GitHub\n"); fflush(stdout); }
   else {
     textoJson(corpo, "tag_name", tag, sizeof tag);
@@ -654,12 +772,25 @@ static int fioConsulta(void *arg) {
 #ifdef NV_ANDROID
     acharApk(corpo, lApk, sizeof lApk, lApkH, sizeof lApkH);
 #endif
-    free(corpo);
+    free(corpoOrig);
   }
   SDL_LockMutex(mtx);
+  // Casa (2026-12-14): this query read a channel that may no longer be the chosen one; do not publish it, the next one will.
+  if (repetirBusca) tag[0] = 0;
   if (tag[0]) {
     const char *v = tag[0] == 'v' ? tag + 1 : tag;
-    if (maisNova(v, NV_VERSAO)) {
+    if (!maisNova(v, AT_VERSAO)) {
+      // Casa (2026-12-14): nothing newer now (for instance the user went back from Alpha to Beta): forget what an
+      // earlier query left, or the card would keep offering a version the channel no longer allows.
+      tagNova[0] = 0; notas[0] = 0; ipkUrl[0] = 0; ipkHash[0] = 0;
+#ifdef NV_TPK
+      soUrl[0] = 0; soHash[0] = 0; soVer[0] = 0;
+#endif
+#ifdef NV_ANDROID
+      apkUrl[0] = 0; apkHash[0] = 0; apkVer[0] = 0;
+#endif
+    }
+    if (maisNova(v, AT_VERSAO)) {
       if (strcmp(v, tagNova) != 0) geracao++;
       snprintf(tagNova, sizeof tagNova, "%s", v);
       limparNotas(body, notas, sizeof notas);
@@ -678,14 +809,15 @@ static int fioConsulta(void *arg) {
       snprintf(apkVer, sizeof apkVer, "%s", v);
 #endif
     }
-    printf("[atualizacao] instalada %s, no GitHub %s%s (consulta %d)\n", NV_VERSAO, v,
+    printf("[atualizacao] instalada %s, no GitHub %s%s (consulta %d)\n", AT_VERSAO, v,
            tagNova[0] ? " -- NOVA" : "", consultas + 1);
     fflush(stdout);
   }
   ultFalhou = !tag[0];
   busca = !tag[0] ? ATUALIZACAO_BUSCA_ERRO
         : tagNova[0] ? ATUALIZACAO_BUSCA_NOVA : ATUALIZACAO_BUSCA_EM_DIA;
-  if (manualPendente) { manualPendente = 0; manualAchou = tagNova[0] != 0; }
+  if (repetirBusca) busca = ATUALIZACAO_BUSCA_PROCURANDO;   // the answer that counts is the next one's
+  else if (manualPendente) { manualPendente = 0; manualAchou = tagNova[0] != 0; }
   consultas++;
   pronto = 1;
   emCurso = 0;
@@ -1036,6 +1168,7 @@ static void disparar(void) {
   SDL_LockMutex(mtx);
   if (emCurso) { SDL_UnlockMutex(mtx); return; }
   emCurso = 1;
+  repetirBusca = 0;
   disparos++;
   ultRel = (long)time(NULL);
   ultTk = SDL_GetTicks();
@@ -1090,8 +1223,16 @@ void atualizacao_procurar_agora(void) {
   SDL_LockMutex(mtx);
   manualPendente = 1; manualAchou = 0; manualIlha = 1;
   busca = ATUALIZACAO_BUSCA_PROCURANDO;
+  repetirBusca = emCurso;
+  // Back on Beta: a pre-release found earlier is no longer on offer, even if this query gets no answer.
+  if (!ajustes_canal_alfa() && strchr(tagNova, '-')) {
+    tagNova[0] = 0;
+#ifdef NV_ANDROID
+    apkUrl[0] = 0; apkHash[0] = 0; apkVer[0] = 0;
+#endif
+  }
   SDL_UnlockMutex(mtx);
-  disparar();
+  disparar();   // does nothing while one is running: repetirBusca brings it back (atualizacao_atualizar)
 }
 
 int atualizacao_busca(void) {
@@ -1302,6 +1443,13 @@ void atualizacao_atualizar(float dt, Uint32 agora) {
   // THE QUERY REQUESTED IN SETTINGS speaks through the island: the activity while GitHub does not
   // answer and, at the end, "Em dia" (or the neutral one with no answer). With a new version it is
   // the card that speaks, and Settings opens it.
+  if (mtx) {
+    int repete;
+    SDL_LockMutex(mtx);
+    repete = repetirBusca && !emCurso;
+    SDL_UnlockMutex(mtx);
+    if (repete) disparar();
+  }
   if (manualIlha) {
     int b = atualizacao_busca();
     if (b == ATUALIZACAO_BUSCA_PROCURANDO) ilha_atividade_ex(i18n("Procurando atualização…"), -1.0f, "");
@@ -1311,7 +1459,7 @@ void atualizacao_atualizar(float dt, Uint32 agora) {
         char t[160];
         IlhaAvisoEx e;
         memset(&e, 0, sizeof e);
-        snprintf(t, sizeof t, i18n("Você está na versão mais recente (%s)"), NV_VERSAO);
+        snprintf(t, sizeof t, i18n("Você está na versão mais recente (%s)"), AT_VERSAO);
         e.chave = "atualizacao"; e.tipo = ILHA_OK; e.icone = "check"; e.texto = t;
         e.kicker = i18n("Em dia"); e.ms = 6000u;
         ilha_avisar_ex(&e);
@@ -1670,9 +1818,9 @@ void atualizacao_desenhar(Uint32 agora) {
   // THE VARIANT ON THE CARD. Without this the person reads "Você está na 1.1.2" and goes to a page
   // with two .ipk files without knowing which one is theirs.
 #ifdef NV_TEX_MB_FIXO
-  snprintf(buf, sizeof buf, i18n("Você está na %s · cache grande"), NV_VERSAO);
+  snprintf(buf, sizeof buf, i18n("Você está na %s · cache grande"), AT_VERSAO);
 #else
-  snprintf(buf, sizeof buf, i18n("Você está na %s"), NV_VERSAO);
+  snprintf(buf, sizeof buf, i18n("Você está na %s"), AT_VERSAO);
 #endif
   y += 6.0f;
   { TxtLinha l = txt_linha(TXT_G28R, buf, AT_TX, 255);

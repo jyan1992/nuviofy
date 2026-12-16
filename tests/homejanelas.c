@@ -347,6 +347,7 @@ void  prog_content_id(char *d, unsigned n, const char *i, int *t, int *e) { (voi
 int   prog_ler(ProgRegistro *s, int m)     { (void)s; (void)m; return 0; }
 int   prog_por_chave(const char *c, ProgRegistro *s) { (void)c; (void)s; return 0; }
 int   simkl_ativo(void)                    { return 0; }
+void simkl_vistos_sincronizar(void) {}
 int   simkl_continuar(CatItem *s, int m)   { (void)s; (void)m; return 0; }
 int   simkl_e_a_seguir(const char *id)     { (void)id; return 0; }
 int   simkl_plantowatch(CatItem *s, int m) { (void)s; (void)m; return 0; }

@@ -16,6 +16,7 @@
 #include "redesaude.h"
 #include "rede.h"
 #include "sync.h"
+#include "ajustes.h"
 #include "traktauth.h"
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,9 @@
 // "Sincronizando a conta…" only after 3 s running (mockup): the normal cycle takes less than
 // that and would make the pill flicker on every open.
 #define SYNC_ATIVIDADE_MS 3000u
+// Casa (2026-12-15): and never for more than 10 s. A cycle stuck on a slow server kept SYNC_RODANDO, so the pill
+// stayed in the corner for good (owner, 14/12); the sync carries on, only the pill goes back to the clock.
+#define SYNC_ATIVIDADE_MAX_MS 10000u
 
 static int pediuTrakt;
 static int pedOpPend;
@@ -320,7 +324,11 @@ static void sincronia(Uint32 agora) {
   SyncEstado st = sync_estado();
   if (st == SYNC_RODANDO) {
     if (syncAntes != SYNC_RODANDO) syncRodandoDesde = agora ? agora : 1;
-    if (syncRodandoDesde && agora - syncRodandoDesde >= SYNC_ATIVIDADE_MS)
+    // Casa (2026-12-14): not in the Nuviofy home: the account syncs by itself every 5 minutes and takes 3-4 s,
+    // so this came out of the clock bubble over and over for nothing the person has to do. A failure still speaks.
+    // Casa (2026-12-15): nor for the silent 5-minute cycle anywhere (sync_ciclo_silencioso), nor past SYNC_ATIVIDADE_MAX_MS.
+    if (!ajustes_home_nuviofy() && !sync_ciclo_silencioso() && syncRodandoDesde &&
+        agora - syncRodandoDesde >= SYNC_ATIVIDADE_MS && agora - syncRodandoDesde < SYNC_ATIVIDADE_MAX_MS)
       ilha_atividade(i18n("Sincronizando a conta…"), -1.0f);
   } else if (st == SYNC_FALHOU && syncAntes != SYNC_FALHOU && !syncFalhaDita) {
     // THE ACCOUNT OFFLINE (#215) already has its own notice (app.c) and also WITHOUT INTERNET: the sync

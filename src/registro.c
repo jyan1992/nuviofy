@@ -29,6 +29,10 @@
 #ifndef NV_VERSAO
 #define NV_VERSAO "dev"
 #endif
+// Casa (2026-12-14): the log a user sends must say which alpha it comes from.
+#ifndef NV_VERSAO_PRE
+#define NV_VERSAO_PRE ""
+#endif
 
 // RED KEY ON webOS: 486, CHECKED in the SDK header that builds the ARM target
 // (SDL_webOS.h: SDL_WEBOS_SCANCODE_RED 486, in the same table layout.h took

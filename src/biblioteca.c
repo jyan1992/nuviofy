@@ -109,6 +109,7 @@ static int bibTinta2(void) { return 205; }
 #include "dados.h"
 #include "perfis.h"
 #include "idioma.h"
+#include "artehero.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -898,7 +899,10 @@ void biblioteca_alternar_lista(int i) {
   if (modo != MODO_LISTAS) reconstruir();
 }
 
-int biblioteca_quer_sair(void) { return sair; }
+// Casa (2026-12-15): the request is consumed when read, like explorar/perfil/agenda. Left set, it
+// fired again on the next frame after the top bar had opened over the screen, and with the exit key
+// already forgotten the app went back to Home: "in Search, Left or Up at the edge goes back".
+int biblioteca_quer_sair(void) { int v = sair; sair = 0; return v; }
 
 int biblioteca_pediu_abrir(int *indiceCatalogo) {
   if (pedido < 0) return 0;
@@ -1061,6 +1065,15 @@ static void okNaCelula(int i) {
     if (idx >= 0) pedido = idx; }
 }
 
+// Casa (2026-12-15): a saved title whose source sends a WIDE image (a backdrop, or a Top X picture) showed in the
+// portrait card letterboxed between grey bands. Same rule as the home and search posters: a wide image becomes the
+// title's real poster (artehero_poster_vertical).
+static const char *arteCartao(const CatItem *ci) {
+  const char *a = posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster);
+  if (a && a[0]) a = artehero_poster_vertical(ci, a, tex_aspecto(a));
+  return a;
+}
+
 // HOLDING OK ON A CELL: the context menu. A title/item poster = the SAME menu as the
 // home poster (ctxmenu.c); a list card = the list menu, with the summary of what it holds.
 static void menuNaCelula(int i) {
@@ -1082,7 +1095,7 @@ static void menuNaCelula(int i) {
       int nc = colunas(), r = i / nc, c = i % nc;
       float x = bibX() + c * passoColuna() + (BIB_CARD_W - w) * 0.5f;
       float y = gradeY() + r * passoLinha() - scrollY + (BIB_POSTER_H - h) * 0.5f;
-      const char *arte = posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster);
+      const char *arte = arteCartao(ci);
       ctx_abrir_cartaz(idx, (GfxRect){ x, y, w, h }, arte);
     } else ctx_abrir(idx);
   }
@@ -1784,7 +1797,7 @@ static void desenhaCartaz(const CatItem *ci, GfxRect base, float f, float a,
   float bw = base.w * esc, bh = base.h * esc;
   GfxRect card = { base.x - (bw - base.w) * 0.5f, base.y - (bh - base.h) * 0.5f, bw, bh };
   float raio = raioPx(14.0f * esc, card.w, card.h);
-  const char *arte = ci ? posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster) : NULL;
+  const char *arte = ci ? arteCartao(ci) : NULL;
   if (arte && !arte[0]) arte = NULL;
   // The decoding ceiling comes from the requested width: the one of the poster IN FOCUS (238), so the art does not
   // go soft when it rises.
@@ -2026,7 +2039,7 @@ static void desenhaLinhaTitulo(const CatItem *ci, float y, float f, float a) {
   float xProgDir = xNotaIni - BIB_COL_PROG_GAP;
   GfxRect mini = { r.x + BIB_LIN_PAD, y + (BIB_LIN_H - BIB_LIN_MINI_H) * 0.5f,
                    BIB_LIN_MINI_W, BIB_LIN_MINI_H };
-  const char *arte = ci ? posterprov_card_addon(ci->origem, ci->imdb, ci->tmdb, ci->tipo, ci->poster) : NULL;
+  const char *arte = ci ? arteCartao(ci) : NULL;
   if (arte && !arte[0]) arte = NULL;
   GLuint tex = arte ? tex_obter_larg(arte, BIB_LIN_MINI_W) : 0;
   float raioMini = raioPx(8.0f, mini.w, mini.h);
@@ -2229,7 +2242,14 @@ static void desenhaCabecalho(void) {
       // The menu pill is measured in real px; the header draws on the virtual screen.
       float hs = bibHS();
       px /= hs; py /= hs; pw /= hs; ph /= hs;
-      if (temAberta) {
+      if (ajustes_menu_topo()) {
+        // Casa (2026-12-15): the top bar is centred, so the list name cannot sit beside it: with a list open the
+        // "Lists > name" path stays at the left corner, cut short before the bar; otherwise the bar names the screen.
+        if (temAberta) {
+          TxtLinha t = txt_linha_corta(TXT_TITULO2, tit, 245, 245, 243, 255, fmaxf(120.0f, px - 24.0f - hdrX()));
+          txt_desenhar(t, hdrX(), BIB_TOPO);
+        }
+      } else if (temAberta) {
         float x0 = px + pw + NV_MENU_PILULA_VAO / hs;
         TxtLinha t = txt_linha_corta(TXT_HEADLINE, aberta.titulo, 255, 255, 255, 255,
                                      hdrX() + hdrW() - 320.0f - x0);
@@ -2497,8 +2517,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
         if (i >= nCelulas) break;
         const CatItem *ci = estado() == EST_ITENS
           ? (lst_item(i, &tmp) ? &tmp : NULL) : itemFiltro(filtro[i], &tmp);
-        const char *cam = ci ? posterprov_card_addon(ci->origem, ci->imdb,
-                          ci->tmdb, ci->tipo, ci->poster) : NULL;
+        const char *cam = ci ? arteCartao(ci) : NULL;
         pediu = tex_lookahead_pedir(cam, exibicao == VIS_LISTA ? 96 : (int)(BIB_CARD_W * gfx_escala_txt()));
       }
     }
@@ -2517,8 +2536,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
           CatItem tmp;
           const CatItem *ci = estado() == EST_ITENS
             ? (lst_item(i, &tmp) ? &tmp : NULL) : itemFiltro(filtro[i], &tmp);
-          const char *cam = ci ? posterprov_card_addon(ci->origem, ci->imdb,
-                            ci->tmdb, ci->tipo, ci->poster) : NULL;
+          const char *cam = ci ? arteCartao(ci) : NULL;
           if (tex_lookahead_pedir(cam, exibicao == VIS_LISTA ? 96 : (int)(BIB_CARD_W * gfx_escala_txt())))
             break;
         }

@@ -44,6 +44,7 @@
 #include "p2pmotor.h"
 #include "fonteauto.h"
 #include "fontenota.h"
+#include "extras.h"   // Casa (2026-12-16): extras_idioma_original
 #include "linguas.h"
 #include "fontesmortas.h"
 #include "video.h"
@@ -1157,6 +1158,7 @@ static int notaCacheN, notaCacheCap;
 static unsigned notaCacheGer;
 static double notaCacheDur;
 static char notaCacheIdioma[16];
+static char notaCacheOrig[8];   // Casa (2026-12-16): original language the cache was built with
 static double duracaoDaLista(void) {
   double seg = 0;
   pthread_mutex_lock(&fitMetaTrava);
@@ -1169,8 +1171,12 @@ static double duracaoDaLista(void) {
   pthread_mutex_unlock(&fitMetaTrava);
   return seg;
 }
+// Casa (2026-12-16): with no audio language chosen (neither here nor in the account) the automatic
+// pick had no preference at all, and a Shield user got foreign-language sources. Same fallback
+// as the dub filter of the sheet (idiomaFiltroAudio): the app's language. "All" and "Original"
+// stay as they were (ling_audio_fonte keeps them).
 static const char *idiomaPreferidoFonte(void) {
-  const char *c = ajustes_fonte_idioma_audio() ? ling_audio() : "";
+  const char *c = ajustes_fonte_idioma_audio() ? ling_audio_fonte(idioma_iso(ajustes_idioma())) : "";
   return c ? c : "";
 }
 static int faixaIdiomaInformado(const char *raw, size_t n);
@@ -1202,13 +1208,20 @@ static int idiomaDeclaradoNota(const Stream *s, const char *pref, int *nivel) {
   }
   return lista;
 }
-static void notaAvaliar(const Stream *s, double dur, const char *idioma, FonteNota *nt) {
+static void notaAvaliar(const Stream *s, double dur, const char *idioma, const char *orig, FonteNota *nt) {
   FonteNotaEntrada e;
   memset(&e, 0, sizeof e);
   e.rotulo = s->rotulo; e.descricao = s->descricao; e.arquivo = s->arquivo;
   e.altura = s->altura; e.bytes = s->tamanhoBytes; e.tamanhoMB = s->tamanhoMB;
   e.duracaoSeg = dur; e.idiomaPref = idioma;
   if (idioma[0]) e.temIdiomaDeclarado = idiomaDeclaradoNota(s, idioma, &e.idiomaDeclarado);
+  // Casa (2026-12-16): the original language is never penalised as "another language".
+  e.idiomaOriginal = orig;
+  if (e.temIdiomaDeclarado && e.idiomaOriginal[0]) {
+    int nivelOrig;
+    idiomaDeclaradoNota(s, e.idiomaOriginal, &nivelOrig);
+    e.declaradoOriginal = nivelOrig == FN_IDIOMA_EXPLICITO;
+  }
   // Dicas dos selos: cobrem o `title` do addon, que o parser so guarda quando
   // falta a descricao (fontenota.h).
   { uint64_t b = s->badges;
@@ -1230,20 +1243,27 @@ static void notaAvaliar(const Stream *s, double dur, const char *idioma, FonteNo
 static void notaDe(const Stream *s, FonteNota *nt) {
   double dur = duracaoDaLista();
   const char *idioma = idiomaPreferidoFonte();
+  // Casa (2026-12-16): the title's original language arrives with the TMDB sheet, maybe after the
+  // list: copied once (the sheet thread writes it) and part of the cache key, so the notes are
+  // redone when it lands.
+  char orig[8];
+  snprintf(orig, sizeof orig, "%s", extras_idioma_original());
   int i = lista && s >= lista && s < lista + n ? (int)(s - lista) : -1;
-  if (i < 0) { notaAvaliar(s, dur, idioma, nt); return; }
+  if (i < 0) { notaAvaliar(s, dur, idioma, orig, nt); return; }
   pthread_mutex_lock(&notaTrava);
-  if (notaCacheGer != listaGeracao || notaCacheDur != dur || strcmp(notaCacheIdioma, idioma)) {
+  if (notaCacheGer != listaGeracao || notaCacheDur != dur || strcmp(notaCacheIdioma, idioma) ||
+      strcmp(notaCacheOrig, orig)) {
     notaCacheN = 0; notaCacheGer = listaGeracao; notaCacheDur = dur;
     snprintf(notaCacheIdioma, sizeof notaCacheIdioma, "%s", idioma);
+    snprintf(notaCacheOrig, sizeof notaCacheOrig, "%s", orig);
   }
   if (i >= notaCacheN) {
     if (n > notaCacheCap) {
       FonteNota *nv = realloc(notaCache, sizeof *nv * (size_t)n);
-      if (!nv) { pthread_mutex_unlock(&notaTrava); notaAvaliar(s, dur, idioma, nt); return; }
+      if (!nv) { pthread_mutex_unlock(&notaTrava); notaAvaliar(s, dur, idioma, orig, nt); return; }
       notaCache = nv; notaCacheCap = n;
     }
-    while (notaCacheN <= i) { notaAvaliar(&lista[notaCacheN], dur, idioma, &notaCache[notaCacheN]); notaCacheN++; }
+    while (notaCacheN <= i) { notaAvaliar(&lista[notaCacheN], dur, idioma, orig, &notaCache[notaCacheN]); notaCacheN++; }
   }
   *nt = notaCache[i];
   pthread_mutex_unlock(&notaTrava);
@@ -2860,6 +2880,13 @@ static int boaParaJa(const Stream *s) {
   if (ajustes_fonte_hdr() == 2) {
     if (stream_e_hdr(s)) return 0;
     if (!teto) teto = 1080;
+  }
+  // Casa (2026-12-15): "faster sources" (owner). With no cap a cached 4K that arrives within 2 s still wins (this
+  // runs every frame); after that a cached non-P2P 1080p is good enough instead of waiting the whole deadline. With
+  // "Prefer HDR" (the default) that 1080p must be HDR for 2 more seconds, so a 4K HDR still on its way is not lost.
+  if (!teto) {
+    unsigned ms = addons_busca_ms();
+    if (ms >= 4000u || (ms >= 2000u && (ajustes_fonte_hdr() != 0 || stream_e_hdr(s)))) teto = 1080;
   }
   return s->altura >= (teto ? teto : 2160);
 }

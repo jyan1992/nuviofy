@@ -23,7 +23,7 @@
 <h2 align="center"><code>8405413</code></h2>
 <p align="center">It always downloads the latest version.</p>
 
-<p align="center"><img src="docs/img/top10.gif" width="720" alt="Moving along the Top 10 row: the focused poster opens into a wide card and the background follows"></p>
+<p align="center"><img src="docs/img/cards-open.gif" width="720" alt="Moving along a row: the focused poster opens into a wide card with the title's logo"></p>
 
 <p align="center">
   <a href="#why-try-it">Why try it</a> ·
@@ -35,7 +35,7 @@
 </p>
 
 > [!NOTE]
-> **This is the first public version of Nuviofy.** It has been tested mainly on one device, a Xiaomi Mi Box with Android 14. If something looks wrong on yours, please [tell me](#found-a-bug): that is how it gets better.
+> **Version 2.1.5 redesigns the interface screen by screen**: a new hero carousel, new cards, a rethought title page, ratings, parental guide and pause screen. See [what changed](https://github.com/jyan1992/nuviofy/releases/latest). Nuviofy is tested mainly on a Xiaomi Mi Box with Android 14; if something looks wrong on your device, please [tell me](#found-a-bug).
 
 > [!IMPORTANT]
 > Nuviofy **does not contain, host or distribute any movie, series or channel**. It only plays what your own add-ons, playlists and accounts provide, and you are responsible for the sources you add.
@@ -51,23 +51,31 @@ It is one take on what a TV app can be. If you like cinematic home screens and h
 
 ## What's inside
 
-**Home.** A large header with the story and a muted trailer, a Top 10 row with big numbers, and posters that open into a wide card when you reach them. *Continue watching* shows each title's own logo, with the episode underneath.
+**Home.** At the top, a carousel of large cards with the title's logo, its story and a muted trailer; you can pick between three styles. Below, a Top 10 row with big numbers that shows which titles are climbing, and posters that open into a wide card when you reach them. *Continue watching* has its own styles and shows each title's logo over the picture.
 
-![The home with the Top 10 row](docs/img/home.jpg)
+![The home: the hero carousel and the Top 10 row](docs/img/home.jpg)
+
+Streaming platforms get their own cards, with a wall of their titles behind the logo, and upcoming films show their release date on the poster.
+
+![Platforms in the hero carousel and in their own row](docs/img/platforms.jpg)
 
 **Discover.** Can't decide? You get one suggestion at a time, with the reason for it. Save it, skip it, or say you have already seen it: every answer shapes the next ones.
 
 <img src="docs/img/discover.gif" width="720" alt="Discover: a title saved with the pink heart flies off to the right and the next card comes up from underneath">
 
-**Title pages and trailers.** Trailers in your language when one exists, with the black bars cropped so that the picture fills the screen. Cast, ratings, seasons and episodes are on the same page.
+**Title pages and trailers.** Trailers in your language when one exists, with the black bars cropped so that the picture fills the screen. One row of round buttons for your list, your rating and more, and a parental guide with clear icons (violence, language, fear and so on) right under the ratings. Cast, seasons and episodes are on the same page.
 
-![A title page with the trailer playing behind the buttons and the synopsis](docs/img/title.jpg)
+![A title page with the buttons, the ratings and the parental guide](docs/img/title.jpg)
+
+**Ratings.** IMDb, Rotten Tomatoes, Trakt, TMDB and the other sources a title has, brought together in one score out of 100; press OK on it for one row per source. Your own rating is a thumbs button (*Didn't like it*, *Liked it*, *Loved it!*) or stars, and it goes to Trakt or Simkl.
+
+![The ratings panel with each source](docs/img/ratings.jpg)
 
 **Player.** One glass bar for everything, preview pictures while you seek, and a small window to keep watching while you browse. Opening the page of something you already started gets its last link ready, so it resumes sooner. While a stream loads you get *Plasma*, a set of soft moving rings.
 
 <img src="docs/img/plasma.gif" width="720" alt="The Plasma rings turning while the video loads">
 
-**Live TV.** M3U and Xtream playlists, a guide with a live preview and quick channel zapping. On channels with a recording you can pause, go back and return to live.
+**Live TV.** M3U and Xtream playlists (several at once, each with its own connection limit), a guide with a live preview and quick channel zapping. On channels with a recording you can pause, go back and return to live.
 
 ![The TV guide: channels, programmes and how far each one is](docs/img/guide.jpg)
 
@@ -78,9 +86,10 @@ It is one take on what a TV app can be. If you like cinematic home screens and h
 **And also:**
 
 - a guided test that lines up sound and picture for your TV, once;
-- watch history on the TV, synced with your Nuvio account or a self-hosted Floppy diary if you use one (Trakt and Simkl sign-in are not available in this first release);
+- watch history on the TV, synced with your Nuvio account, Trakt, Simkl or a self-hosted Floppy diary;
+- sources sorted by your audio and subtitle language, so auto play picks the right one;
 - profiles, subtitles and about thirty interface languages;
-- updates from inside the app.
+- updates from inside the app, with notes in your language.
 
 The pictures show the Italian interface; the app follows your language.
 
@@ -106,7 +115,9 @@ Nothing is bundled, so the home stays almost empty until you add something of yo
 
 ## Found a bug?
 
-Please report it, even if it seems small:
+Please report it, even if it seems small. The quickest way is in the app: **Settings > About and help > Report a problem** shows a QR code. Scan it with your phone and the log downloads straight to it, ready to attach: version, device, Android version and only the useful lines, with no keys and with addresses cut at the host.
+
+Then post it:
 
 - here on GitHub, in [Issues](https://github.com/jyan1992/nuviofy/issues);
 - or on Reddit, in a reply to the Nuviofy post.

@@ -376,3 +376,14 @@
   0, /* Casa (2026-12-14): refresh rate follows the video only when seamless */
   1, /* Casa (2026-12-14): remember last profile, off (V_LIGA: 1 = off) */
   0, /* Casa (2026-12-14): WeTrakr sign-in, an action with no stored value */
+  0, /* Casa (2026-12-14): update channel, Beta (V_CANAL_ATUAL 0) */
+  1, /* Casa (2026-12-15): "Resume now" off by default in every layout, owner's request (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-14): Nuviofy hero style, Floating carousel (V_HERO_ESTILO 0) */
+  3, /* Casa (2026-12-15): Nuviofy Continue watching, Zoom (V_CW_VISUAL 3), the owner's new shape (was Pills) */
+  0, /* Casa (2026-12-14): the hero follows Continue watching, on (V_LIGA 0) */
+  0, /* Casa (2026-12-15): tinted page, on (V_LIGA 0) */
+  0, /* Casa (2026-12-15): Up/Down on a live channel zap (V_LIVE_SETAS 0) */
+  0, /* Casa (2026-12-15): "Report a problem", an action with no stored value */
+  0, /* Casa (2026-12-15): item 52, Details age badge, old TV badges (V_SELO_ESTILO 0) */
+  0, /* Casa (2026-12-15): Details content icons, on (V_LIGA 0) */
+  1, /* Casa (2026-12-16): surround to stereo, off (V_LIGA 1 = off) */

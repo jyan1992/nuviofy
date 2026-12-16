@@ -67,6 +67,7 @@
 
 static int    visivel;
 static float  anim;            // 0..1, a entrada por mola
+static int    silencio;        // Casa (2026-12-14): dismissed with Back, waits for the next key (pausao_dispensar)
 static Uint32 desdeQuando;     // when the condition started to hold; 0 = does not hold
 static Uint32 comT0;           // when the panel rose: clock of the comment rotation
 static int    comProntos;      // there were comments when the panel rose (it does not jump later)
@@ -80,10 +81,20 @@ static char   epSinopse[420];  // EPISODE synopsis; empty falls back to the seri
 // on the next frame, which is exactly what the web's schedulePauseOverlay() does.
 void pausao_activity(void) {
   desdeQuando = 0;
+  silencio = 0;
 }
+
+void pausao_dispensar(void) {
+  visivel = 0;
+  desdeQuando = 0;
+  silencio = 1;
+}
+
+float pausao_anim(void) { return anim; }
 
 void pausao_fechar(void) {
   visivel = 0;
+  silencio = 0;
   anim = 0.0f;
   desdeQuando = 0;
   idxItem = -1;
@@ -109,10 +120,12 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
   }
   // The comments are requested while the panel still waits the 4 s: when it rises they are already there. Idempotent by
   // key (pausacom.h). Without an imdb the request clears the list: a comment from another title never stays.
-  if (podeSubir && ajustes_pausa_overlay() && ajustes_pausa_comentarios()) {
+  // Casa (2026-12-15): Trakt comments are the social part of the pause panel: with the profile's social features off
+  // (owner, 15/12) they are not fetched nor shown, and the cast keeps the room.
+  if (podeSubir && ajustes_pausa_overlay() && ajustes_pausa_comentarios() && ajustes_social()) {
     pausacom_definir_idioma(idioma_iso(ajustes_idioma()));
     pausacom_pedir(imdb, temporada, episodio);
-  } else if (!ajustes_pausa_comentarios()) {
+  } else if (!ajustes_pausa_comentarios() || !ajustes_social()) {
     pausacom_limpar();   // switched off with the panel up: nothing stays on screen or in memory
   }
 
@@ -124,7 +137,8 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
     // on its own in the middle of a scene.
     visivel = 0;
     desdeQuando = 0;
-  } else {
+    silencio = 0;
+  } else if (!silencio) {
     if (!desdeQuando) desdeQuando = agora;
     if (!visivel && agora - desdeQuando >= ajustes_pausa_espera_ms()) {
       visivel = 1; comT0 = agora;
@@ -252,9 +266,23 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   TxtLinha lEp = { 0 };
   int temEp = 0, temCast, nCom, i;
   NotasPlano notas;
+  // Casa (2026-12-14): with the controls on screen (see PausaoCena) the text column ends before the buttons in
+  // the middle, the cast passes below them, and the comment moves to the free side on the right.
+  int comControles = cena && cena->barraY > 0.0f;
+  float larg = PAUSAO_LARG, baseY = NV_TELA_H - PAUSAO_BASE;
+  float comX = PAUSAO_X, comW = PAUSAO_LARG;
+  int comLado = 0;
+  if (comControles) {
+    baseY = cena->barraY - 36.0f;
+    if (cena->vaoCentro > 0.0f) {
+      float livre = NV_TELA_W * 0.5f - cena->vaoCentro - 24.0f - PAUSAO_X;
+      larg = livre < 360.0f ? 360.0f : livre > PAUSAO_LARG ? PAUSAO_LARG : livre;
+      comLado = 1; comW = larg; comX = NV_TELA_W - PAUSAO_X - larg;
+    }
+  }
 
   if (a <= 0.004f) return;
-  if (visivel) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroFicha, NULL, 0, 0);
+  if (visivel && !comControles) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroFicha, NULL, 0, 0);
   // BY TITLE, and not only by index (#190): a block swap between pausao_atualizar and this drawing puts another title in the
   // same position.
   { int i = cat_indice_vivo(idxItem, idItem);
@@ -266,7 +294,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   // --- VEILS: the left gradient (.78 -> 0 at 80%) and the light one from below, via the dithered shader. The art stays alive
   // on the right.
   gfx_veu_css((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 2, 0.0f, 0.80f, 0.78f * a);
-  gfx_veu_css((GfxRect){ 0, NV_TELA_H - 300.0f, NV_TELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a);
+  if (!comControles) gfx_veu_css((GfxRect){ 0, NV_TELA_H - 300.0f, NV_TELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a);
 
   // --- THE ISLAND'S PILL says "Pausado" (the time and "termina as" come from the player) ----
   { PlrIlhaPedido p;
@@ -281,17 +309,17 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     float ar = tex_aspecto(marca);
     lw = 420.0f; lh = ar > 0.0f ? lw / ar : 120.0f;
     if (lh > 120.0f) { lh = 120.0f; lw = lh * ar; }
-  } else lh = (float)txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, PAUSAO_LARG).h;
+  } else lh = (float)txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, larg).h;
   alt = 18.0f + 18.0f + lh;                         // kicker + vao + logo
   if (epLinha[0]) {
-    lEp = txt_linha_corta(TXT_G30B, epLinha, 243, 242, 239, 255, PAUSAO_LARG);
+    lEp = txt_linha_corta(TXT_G30B, epLinha, 243, 242, 239, 255, larg);
     temEp = 1;
     alt += 20.0f + (float)lEp.h;
   }
   if (c->meta[0]) { hMeta = 25.0f; alt += 12.0f + hMeta; }
   { int f, cru[EX_NFONTES];
     unsigned char querer[EX_NFONTES];
-    float disp = PAUSAO_LARG;
+    float disp = larg;
     memset(cru, 0, sizeof cru);
     for (f = 0; f < EX_NFONTES; f++)
       querer[f] = epEp > 0 ? ajustes_nota_episodio(f) : ajustes_nota_titulo(f);
@@ -322,38 +350,42 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     do {
       notasui_planejar(&notas, cru, disp, 0.0f, querer);
       disp -= 16.0f;
-    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > PAUSAO_LARG);
+    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg);
     notasui_modo_icone(0);
     if (notas.n > 0) alt += 14.0f + PAUSAO_NOTAS_H; }
   sin = epSinopse[0] ? epSinopse : c->sinopse;
   if (sin[0]) {
     hSin = sinopse_bloco_corta(TXT_DET_META2, sin, 0, 0, 0, -1.0f, 0.0f,
-                           PAUSAO_LARG, PAUSAO_LD_SIN, 0.0f, PAUSAO_SIN_LINHAS);
+                           larg, PAUSAO_LD_SIN, 0.0f, PAUSAO_SIN_LINHAS);
     alt += 16.0f + hSin;
   }
   temCast = c->nElenco > 0 && ajustes_pausa_elenco();
-  nCom = comProntos ? pausacom_n() : 0;
-  if (nCom > 0) alt += 16.0f + PAUSAO_COM_H;
-  if (temCast) alt += 28.0f + 18.0f + 14.0f + PAUSAO_CARTA_H;
+  nCom = comProntos && ajustes_social() ? pausacom_n() : 0;
+  if (comLado && comW < 500.0f) nCom = 0;   // too narrow for the card
+  if (cena && cena->semComentario) nCom = 0;   // Casa (2026-12-16): the cast panel covers that corner
+  if (nCom > 0 && !comLado) alt += 16.0f + PAUSAO_COM_H;
+  // Casa (2026-12-15): the estimate uses the same card height as the bottom anchor of the cast row (photo, name,
+  // two role lines), otherwise a short estimate pushed the cast up onto the synopsis or the comments.
+  if (temCast) alt += 28.0f + 18.0f + 14.0f + (PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f);
   // Interface or large-text scale shrinks the virtual screen (escala.h): the sheet REFLOWS instead of leaving through the top:
   // first the comment drops, then the cast.
-  { float teto = NV_TELA_H - PAUSAO_BASE - 24.0f;
-    if (alt > teto && nCom > 0) { alt -= 16.0f + PAUSAO_COM_H; nCom = 0; }
-    if (alt > teto && temCast) { alt -= 28.0f + 18.0f + 14.0f + PAUSAO_CARTA_H; temCast = 0; } }
+  { float teto = baseY - 24.0f;
+    if (alt > teto && nCom > 0 && !comLado) { alt -= 16.0f + PAUSAO_COM_H; nCom = 0; }
+    if (alt > teto && temCast) { alt -= 28.0f + 18.0f + 14.0f + (PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f); temCast = 0; } }
 
   // Sobe 24px entrando. E o unico movimento do painel.
   sobe = (1.0f - a) * 24.0f;
-  y = NV_TELA_H - PAUSAO_BASE - alt + sobe;
+  y = baseY - alt + sobe;
 
   plrui_kicker("Você está assistindo", PAUSAO_X, y, 243, 242, 239, a * 0.62f);
   y += 18.0f + 18.0f;
   if (logo) {
     gfx_rect((GfxRect){ PAUSAO_X, y, lw, lh }, logo,
              tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, a);
-  } else txt_desenhar_alpha(txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, PAUSAO_LARG), PAUSAO_X, y, a);
+  } else txt_desenhar_alpha(txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, larg), PAUSAO_X, y, a);
   y += lh;
   if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
-  if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, PAUSAO_LARG, a); y += hMeta; }
+  if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, larg, a); y += hMeta; }
   if (notas.n > 0) {
     y += 14.0f;
     notasui_modo_icone(1);
@@ -363,7 +395,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   }
   if (hSin > 0.0f) {
     y += 16.0f;
-    sinopse_bloco_corta(TXT_DET_META2, sin, 243, 242, 239, PAUSAO_X, y, PAUSAO_LARG,
+    sinopse_bloco_corta(TXT_DET_META2, sin, 243, 242, 239, PAUSAO_X, y, larg,
                     PAUSAO_LD_SIN, a * 0.78f, PAUSAO_SIN_LINHAS);
     y += hSin;
   }
@@ -378,11 +410,15 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     PcComentario cm;
     if (nCom > 1 && fase < PAUSAO_COM_FADE) af = fase / PAUSAO_COM_FADE;
     else if (nCom > 1 && fase > (float)PAUSAO_COM_MS - PAUSAO_COM_FADE) af = ((float)PAUSAO_COM_MS - fase) / PAUSAO_COM_FADE;
-    y += 16.0f;
-    plrui_cartao((GfxRect){ PAUSAO_X, y, PAUSAO_LARG, PAUSAO_COM_H }, 20.0f, a);
+    float yVolta = y;
+    // Casa (2026-12-16): the owner found the card "badly placed": floating at mid height, against the +10 icon.
+    // It now sits bottom-right, its lower edge on the same line where the synopsis ends, above the bar.
+    if (comLado) y = baseY + sobe - PAUSAO_COM_H;
+    else y += 16.0f;
+    plrui_cartao((GfxRect){ comX, y, comW, PAUSAO_COM_H }, 20.0f, a);
     if (pausacom_obter(k, &cm)) {
       char rodape[64], autor[96];
-      float px = PAUSAO_X + PAUSAO_COM_PAD, larg = PAUSAO_LARG - 2.0f * PAUSAO_COM_PAD;
+      float px = comX + PAUSAO_COM_PAD, larg = comW - 2.0f * PAUSAO_COM_PAD;
       float disco = 44.0f, x0 = px + disco + 20.0f, tx = x0 + 28.0f, tw = larg - (tx - px) - 36.0f;
       float ca = a * af;
       notasui_modo_icone(1);
@@ -422,14 +458,18 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
           gfx_cor((GfxRect){ px + larg - (float)(nCom - i) * 14.0f + 6.0f, yr + ((float)lr.h - 8.0f) * 0.5f, 8.0f, 8.0f },
                   0.5f, .95f, .95f, .97f, a * (i == k ? 0.9f : 0.3f)); }
     }
-    y += PAUSAO_COM_H;
+    y = comLado ? yVolta : y + PAUSAO_COM_H;
   }
 
   // CAST: the round avatar of the title page (GFX_AVATAR), name and role centred. With no photo, the initial over #222: never
   // a broken image.
   if (temCast) {
     float x = PAUSAO_X;
-    y += 28.0f;
+    // Casa (2026-12-15): the owner saw the second role line ("Kate Wyler", "Grace Penn") lying on the progress
+    // bar: the estimate of the blocks above can fall short. The cast row is now also anchored from the bottom,
+    // so its lowest line (photo, name, two role lines of 24 + one line height) always ends above baseY.
+    { float cartaReal = PAUSAO_FOTO + 10.0f + 26.0f + 24.0f + 30.0f;
+      y = fminf(y + 28.0f, baseY + sobe - 18.0f - 14.0f - cartaReal); }
     plrui_kicker("Elenco", PAUSAO_X, y, 243, 242, 239, a * 0.45f);
     y += 18.0f + 14.0f;
     for (i = 0; i < c->nElenco && i < PAUSAO_ELENCO_MAX; i++) {
@@ -474,7 +514,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   }
 
   // --- BAR: the SAME as the OSD, with the time above it on the right -----------------
-  if (cena && cena->dur > 0.0f) {
+  if (cena && !comControles && cena->dur > 0.0f) {
     char t1[24], t2[32], d[24];
     plrui_tempo(t1, sizeof t1, cena->pos);
     plrui_tempo(d, sizeof d, cena->dur);

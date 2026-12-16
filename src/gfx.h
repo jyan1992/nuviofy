@@ -346,6 +346,9 @@ extern int gfx_cortar_invisiveis;
 // Group transform (Ajustes v2: the list that grows over the menu): every rectangle and clip drawn until gfx_sem_transformar comes out scaled by `s` around (ox, oy) and shifted by (dx, dy), in layout coordinates. Does not nest. Thumbnails and internal passes are left out.
 void gfx_transformar(float ox, float oy, float s, float dx, float dy);
 void gfx_sem_transformar(void);
+// Casa (2026-12-15): horizontal slide of the whole screen drawing (layout units), on top of gfx_transformar. 0 = off.
+void gfx_deslocar_tela(float dx);
+void gfx_deslocar_tela_y(float dy);   // Casa (2026-12-15): vertical twin, for the hero row change
 // Is a gfx_transformar active? During a transition the drawing comes out scaled and the functions' rectangles are not the screen's; whoever records pointer/touch targets waits for it to return 0.
 int  gfx_transformado(void);
 // GROUP ROTATION: every rectangle drawn until gfx_sem_girar comes out rotated by `rad` radians around (cx, cy), in layout coordinates. It exists for the tilted wall of the profile choice and the projector beam (perfilsel.c). The clip (scissor) does NOT rotate. Does not nest; internal passes are left out.
@@ -393,6 +396,13 @@ void gfx_snap_terminar(void);   // back to the screen
 int  gfx_snap_vazio(int *maxCanal);   // 1 = o snapshot (alvo ligado) saiu preto
 void gfx_snap_desenhar(void);  // pinta o snapshot ocupando a tela toda
 void gfx_snap_encerrar(void);
+// Casa (2026-12-15): the photo of the outgoing section for the card slide between top-bar sections (app.c, trTela).
+int  gfx_foto_comecar(void);      // the drawing goes to the photo (0 = no FBO: no slide)
+void gfx_foto_terminar(void);
+int  gfx_foto_ok(void);
+void gfx_foto_desenhar(float dx); // the photo over the whole screen, moved by dx layout units
+void gfx_foto_liberar(void);
+void gfx_furos_suprimir(int on);  // 1 = gfx_furo* paint nothing (the native video stays hidden under the UI)
 int  gfx_snap_ativo(void);     // 1 while the drawing goes to the snapshot
 // Increases with each gfx_snap_comecar: whoever stored something in the FBO knows whether another drawing has gone over it since then (explorar.c, the baked sky).
 unsigned gfx_snap_geracao(void);

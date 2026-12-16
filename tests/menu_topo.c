@@ -129,8 +129,9 @@ int main(void) {
   menu_fechar(); assentar();
   ajustes_iniciar();
   { SDL_Event e; int i; SDL_memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_UP;
-    for (i = 0; i < 8 && !ajustes_quer_sair(); i++) ajustes_evento(&e);
-    assert(ajustes_quer_sair()); }
+    int saiu = 0; // the request is consumed when read (Casa 2026-12-15)
+    for (i = 0; i < 8 && !saiu; i++) { ajustes_evento(&e); saiu = ajustes_quer_sair(); }
+    assert(saiu); }
 
   // Agenda: the inner header always wins; only UP on it opens the menu.
   agendaui_iniciar();

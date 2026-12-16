@@ -44,7 +44,7 @@ static const Item TELA[] = {
     // moved after MAIS() under the same headings, so each row keeps its scene
     // family and sample art.
     ROTA("Estilo", AJS_HOME, 12),
-      OPC(AJ_HOME_LAYOUT), OPC(AJ_LANDSCAPE), OPC(AJ_HERO), OPC(AJ_HERO_SINOPSE),
+      OPC(AJ_HOME_LAYOUT), OPC(AJ_HERO_ESTILO), OPC(AJ_FUNDO_NUV), OPC(AJ_LANDSCAPE), OPC(AJ_HERO), OPC(AJ_HERO_SINOPSE),
     ROTA("Tamanhos", AJS_HOME, 12),
       OPC(AJ_HERO_TAMANHO), OPC(AJ_HERO_SINOPSE_TAM), OPC(AJ_ITENS_FILEIRA), OPC(AJ_TAMANHO_UI),
     ROTA("Cartaz em foco", AJS_HOME, 13),
@@ -52,7 +52,7 @@ static const Item TELA[] = {
     ROTA("Fileiras", AJS_HOME, 0),
       OPC(AJ_FIL_ORDEM), OPC(AJ_ABAS_ESTILO), OPC(AJ_SELO_VISTO), OPC(AJ_OCULTAR_FILMES_VISTOS), OPC(AJ_BIB_HOME),
     ROTA("Continuar assistindo", AJS_HOME, 20),
-      OPC(AJ_CW_LIGADO), OPC(AJ_CW_ESTILO), OPC(AJ_CW_THUMB), OPC(AJ_CW_PROXIMO), OPC(AJ_CW_ORDEM),
+      OPC(AJ_CW_LIGADO), OPC(AJ_CW_VISUAL), OPC(AJ_HERO_CW), OPC(AJ_CW_ESTILO), OPC(AJ_CW_THUMB), OPC(AJ_CW_PROXIMO), OPC(AJ_CW_ORDEM),
     ROTA("Barra lateral", AJS_HOME, 1),
       OPC(AJ_MENU_TOPO), OPC(AJ_MENU_EXPLORAR),
 #if defined(NV_TOUCH_UI) || defined(NV_TECLADO_SIS)
@@ -71,6 +71,7 @@ static const Item TELA[] = {
     ROTA("Movimento e relógio", AJS_APARENCIA, 6), OPC(AJ_ANIM), OPC(AJ_RELOGIO),
     ROTA("Tela de descanso", AJS_APARENCIA, 11), OPC(AJ_ESMAECER), OPC(AJ_DESCANSO_ESTILO),
     ROTA("Página do título", AJS_TITULO, 3), OPC(AJ_DET_BLUR_NAO_VISTOS), OPC(AJ_EP_TAMANHO),
+      OPC(AJ_SELO_ESTILO), OPC(AJ_SELO_ICONES),   // Casa (2026-12-15): item 52, a taste choice, so in the basic list
     // NOTAS (owner's decision, 07/10): only the eleven "Notas no titulo". The
     // eight AJ_MDB_* (which rating MDBList fetches) left the screen and stay in
     // the enum and the account: turning a rating on turns its pair and MDBList
@@ -97,6 +98,7 @@ static const Item TELA[] = {
     ROTA("Coleções", AJS_HOME, 29), OPC(AJ_COLECAO_EXIBICAO),
     ROTA("Continuar assistindo", AJS_HOME, 20),
       OPC(AJ_CW_OK), OPC(AJ_CW_FONTE), OPC(AJ_CW_BLUR_PROX), OPC(AJ_CW_NAO_EXIBIDOS),
+      OPC(AJ_RETOMAR_AGORA),   // Casa (2026-12-14): next to its sibling "also in Continue watching"
       OPC(AJ_CW_RETIDO_TAMBEM), OPC(AJ_CW_FURTHEST),
     ROTA("Barra lateral", AJS_HOME, 1),
       OPC(AJ_RAIL_MODERNA), OPC(AJ_RAIL), OPC(AJ_RAIL_BLUR),
@@ -199,7 +201,7 @@ static const Item TELA[] = {
     ROTA("Som e vídeo desta TV", AJS_REPRODUCAO, 18),
       OPC(AJ_DTS_AC3),
 #ifdef NV_ANDROID
-      OPC(AJ_TUNNELING), OPC(AJ_TAXA_FILME),
+      OPC(AJ_TUNNELING), OPC(AJ_TAXA_FILME), OPC(AJ_DOWNMIX),   // Casa (2026-12-16): + downmix
 #endif
 #if !defined(NV_TPK) && !defined(NV_ANDROID)
       OPC(AJ_DV_MKV),
@@ -252,6 +254,7 @@ static const Item TELA[] = {
       OPC(AJ_IPTV_SALVAR), OPC(AJ_IPTV_CANCELAR),
     ROTA("Guia de TV", AJS_TVAOVIVO, 19),
       OPC(AJ_GUIA_ORDEM), OPC(AJ_GUIA_FONTE), OPC(AJ_GUIA_RECARREGAR), OPC(AJ_EPG_PAIS), OPC(AJ_GUIA_CATEGORIAS),
+      OPC(AJ_LIVE_SETAS),   // Casa (2026-12-15): an everyday choice, so in the basic list
       OPC(AJ_URL_LISTA), OPC(AJ_URL_M3U_ADD), OPC(AJ_URL_XMLTV_ADD), OPC(AJ_URL_REM),
   MAIS(),
     // Casa (2026-12-12): the owner asked for everyday rows in view and the rest closed
@@ -307,10 +310,12 @@ static const Item TELA[] = {
       OPC(AJ_NAV_RAPIDA), OPC(AJ_ESPACO),
     ROTA("Sobre e ajuda", AJS_SOBRE, 30),
       OPC(AJ_GUIA),
+      OPC(AJ_SEGNALA),   // Casa (2026-12-15): "Report a problem", QR to the short log
       OPC(AJ_NOVIDADES20), OPC(AJ_DICASCONTROLE),
       OPC(AJ_APOIAR),
       OPC(AJ_AVISO_LEGAL),
     ROTSA("App", "", AJS_SOBRE, 30), OPC(AJ_VERSAO_I),
+      OPC(AJ_CANAL_ATUAL),   // Casa (2026-12-14): Beta / Alpha, under the version it decides
   MAIS(),
     // Casa (2026-12-12): the owner asked for everyday rows in view and the rest closed
     // under "Avançadas"; moved from above, under the same headings.

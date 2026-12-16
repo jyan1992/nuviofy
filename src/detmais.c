@@ -49,6 +49,7 @@ const char *detmais_rotulo(int acao) {
     case DMAIS_ARTE:       return "Trocar arte";
     case DMAIS_RECOMENDAR: return "Recomendar a um amigo";
     case DMAIS_SINOPSE:    return "Ler sinopse";
+    case DMAIS_ESTRELAS:   return "Avaliar com estrelas";   // Casa (2026-12-15): item 50
   }
   return "";
 }
@@ -61,6 +62,7 @@ const char *detmais_icone(int acao) {
     case DMAIS_ARTE:       return "arte";
     case DMAIS_RECOMENDAR: return "recomendar";
     case DMAIS_SINOPSE:    return "aj_file-text";
+    case DMAIS_ESTRELAS:   return "aj_star";   // Casa (2026-12-15): item 50, the star of the rating card
   }
   return "";
 }

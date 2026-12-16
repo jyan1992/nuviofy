@@ -877,9 +877,29 @@ static int ehHero(const Item *it) {
 }
 static int dePassagem(const Item *it) { return it->passageiro || ehHero(it); }
 
+// Casa (2026-12-15): WARM ART STAYS. The owner still saw Home cards flicker (moving between The Grinch
+// and Home Alone in the Top 10). The new [tex-despejo] lines showed posters evicted with frio-ha=2..8:
+// art that was on screen a few frames ago (a transition, the Details page opening over the Home, a card
+// that skipped its request for a frame) and is drawn again right after, so it comes back grey and
+// reloads. Outside real memory pressure, art requested in the last NV_TEX_MORNO frames is not a victim:
+// a NEW request waits a few frames for a slot instead (slotLivre returns -1 and the draw asks again),
+// which shows as a card loading, never as a card on screen vanishing.
+#define NV_TEX_MORNO 20
+// semPressao is computed once per despejar() call: pressaoAtiva() reads the clock and may update state.
+static int morno(const Item *it, int semPressao) {
+  return semPressao && it->ultimoQuadro && quadroAtual - it->ultimoQuadro <= NV_TEX_MORNO;
+}
+// Casa (2026-12-15): a ring of the last evictions, so a request for art that left moments ago is logged
+// as [tex-volta]: that pair (evicted, asked again) is the flicker itself, measured instead of guessed.
+#define NV_TEX_VOLTA_N 32
+static unsigned long voltaHash[NV_TEX_VOLTA_N], voltaQuadro[NV_TEX_VOLTA_N];
+static int voltaPos;
+static unsigned long voltaJanela; static int voltaLogs;
+
 static int despejar(int forcar) {
   int melhor = -1; unsigned long menor = ~0UL;
   int frio = 0;
+  const int semPressao = !pressaoAtiva() && pressaoPlay == 100;
   { int nPf = 0, lru = -1; unsigned long m = ~0UL;
     for (int i = 0; i < nMax; i++) {
       if (itens[i].estado != PRONTO || quente(&itens[i]) || residente(&itens[i]) || !dePassagem(&itens[i])) continue;
@@ -889,6 +909,7 @@ static int despejar(int forcar) {
     if (nPf > NV_TEX_PASSAGEIROS_FRIOS) { melhor = lru; frio = 1; goto sai; } }
   for (int i = 0; i < nMax; i++) {
     if (itens[i].estado != PRONTO || residente(&itens[i])) continue;
+    if (!dePassagem(&itens[i]) && morno(&itens[i], semPressao)) continue;   // Casa (2026-12-15): see morno()
     if (quente(&itens[i])) { if (frio) continue; }
     else if (!frio) { frio = 1; melhor = -1; menor = ~0UL; }
     if (melhor < 0 || distancia(&itens[i]) > distancia(&itens[melhor]) ||
@@ -902,6 +923,18 @@ sai:
   if (!frio) return -1;
   tex_despejos++; tex_despejos_total++;
   if (!frio) { tex_despejos_quentes++; tex_despejos_quentes_total++; }
+  // Casa (2026-12-15): the owner saw posters on the Home flicker with the screen still, and the
+  // log only said "tex-despejos=110 every 3 s". Each eviction now says which art left and why it
+  // was a candidate, capped per window so a thrash cannot flood logcat.
+  if (tex_despejos <= 24) {
+    const Item *v = &itens[melhor];
+    printf("[tex-despejo] hash=%08lx %dx%d lim=%d frio-ha=%lu dist=%d pass=%d hero=%d urg=%d\n",
+           v->hash, v->w, v->h, v->limite,
+           v->ultimoQuadro ? (unsigned long)(quadroAtual - v->ultimoQuadro) : 0UL,
+           distancia(v), v->passageiro, ehHero(v), v->urgente);
+  }
+  voltaHash[voltaPos] = itens[melhor].hash; voltaQuadro[voltaPos] = quadroAtual;
+  voltaPos = (voltaPos + 1) % NV_TEX_VOLTA_N;
   if (itens[melhor].tex) { gfx_tex_esquecer(itens[melhor].tex); glDeleteTextures(1, &itens[melhor].tex); }
   bytesUsados -= bytesTextura(&itens[melhor]);
   if (bytesUsados < 0) bytesUsados = 0;
@@ -3618,6 +3651,30 @@ static long   hist[NV_TEX_HIST];
 static int    histN = 0, histFim = 0;
 static Uint32 histEm = 0;
 long tex_despejos_total = 0;
+// Casa (2026-12-15): companion of the eviction trace above. When the cache is churning, list the
+// largest textures it holds, so the log shows who keeps the memory the screen is fighting for.
+void tex_diag_maiores(void) {
+  if (!mtx) return;
+  SDL_LockMutex(mtx);
+  int usados[12]; int n = 0;
+  for (int k = 0; k < 12; k++) {
+    int best = -1; long bb = -1;
+    for (int i = 0; i < nMax; i++) {
+      if (itens[i].estado != PRONTO) continue;
+      int ja = 0; for (int j = 0; j < n; j++) if (usados[j] == i) ja = 1;
+      if (ja) continue;
+      long b = bytesTextura(&itens[i]);
+      if (b > bb) { bb = b; best = i; }
+    }
+    if (best < 0) break;
+    usados[n++] = best;
+    const Item *v = &itens[best];
+    printf("[tex-maior] %d hash=%08lx %dx%d %.1fMB lim=%d quente=%d res=%d dist=%d pass=%d hero=%d\n",
+           k, v->hash, v->w, v->h, bb / 1048576.0, v->limite, quente(v), residente(v),
+           distancia(v), v->passageiro, ehHero(v));
+  }
+  SDL_UnlockMutex(mtx);
+}
 long tex_despejos_quentes_total = 0;
 
 static void amostrar(void) {
@@ -4052,6 +4109,15 @@ static GLuint tex_obter_limite(const char *caminho, int limite, int urgente,
     // A larger Current/Detail cache entry must finish resizing before Stage uses it.
     if (pedidoPalco && itens[i].w > limite) saida = 0;
   } else {
+    // Casa (2026-12-15): evicted art asked again within ~5 s = a visible reload (see voltaHash).
+    if (quadroAtual - voltaJanela > 180) { voltaJanela = quadroAtual; voltaLogs = 0; }
+    for (int v = 0; v < NV_TEX_VOLTA_N && voltaLogs < 16; v++)
+      if (voltaHash[v] == h && voltaQuadro[v] && quadroAtual - voltaQuadro[v] < 300) {
+        printf("[tex-volta] hash=%08lx despejada ha %lu quadros lim=%d usados=%ldMB lim=%ldMB\n", h,
+               quadroAtual - voltaQuadro[v], limite, bytesUsados >> 20, limiteBytes() >> 20);
+        voltaQuadro[v] = 0; voltaLogs++;
+        break;
+      }
     int novo = slotLivre();
     if (novo >= 0) {
       // A new slot inherits no bytes from anyone (see desistir): whatever is in `bruto`

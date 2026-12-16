@@ -533,7 +533,11 @@ static void marcarTentada(const char *imdb) {
 #define TK_FICHA_MAX 24
 #define TK_FICHA_TTL_S 900
 #define TK_FICHA_BYTES (256 * 1024)
-static struct { char chave[64]; char *corpo; time_t quando; } fichas[TK_FICHA_MAX];
+// Casa (2026-12-15): `rede` marks a body that came from the network in THIS cycle window. A next-up episode
+// the body does not list (new season not out yet) made every round drop the cached body and fetch it again,
+// then write it to disk (1-2 s per write on the Mi Box flash, while the home was trying to draw). A network
+// body is the freshest answer there is: reuse it for the TTL.
+static struct { char chave[64]; char *corpo; time_t quando; int rede; } fichas[TK_FICHA_MAX];
 static int fichaProx;
 static pthread_mutex_t fichaTrava = PTHREAD_MUTEX_INITIALIZER;
 
@@ -566,8 +570,24 @@ static void fichaGuardar(const char *tipo, const char *id, const char *corpo) {
   if (i == TK_FICHA_MAX) { i = fichaProx; fichaProx = (fichaProx + 1) % TK_FICHA_MAX; }
   free(fichas[i].corpo);
   snprintf(fichas[i].chave, sizeof fichas[i].chave, "%s", k);
-  fichas[i].corpo = c; fichas[i].quando = time(NULL);
+  fichas[i].corpo = c; fichas[i].quando = time(NULL); fichas[i].rede = 0;
   pthread_mutex_unlock(&fichaTrava);
+}
+// marcar > 0 records that the memory entry of (tipo, id) came from the network (marcar = provider + 2);
+// returns that value while the entry is fresh, 0 otherwise.
+static int fichaRede(const char *tipo, const char *id, int marcar) {
+  char k[64];
+  int i, r = 0;
+  fichaChave(k, sizeof k, tipo, id);
+  pthread_mutex_lock(&fichaTrava);
+  for (i = 0; i < TK_FICHA_MAX; i++)
+    if (fichas[i].corpo && !strcmp(fichas[i].chave, k)) {
+      if (marcar > 0) fichas[i].rede = marcar;
+      r = time(NULL) - fichas[i].quando < TK_FICHA_TTL_S ? fichas[i].rede : 0;
+      break;
+    }
+  pthread_mutex_unlock(&fichaTrava);
+  return r;
 }
 
 // NEGATIVE CACHE OF CINEMETA (P2). 329 lines of "episode missing from the
@@ -667,7 +687,10 @@ static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
   // Nuvio catalog first (5 s, and it disappears for 1 min if it drops), Cinemeta afterwards.
   { int deCache = 0;
     char dk[64];
+    int daRede;
     corpo = fichaBuscar(tipo, serie);
+    daRede = corpo ? fichaRede(tipo, serie, 0) : 0;
+    if (daRede) provFicha = daRede - 2;   // same provider as the fetch that brought it
     if (!corpo) {
       // Disk: the entry from a previous run (6 h). Shows title, synopsis and
       // duration on the first round without network; memory and the network renew it.
@@ -678,7 +701,7 @@ static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
     deCache = corpo != NULL;
     // A "a seguir" that the cache does not confirm may be a new episode: ask the network
     // before discarding the item.
-    if (corpo && proximo && !confirmado &&
+    if (corpo && proximo && !confirmado && !daRede &&
         !metaep_existe(corpo, d->temporada, d->episodio) &&
         !metaep_proximo(corpo, d->temporada, d->episodio, NULL)) {
       free(corpo); corpo = NULL; deCache = 0;
@@ -687,6 +710,7 @@ static int enfeitar(CatItem *d, const char *tipo, uint64_t sessao) {
       corpo = metaprov_meta(tipo, serie, 8, &provFicha);
       if (corpo) {
         fichaGuardar(tipo, serie, corpo);
+        fichaRede(tipo, serie, provFicha + 2);
         fichaChave(dk, sizeof dk, tipo, serie);
         fichameta_gravar(dk, corpo);
       }
@@ -911,7 +935,8 @@ static int itemPronto(const CatItem *d) {
 // Each `enfeitar` writes only to its own CatItem and does not touch shared state,
 // so parallelizing it is direct. The history order is preserved because each thread writes to the
 // position that was already its own.
-#define TK_FIOS 3
+// Casa (2026-12-15): 4 instead of 3, "Continue watching faster"; SIMKL now enriches its batch at the same time as Trakt.
+#define TK_FIOS 4
 
 typedef struct { CatItem *d; char tipo[8]; int ok; } TarefaEnf;
 // THE QUEUE OF EACH BATCH BELONGS TO THE BATCH (B2, startup). They were global (enfTarefas/enfN/

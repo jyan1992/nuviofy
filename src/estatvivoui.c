@@ -56,7 +56,7 @@
 #define EVU_K_NUM      9.0f
 
 typedef struct {
-  char titulo[160], sub[160], addon[64], resolucao[32], codecHdr[64], taxa[24], audio[96], legenda[64];
+  char titulo[160], sub[160], addon[64], resolucao[48], tvHz[40], codecHdr[64], taxa[24], audio[96], legenda[64];
   int plataforma;
 } EvTela;
 
@@ -185,6 +185,21 @@ void estatvivo_teste_layout(float *painel, float *dicas) {
 #endif
 
 static char sepDec(void) { return idioma_ponto_decimal(ajustes_idioma()) ? '.' : ','; }
+
+// Casa (2026-12-15): issue #2, frame rate of the video and refresh rate of the TV (Android only: the other
+// players do not report them). x1000 in, "23,976" / "24" / "59,94" out, with the language's decimal mark.
+#ifdef NV_ANDROID
+int video_android_info_taxa(int qual);
+#else
+static int video_android_info_taxa(int qual) { (void)qual; return 0; }
+#endif
+static void fmtMil(char *dst, size_t n, int mil) {
+  int k;
+  snprintf(dst, n, "%d.%03d", mil / 1000, mil % 1000);
+  for (k = (int)strlen(dst) - 1; k > 0 && dst[k] == '0'; k--) dst[k] = 0;
+  if (k > 0 && dst[k] == '.') dst[k] = 0;
+  else { char *pt = strchr(dst, '.'); if (pt) *pt = sepDec(); }
+}
 
 // The last size chosen with the card open (applies to "Lembrar o ultimo").
 static int ultimoTamanho(void) {
@@ -339,6 +354,13 @@ static void montarTela(int taxaKbps) {
   if (s) snprintf(tela.addon, sizeof tela.addon, "%s", s->provedor);
   if (w > 0 && h > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%d × %d", w, h);
   else if (s && s->altura > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%dp", s->altura);
+  // Casa (2026-12-15): video fps and TV refresh share one short row ("fps · Hz", no translation needed):
+  // appended to the resolution, "1920 × 1080 · 25 fps" wrapped to two lines in the Source tile.
+  { int fps = video_android_info_taxa(0), hz = video_android_info_taxa(1);
+    char f[16] = "\xe2\x80\x94", z[16];
+    if (fps > 0) fmtMil(f, sizeof f, fps);
+    if (hz > 0) { fmtMil(z, sizeof z, (hz + 5) / 10 * 10); snprintf(tela.tvHz, sizeof tela.tvHz, "%s · %s", f, z); }
+    else if (fps > 0) snprintf(tela.tvHz, sizeof tela.tvHz, "%s · \xe2\x80\x94", f); }
   { const char *cod = s ? codecDe(s->badges) : "";
     char hd[24] = "";
     int doAddon = 0;
@@ -677,6 +699,7 @@ static float tileFonte(GfxRect r, float a) {
   int fio = 1;
   y += step + kv(i18n("Add-on"), tela.addon, x, y, w, fio < 0 ? -1 : 0, 1, a);
   y += step + kv(i18n("Resolução"), tela.resolucao, x, y, w, fio, 0, a);
+  if (tela.tvHz[0]) y += step + kv("fps · Hz", tela.tvHz, x, y, w, fio, 0, a);
   y += step + kv(i18n("Codec · HDR"), tela.codecHdr, x, y, w, fio, 0, a);
   y += step + kv(i18n("Taxa do arquivo"), tela.taxa, x, y, w, fio, 0, a);
   y += step + kv(i18n("Áudio"), tela.audio, x, y, w, fio, 0, a);

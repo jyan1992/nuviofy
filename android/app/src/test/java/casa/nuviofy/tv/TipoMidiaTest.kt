@@ -76,4 +76,12 @@ class TipoMidiaTest {
         servir("/n") { Triple(404, "text/html", "x") }
         for (p in listOf("/f", "/h", "/t", "/n")) assertNull(p, TipoMidia.perguntar(base + p, null, emptyMap()))
     }
+
+    // Casa (2026-12-15): TS bytes behind an HLS-looking address (PenguPlay "vaplayer", 3001).
+    @Test fun tsPeloConteudo() {
+        val ts = ByteArray(376).also { it[0] = 0x47; it[188] = 0x47 }
+        assertEquals(MimeTypes.VIDEO_MP2T, TipoMidia.peloConteudo("application/vnd.apple.mpegurl", ts))
+        val falso = ByteArray(376).also { it[0] = 0x47; it[188] = 0x11 }
+        assertNull(TipoMidia.peloConteudo("video/mp2t", falso))
+    }
 }

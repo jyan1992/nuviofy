@@ -115,6 +115,8 @@ int  posterprov_ativo(void);                          // ligado E configurado
 // State of a URL in tex_cache: -1 failed, 1 ready, 0 pending. Set by tex_iniciar; without
 // it nothing is treated as failed.
 void posterprov_hook_estado(int (*fn)(const char *url));
+// Casa (2026-12-15): IMDb id for a TMDB-only item (issue #6): 1 known, -1 none, 0 pending. Set by app.c.
+void posterprov_hook_imdb(int (*fn)(long tmdb, int serie, char *out, size_t n));
 // Clock in seconds, only for the circuit breaker tests.
 void posterprov_hook_relogio(long (*fn)(void));
 

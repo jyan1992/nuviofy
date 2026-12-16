@@ -179,11 +179,25 @@ void gfx_escala_sair(float anterior) { escAtiva = anterior; }
 // coordinates, BEFORE the layer factor. The internal passes (ESC_REAL, thumbnail)
 // turn it off together with the factor.
 static struct { int on; float ox, oy, s, dx, dy; } gfxTr, miniTrAnt;
+static float miniDeslAnt;   // Casa (2026-12-15): see gfx_deslocar_tela
+static float miniDeslAntY;
 void gfx_transformar(float ox, float oy, float s, float dx, float dy) {
   gfxTr.on = !(s == 1.0f && dx == 0.0f && dy == 0.0f);
   gfxTr.ox = ox; gfxTr.oy = oy; gfxTr.s = s; gfxTr.dx = dx; gfxTr.dy = dy;
 }
 void gfx_sem_transformar(void) { gfxTr.on = 0; }
+// Casa (2026-12-15): SCREEN SLIDE (item 30, the section change slides like the hero). A horizontal offset in
+// layout units applied AFTER the group transform, so the screens that use gfx_transformar inside (and call
+// gfx_sem_transformar) still slide as a whole. Off in the internal passes, like the group transform.
+static float gfxDeslX;
+// Casa (2026-12-15): and a vertical one, for the hero that changes row (the old title leaves upwards, the new
+// one comes from below). Same rules as gfxDeslX.
+static float gfxDeslY;
+// Casa (2026-12-15): while the photo of the outgoing section is taken, video holes are not punched (gfx_foto_comecar).
+static int furosSuprimidos;
+void gfx_furos_suprimir(int on) { furosSuprimidos = on; }
+void gfx_deslocar_tela(float dx) { gfxDeslX = dx; }
+void gfx_deslocar_tela_y(float dy) { gfxDeslY = dy; }
 int gfx_transformado(void) { return gfxTr.on; }
 // GROUP ROTATION (gfx_girar): cos, sin and the pivot in target pixels. Identity
 // = (1, 0, 0, 0). Applied at the vertex, after the layer factor.
@@ -197,9 +211,10 @@ void gfx_sem_girar(void) { giroOn = 0; }
 #define GFX_TR_RECT(x, y, w, h) do { if (gfxTr.on) { \
     x = gfxTr.ox + ((x) - gfxTr.ox) * gfxTr.s + gfxTr.dx; \
     y = gfxTr.oy + ((y) - gfxTr.oy) * gfxTr.s + gfxTr.dy; \
-    w *= gfxTr.s; h *= gfxTr.s; } } while (0)
-#define ESC_REAL_INI() float escGuard_ = escAtiva; int trGuard_ = gfxTr.on, giGuard_ = giroOn; escAtiva = 1.0f; gfxTr.on = 0; giroOn = 0
-#define ESC_REAL_FIM() escAtiva = escGuard_; gfxTr.on = trGuard_; giroOn = giGuard_
+    w *= gfxTr.s; h *= gfxTr.s; } \
+    x += gfxDeslX; y += gfxDeslY; } while (0)
+#define ESC_REAL_INI() float escGuard_ = escAtiva, deslGuard_ = gfxDeslX, deslGuardY_ = gfxDeslY; int trGuard_ = gfxTr.on, giGuard_ = giroOn; escAtiva = 1.0f; gfxTr.on = 0; giroOn = 0; gfxDeslX = 0.0f; gfxDeslY = 0.0f
+#define ESC_REAL_FIM() escAtiva = escGuard_; gfxTr.on = trGuard_; giroOn = giGuard_; gfxDeslX = deslGuard_; gfxDeslY = deslGuardY_
 
 static GLuint snapFbo = 0, snapTex = 0;
 static int snapW = 0, snapH = 0;
@@ -3381,7 +3396,7 @@ void gfx_cor_painel(GfxRect r, float raio, float cr, float cg, float cb, float c
   if (escAtiva != 1.0f) { r.x *= escAtiva; r.y *= escAtiva; r.w *= escAtiva; r.h *= escAtiva; }
   m = raio * r.h + 2.0f;
   if (raio <= 0.0f || ca * gfx_opacidade_grupo != 1.0f || snapAtivo || miniAtiva || giroOn ||
-      gfxTr.on || recorteAtivo || progs[GFX_COR].sub < 0 ||
+      gfxTr.on || gfxDeslX != 0.0f || gfxDeslY != 0.0f || recorteAtivo || progs[GFX_COR].sub < 0 ||
       (nv_grad_ativo && cr == nv_acento_viva[0] && cg == nv_acento_viva[1] && cb == nv_acento_viva[2]) ||
       gfx_osd_mult < 0.999f || gfx_hdr_ui < 0.999f ||
       r.w - 2.0f * m < 64.0f || r.h - 2.0f * m < 64.0f) {
@@ -4502,6 +4517,7 @@ void gfx_luz_canto(GfxRect r, float raio, float cx, float cy, float alcance,
 // rectangle is the cheap path to the same result. The scissor covers exactly the pixels the quad would cover (pixel center
 // inside the rect: from round(x0) to round(x1)), and the clip that was active comes back afterwards.
 void gfx_furo(GfxRect r) {
+  if (furosSuprimidos) return;
   float ex = (float)telaW / NV_TELA_W, ey = (float)telaH / NV_TELA_H;
   int x0, x1, y0, y1, cheia;
   GFX_TR_RECT(r.x, r.y, r.w, r.h);
@@ -4537,6 +4553,7 @@ void gfx_furo(GfxRect r) {
 }
 
 void gfx_furo_raio(GfxRect r, float raio) {
+  if (furosSuprimidos) return;
   // The deferred background comes out BEFORE the hole, as in gfx_furo: resolved afterwards, ONE_MINUS_DST_ALPHA would paint
   // the gradient inside the hole and the video would vanish.
   GfxRect t = r;
@@ -4554,6 +4571,7 @@ void gfx_furo_raio(GfxRect r, float raio) {
 // a. This one writes that result directly (SRC_ALPHA, ZERO / ONE, ZERO: the destination is ignored, it was going to be
 // erased anyway). Same SDF, same discard of the corners, same pixel. `veu`, `rolada` and `exp` are those of gfx_rect/JANELA.
 void gfx_furo_raio_veu(GfxRect r, float raio, float veu, float rolada, float exp, float ca) {
+  if (furosSuprimidos) return;
   GfxRect t = r;
   dinDescarregar();
   GFX_TR_RECT(t.x, t.y, t.w, t.h);
@@ -4569,6 +4587,7 @@ void gfx_furo_raio_veu(GfxRect r, float raio, float veu, float rolada, float exp
 // "vazar" over the Frost) open to the video plane down to a = 0.005, and then the Frost came back all at once
 // (tests/pisca3_shot.c, home-stall: jump of 35 against 0.9).
 void gfx_furo_alfa(GfxRect r, float a) {
+  if (furosSuprimidos) return;
   GfxRect t = r;
   if (a >= 0.995f) { gfx_furo(r); return; }
   if (a <= 0.0f) return;
@@ -4698,13 +4717,62 @@ void gfx_snap_desenhar(void) {
     ESC_REAL_FIM(); }
 }
 
+void gfx_foto_liberar(void);
 void gfx_snap_encerrar(void) {
+  gfx_foto_liberar();   // Casa (2026-12-15): the section photo lives beside the snapshot and goes with it
 #ifdef NV_TOUCH_UI
   snapGeracao++;
 #endif
   if (snapFbo) glDeleteFramebuffers(1, &snapFbo);
   if (snapTex) glDeleteTextures(1, &snapTex);
   snapFbo = snapTex = 0;
+}
+
+// Casa (2026-12-15): THE PHOTO OF THE OUTGOING SECTION (top-bar section change slides like a card, owner 15/12). A
+// second still copy, separate from the snapshot: the Discover sky and the Saved panel own that one and repaint it
+// whenever they like, and the photo must survive the whole slide. It reuses the snapshot code by swapping the two
+// targets for the length of the capture, so the viewport, clip and glass rules are the same tested ones.
+static GLuint fotoFbo, fotoTex;
+static int fotoW, fotoH, fotoTroca, fotoOk;
+static void fotoTrocarAlvo(void) {
+  GLuint f = snapFbo, t = snapTex; int w = snapW, h = snapH;
+  snapFbo = fotoFbo; snapTex = fotoTex; snapW = fotoW; snapH = fotoH;
+  fotoFbo = f; fotoTex = t; fotoW = w; fotoH = h;
+}
+int gfx_foto_comecar(void) {
+  if (snapAtivo || fotoTroca) return 0;
+  fotoOk = 0;
+  fotoTrocarAlvo();
+  if (!snapFbo && !gfx_snap_iniciar((int)NV_TELA_W, (int)NV_TELA_H)) { fotoTrocarAlvo(); return 0; }
+  gfx_snap_comecar();
+  if (!snapAtivo) { fotoTrocarAlvo(); return 0; }
+  fotoTroca = 1;
+  furosSuprimidos = 1;   // a video hole would come out black in the photo: keep what is painted under it
+  return 1;
+}
+void gfx_foto_terminar(void) {
+  if (!fotoTroca) return;
+  gfx_snap_terminar();
+  fotoTrocarAlvo();
+  fotoTroca = 0;
+  furosSuprimidos = 0;
+  fotoOk = 1;
+}
+int gfx_foto_ok(void) { return fotoOk && fotoTex; }
+void gfx_foto_desenhar(float dx) {
+  if (!fotoOk || !fotoTex) return;
+  GfxRect r = { dx, 0, NV_TELA_W, NV_TELA_H };
+  gfx_tex_aspect_atual = 0.0f;
+  { ESC_REAL_INI();
+    gfx_rect(r, fotoTex, GFX_SNAP, 0, 0.0f, 1.0f, 0.0f, 0, 0, 0, 1.0f);
+    ESC_REAL_FIM(); }
+}
+// 6 MB of texture: given back as soon as the slide ends.
+void gfx_foto_liberar(void) {
+  if (fotoTroca) return;
+  if (fotoFbo) glDeleteFramebuffers(1, &fotoFbo);
+  if (fotoTex) glDeleteTextures(1, &fotoTex);
+  fotoFbo = fotoTex = 0; fotoOk = 0;
 }
 
 // --- icones ------------------------------------------------------------------
@@ -5122,7 +5190,7 @@ void gfx_mini_comecar(GfxMini *m, float x0, float y0, float esc) {
   glClear(GL_COLOR_BUFFER_BIT);
   // The thumbnail is a REAL 1920x1080 screen reduced: inside it there is no enlarged layer (escala.h), whoever draws it.
   miniEscAnt = escAtiva; escAtiva = 1.0f;
-  miniTrAnt = gfxTr; gfxTr.on = 0;
+  miniTrAnt = gfxTr; gfxTr.on = 0; miniDeslAnt = gfxDeslX; gfxDeslX = 0.0f; miniDeslAntY = gfxDeslY; gfxDeslY = 0.0f;
   miniAtiva = 1; miniPxW = m->w; miniPxH = m->h;
   miniX0 = x0; miniY0 = y0; miniEsc = esc;
   uTelaW = x0 + (float)m->w / esc;
@@ -5135,7 +5203,7 @@ void gfx_mini_terminar(void) {
   GFX_OUTRO_INI();
   miniAtiva = 0;
   escAtiva = miniEscAnt;
-  gfxTr = miniTrAnt;
+  gfxTr = miniTrAnt; gfxDeslX = miniDeslAnt; gfxDeslY = miniDeslAntY;
   uTelaW = NV_TELA_W; uTelaH = NV_TELA_H;
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)miniFboAnt);
   glViewport(miniVpAnt[0], miniVpAnt[1], miniVpAnt[2], miniVpAnt[3]);

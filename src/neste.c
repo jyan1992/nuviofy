@@ -38,6 +38,10 @@ int neste_interpretar(const char *json, NesteElenco *out) {
     if (!f) break;
     js_texto(p, f, "name", out->p[k].nome, sizeof out->p[k].nome);
     js_texto(p, f, "character", out->p[k].personagem, sizeof out->p[k].personagem);
+    // Casa (2026-12-16): the owner saw only names in the player's cast panel: the profile image was never read.
+    { char cam[96] = {0};
+      if (js_texto(p, f, "profile_path", cam, sizeof cam) && cam[0] == '/')
+        snprintf(out->p[k].foto, sizeof out->p[k].foto, "https://image.tmdb.org/t/p/w185%s", cam); }
     if (out->p[k].nome[0]) out->n++;
   }
   return out->n;
@@ -59,24 +63,35 @@ static void *buscar(void *arg) {
   Entrada *e;
   free(arg);
   el.n = 0;
+  // Casa (2026-12-15): the owner opened "In this episode" on The Diplomat 1x6 and got no guest stars, while TMDB
+  // lists 12 and the parser reads them. The request left no trace, so the cause could not be told. Now: 20 s and one retry per call (the source prefetch shares the network at
+  // that moment), and one log line with the outcome.
   if (key && key[0]) {
     long id = 0;
     snprintf(url, sizeof url,
              "https://api.themoviedb.org/3/find/%s?api_key=%s&external_source=imdb_id", pd.imdb, key);
-    corpo = rede_baixar(url, 10);
-    if (corpo) {
-      const char *v = js_array(corpo, NULL, "tv_results");
-      if (v) id = (long)js_num(v, js_fim(v), "id", 0.0);
-      free(corpo);
+    for (int tent = 0; tent < 2 && !id; tent++) {
+      corpo = rede_baixar(url, 20);
+      if (corpo) {
+        const char *v = js_array(corpo, NULL, "tv_results");
+        if (v) id = (long)js_num(v, js_fim(v), "id", 0.0);
+        free(corpo);
+        break;
+      }
     }
     if (id > 0) {
       snprintf(url, sizeof url,
                "https://api.themoviedb.org/3/tv/%ld/season/%d/episode/%d/credits?api_key=%s&language=%s",
                id, pd.t, pd.e, key, desc_tmdb_idioma());
-      corpo = rede_baixar(url, 10);
-      if (corpo) { ok = 1; achou = neste_interpretar(corpo, &el); free(corpo); }
+      for (int tent = 0; tent < 2 && !ok; tent++) {
+        corpo = rede_baixar(url, 20);
+        if (corpo) { ok = 1; achou = neste_interpretar(corpo, &el); free(corpo); }
+      }
     }
-  }
+    printf("[neste] %s %dx%d: tmdb=%ld %s, %d guest star(s)\n", pd.imdb, pd.t, pd.e, id,
+           id <= 0 ? "id not found" : ok ? "credits ok" : "credits did not answer", achou);
+  } else printf("[neste] %s %dx%d: no TMDB key\n", pd.imdb, pd.t, pd.e);
+  fflush(stdout);
   chaveDe(chave, sizeof chave, pd.imdb, pd.t, pd.e);
   pthread_mutex_lock(&mtx);
   e = reservar(chave);

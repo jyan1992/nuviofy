@@ -1577,6 +1577,12 @@ static int manualPedido, manualRodando, manualResultado, manualAdd, manualRem, m
 static AddonRemoto manualAntes[SY_ADD_MAX];
 static int manualAntesN;
 
+// Casa (2026-12-15): the 5-minute automatic cycle is silent: the "Sincronizando a conta…" pill stayed on screen for
+// it over and over (owner, 14/12). pedidoPeriodico is set only around sync_periodico's own sync_iniciar call;
+// cicloSilencioso is what the cycle in the air was started as. Main thread only, like the rest of sync_iniciar.
+static int pedidoPeriodico, cicloSilencioso;
+int sync_ciclo_silencioso(void) { return estado == SYNC_RODANDO && cicloSilencioso; }
+
 void sync_iniciar(void) {
   plugins_perfil_mudou();   // conta/perfil novos: estado e geracao dos plugins
   colfileiras_contexto();
@@ -1609,6 +1615,7 @@ void sync_iniciar(void) {
     return;
   }
   estado = SYNC_RODANDO;
+  cicloSilencioso = pedidoPeriodico;   // Casa (2026-12-15): see sync_ciclo_silencioso
   __atomic_store_n(&fioPronto, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&progressoCedo, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&estruturaCedo, 0, __ATOMIC_RELAXED);
@@ -1628,7 +1635,9 @@ int sync_periodico(unsigned agoraMs) {
   // With the account server down, the next round comes first: it is the one that replaces the copy with the real response when it comes back. The brake
   // in nuvem.c (above) still sets the pace of the attempts.
   if (agoraMs - ultimoOk < (foraHttp ? SYNC_RETENTA_MS : SYNC_INTERVALO_MS)) return 0;
+  pedidoPeriodico = 1;   // Casa (2026-12-15): this cycle runs without the pill
   sync_iniciar();
+  pedidoPeriodico = 0;
   return 1;
 }
 

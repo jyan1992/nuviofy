@@ -124,6 +124,7 @@ int ajustes_brilho_player(void);
 int ajustes_tunneling(void); // Android-only tunneled playback; default off.
 int ajustes_mdb_visto(void);  // Casa (2026-12-14): 1 = MDBList records what is watched
 int ajustes_taxa_filme(void); // Casa (2026-12-14): Android-only, 1 = match the video's rate even with a blank screen
+int ajustes_downmix(void);    // Casa (2026-12-16): Android-only, 1 = the player mixes surround audio down to stereo
 int ajustes_hdr_interface(void); // Experimental Android HDR output; default off.
 int ajustes_hdr_ui(void);   // #205: 1 = Automatico (padrao), 0 = Desligado
 // #202: -1 = ultimo modo usado (padrao); 0..7 = PlrAspecto aplicado ao abrir o video.
@@ -363,6 +364,18 @@ int   ajustes_hero_tamanho(void);       // heroSizeLocal: 0 Normal, 1 Grande, 2 
 float ajustes_hero_escala_logo(void);   // hero logo scale for ajustes_hero_tamanho: 1, 1.25, 1.5
 float ajustes_hero_escala_info(void);   // hero info line scale: 1, 1.15, 1.3
 int   ajustes_hero_cheio(void);         // modernHeroFullScreenBackdropEnabled
+// Casa (2026-12-14): hero style of the Nuviofy home (setting "Estilo do destaque", heroEstiloLocal). Append-only values.
+enum { AJ_HERO_ESTILO_CARROSSEL = 0, AJ_HERO_ESTILO_HORIZONTE = 1, AJ_HERO_ESTILO_GRADE = 2, AJ_HERO_ESTILO_CHEIO = 3,
+       AJ_HERO_ESTILO_N = 4 };
+int   ajustes_hero_estilo(void);        // 0..3, AJ_HERO_ESTILO_*; clamped
+// Casa (2026-12-14): shape of "Continue watching" on the Nuviofy home (cwVisualLocal2). Append-only values.
+// Casa (2026-12-15): ZOOM (3) is the owner's new default (items 22-23 of the 15/12 test): a sharp 16:9 card that
+// grows a lot under the focus, the details written over its foot and a red progress bar.
+enum { AJ_CW_VISUAL_PILULAS = 0, AJ_CW_VISUAL_EPISODIO = 1, AJ_CW_VISUAL_PAINEL = 2, AJ_CW_VISUAL_ZOOM = 3, AJ_CW_VISUAL_N = 4 };
+int   ajustes_cw_visual(void);          // 0..3; clamped
+int   ajustes_hero_cw(void);            // the hero follows "Continue watching" too (default on)
+int   ajustes_fundo_nuv(void);          // Nuviofy home with the page tinted by the hero's art (default on)
+int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page background (Nuviofy background = "Preto AMOLED")
 // LAYOUT DA HOME (local): a estrutura da tela inicial. Moderna e o desenho de
 // sempre; Padrao contem o destaque num banner; Dinamica e o estilo Apple TV.
 // Casa: Cinema (3) e a geometria da Moderna com cara propria (preto, vermelho,
@@ -711,6 +724,11 @@ int   ajustes_social(void);              // 1 = friends/social features on (per 
 int   ajustes_dv_mkv(void);              // 1 = Dolby Vision MKV through our demux (webOS, local, default off)
 int   ajustes_dv7(void);
 int   ajustes_cw_retido_tambem(void);   // 1 = o titulo da ilha/Retomar tambem fica em Continuar assistindo
+int   ajustes_canal_alfa(void);         // Casa (2026-12-14): 1 = update channel Alpha (pre-releases too), 0 = Beta
+int   ajustes_live_setas_lista(void);   // Casa (2026-12-15): 1 = Up/Down on a live channel open the list instead of zapping
+int   ajustes_selo_icones(void);        // Casa (2026-12-15): 1 = the Details badge line also shows the content icons (violence, sex, language...); the age badge itself is always shown
+int   ajustes_selo_oficial(void);       // Casa (2026-12-15): item 52, 1 = Details age badge shows the official Italian age (T/6+/14+/18+), 0 = old TV badges
+int   ajustes_retomar_agora(void);      // Casa (2026-12-14): 0 = no "Retomar agora" strip / mini window; the title stays in Continue watching
 // Percentual (70-98, padrao 90) a partir do qual o episodio conta como
 // assistido: sai do Continuar assistindo e o card passa ao proximo. Local.
 int   ajustes_cw_concluido(void);

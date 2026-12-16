@@ -27,7 +27,7 @@ constants = re.findall(r'(?m)^#define BIB_FIL_\w+\s+\d+.*$', source)
 constants += re.findall(r'enum \{ (?:MODO_|TIPO_|ORD_|VIS_|FONTE_|EST_)[^}]+\};', source)
 handlers = ''.join(function(signature) for signature in (
     'static int estado(', 'static void eventoAberta(',
-    'static void biblioteca_evento_(', 'int biblioteca_quer_sair(', 'int biblioteca_pediu_relogio('))
+    'static void biblioteca_evento_(', 'int biblioteca_quer_sair('))  # Casa (2026-12-15): the clock request left biblioteca.c in da416e1bc
 handlers = handlers.replace('biblioteca_evento_', 'biblioteca_evento', 1)
 Path(sys.argv[1], 'biblioteca_eventos.inc').write_text('\n'.join(constants) + '\n' + handlers)
 PYTHON

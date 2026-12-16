@@ -98,6 +98,7 @@ int xtream_ultimo_total(void);
 typedef struct {
   int  valido;             // houve user_info na resposta
   int  http;               // request status (0 = no response)
+  int  curl;               // Casa (2026-12-15): libcurl code when http == 0 (0 = unknown)
   int  auth;
   char status[24];         // "Active", "Expired", "Banned", "Disabled"
   long long expira;        // epoch; 0 = sem vencimento

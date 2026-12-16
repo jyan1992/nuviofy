@@ -455,6 +455,8 @@ static void nuvDesenharRepor(int s, float y, float a) {
     char b[200];
     int n = nuvReporContar(s, 0), c2 = c < 128 ? 78 : 235;
     if (nuvReporArmado) snprintf(b, sizeof b, "%s", i18n("Pressione OK de novo para confirmar."));
+    // Casa (2026-12-16): singular for one, the TV read "1 impostazioni diverse"
+    else if (n == 1) snprintf(b, sizeof b, "%s", i18n("1 ajuste diferente do padrão"));
     else if (n) snprintf(b, sizeof b, i18n("%d ajustes diferentes do padrão"), n);
     else snprintf(b, sizeof b, "%s", i18n("Tudo já está no padrão."));
     TxtLinha sl = txt_linha_corta(TXT_V3_SUB, b, c2, c2, c2 + 6, 255, r.w - 52.0f);

@@ -1361,6 +1361,13 @@ static void anunciarItem(const Aviso *it) {
       e.titulo = it->titulo;
       e.tipo = ILHA_ACENTO; e.icone = "aj_download"; e.ms = 10000u;
       e.acao = 1; e.dica = i18n("Ver o que mudou");
+      // Casa (2026-12-15): on a remote with no CH+/BLUE (Mi Box, Shield) the key that opens the card does not
+      // exist, so the notice names the Settings path that works with the arrows and OK instead. Built from
+      // strings that are already translated, so no new text.
+      { static char via[192];
+        snprintf(via, sizeof via, "%s \xe2\x80\xba %s \xe2\x80\xba %s", i18n("Ajustes"), i18n("Sobre e ajuda"),
+                 i18n("Atualizar o aplicativo"));
+        e.dicaSemTecla = via; }
       break;
     case AV_CRASH:
       // THE OWNER REMOVED THE STARTUP CARD on 23/09 ("remove the message to send the log

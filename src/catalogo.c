@@ -26,6 +26,7 @@ __attribute__((weak)) int arte_reserva_registrar(const char *url, const char *im
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <fcntl.h>
 
 static int mesmoTitulo(const char *a, const char *b);
 static ProgRegistro *lerProgresso(int *k);
@@ -1078,8 +1079,33 @@ int cat_gravar_cache_se_sessao(const char *dirArte, const char *donoEsperado,
   }
   fclose(f);
   CACHE_FS_LIBERAR();
+#ifdef NV_ANDROID
+  // Casa (2026-12-15): THE DISK IS WAITED FOR HERE, WITHOUT THE SESSION LOCK. Replacing a file by rename makes the
+  // filesystem write the new data first, and the rename below runs inside the lock the main thread also takes: on the
+  // Mi Box the home stood still for 2.8 s (and 1.4 s on the next write) right after choosing the profile.
+  { int fd = open(tmp, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { fsync(fd); close(fd); } }
+#endif
   // Serialization and file writes do not block opening another profile.
   // Only the final rename publishes, under the original visit's epoch.
+#ifdef NV_ANDROID
+  // Casa (2026-12-15): THE RENAME RUNS OUTSIDE THE SESSION LOCK, and the check comes after it. On the Mi Box's flash a
+  // rename that replaces a file waits for the filesystem to commit (0.6-1.0 s measured, while fsync took 8 ms), and the
+  // main thread waits on the same lock: the home froze for exactly that long (upd 628/976 ms against rename 628/978 ms).
+  // Publishing first and checking afterwards keeps the guarantee: if the owner or profile changed meanwhile (logout,
+  // other profile), the file just published is removed. The path belongs to the original identity, so a new session
+  // never loses its own cache to this remove.
+  if (!nv_perfil_sessao_atual(sessaoEsperada)) { remove(tmp); return 0; }
+  if (rename(tmp, caminho) != 0) { remove(tmp); return 0; }
+  { char donoAgora[sizeof c.usuario]; int perfilAgora, ok = 0;
+    if (nv_perfil_sessao_travar(sessaoEsperada)) {
+      identidadeAtual(donoAgora, sizeof donoAgora, &perfilAgora);
+      ok = !strcmp(donoAgora, donoEsperado) && perfilAgora == perfilEsperado;
+      nv_perfil_sessao_destravar();
+    }
+    if (!ok) { remove(caminho); return 0; }
+  }
+#else
   if (!nv_perfil_sessao_travar(sessaoEsperada)) { remove(tmp); return 0; }
   { char donoAgora[sizeof c.usuario]; int perfilAgora;
     identidadeAtual(donoAgora, sizeof donoAgora, &perfilAgora);
@@ -1093,6 +1119,7 @@ int cat_gravar_cache_se_sessao(const char *dirArte, const char *donoEsperado,
   }
   CACHE_FS_LIBERAR();
   nv_perfil_sessao_destravar();
+#endif
   CACHE_MARCAR_SUJO();
   printf("[cat] cache gravado em %s: %d titulos, %d fileiras\n",
          caminho, qtd, qf);
@@ -2143,6 +2170,12 @@ int cat_completar_basico(int i, const CatItem *c) {
     if (!itens[i].logo[0] && c->logo[0]) {
       snprintf(itens[i].logo, sizeof itens[i].logo, "%s", c->logo); ok = 1;
     }
+    // Casa (2026-12-15): the backdrop too. completarRaso finds it for shallow items, but it was dropped here, so
+    // those titles never got a wide picture and the hero (which needs one) was left with a single title.
+    if (c->backdrop[0] && strcmp(c->backdrop, c->poster) &&
+        (!itens[i].backdrop[0] || !strcmp(itens[i].backdrop, itens[i].poster))) {
+      snprintf(itens[i].backdrop, sizeof itens[i].backdrop, "%s", c->backdrop); ok = 1;
+    }
     if (!itens[i].meta[0] && c->meta[0]) {
       snprintf(itens[i].meta, sizeof itens[i].meta, "%s", c->meta); ok = 1;
     }
@@ -2152,6 +2185,25 @@ int cat_completar_basico(int i, const CatItem *c) {
       memcpy(itens[i].elenco, c->elenco, sizeof itens[i].elenco); ok = 1;
     }
     if (ok) mudou();
+  }
+  pthread_mutex_unlock(&pubTrava);
+  return ok;
+}
+
+// Casa (2026-12-15): the catalog sheet carried the plot in the original language (Korean, Japanese) and the
+// gap filler never replaced it, because it only writes where there is no plot. This swaps it, but only while the
+// item still holds that same foreign text: a plot written meanwhile by another thread is kept.
+int cat_trocar_sinopse(int i, const char *imdb, const char *antiga, const char *sinopse) {
+  char id[sizeof itens->imdb];
+  int ok = 0;
+  if (!imdb || !imdb[0] || !antiga || !antiga[0] || !sinopse || !sinopse[0]) return 0;
+  snprintf(id, sizeof id, "%s", imdb);
+  CAT_TESTE_ANTES_TRAVA();
+  catTravar();
+  if (itens && i >= 0 && i < n && !strcmp(itens[i].imdb, id) && !strcmp(itens[i].sinopse, antiga)) {
+    snprintf(itens[i].sinopse, sizeof itens[i].sinopse, "%s", sinopse);
+    mudou();
+    ok = 1;
   }
   pthread_mutex_unlock(&pubTrava);
   return ok;

@@ -28,6 +28,7 @@ typedef struct {
 
 static double duracao;            // known duration of the title (0 = unknown)
 static const char *idioma;        // preferencia de idioma (NULL = desligada)
+static const char *original;      // Casa (2026-12-16): original language of the title (NULL = unknown)
 static int prioridade = 1;        // 0 Equilibrio, 1 Qualidade maxima, 2 Comecar rapido
 
 static void avaliar(const Fixture *f, FonteNota *n) {
@@ -35,7 +36,7 @@ static void avaliar(const Fixture *f, FonteNota *n) {
   memset(&e, 0, sizeof e);
   e.rotulo = f->nome; e.descricao = f->descricao; e.arquivo = f->arquivo;
   e.altura = f->altura; e.bytes = f->bytes; e.duracaoSeg = duracao;
-  e.idiomaPref = idioma; e.semHi10p = 1;
+  e.idiomaPref = idioma; e.semHi10p = 1; e.idiomaOriginal = original;
   fontenota_avaliar(&e, n);
 }
 static int degrau(int h) { return h >= 2160 ? 3 : h >= 1080 ? 2 : h >= 720 ? 1 : 0; }
@@ -134,6 +135,7 @@ static void anime(void) {
   Fixture l[2] = { jp, dual };
   FonteNota n;
   printf("Anime: dub / dual audio / Japanese only\n");
+  original = "ja";   // Casa (2026-12-16): Japanese is the original, never "another language"
   idioma = NULL;  assert(melhor(l, 2) == 0);           // sem preferencia: a qualidade decide (REMUX)
   idioma = "en";  assert(melhor(l, 2) == 1);           // ingles preferido: a dual audio passa
   porque("pref=en winner", &l[1]);
@@ -165,7 +167,45 @@ static void anime(void) {
     fontenota_avaliar(&e, &m); assert(m.idioma == FN_IDIOMA_EXPLICITO && m.ptsIdioma == FN_PTS_IDIOMA);
     e.idiomaPref = "";
     fontenota_avaliar(&e, &m); assert(m.idioma == FN_IDIOMA_NADA && m.ptsIdioma == 0); }
-  idioma = NULL;
+  idioma = NULL; original = NULL;
+}
+
+// Casa (2026-12-16): Shield report on Reddit, the automatic pick kept choosing foreign-language
+// sources. An English film, English preferred: a 4K named only in another language falls below
+// the English 1080p, stays above the English 720p, and still plays when it is the only one.
+static void outroIdioma(void) {
+  Fixture lat = { "Torrentio 4k", "Movie.2024.2160p.WEB-DL.LATINO.DDP5.1.HDR", "", 2160, 0, 0, 0, GB(14), 0, 0 };
+  Fixture ita = { "4k", "Movie.2024.2160p.iTA.AC3.WEBDL.HEVC", "", 2160, 0, 0, 0, GB(12), 0, 0 };
+  Fixture en = { "1080p", "Movie.2024.1080p.WEB-DL.DDP5.1", "", 1080, 0, 0, 0, GB(6), 0, 0 };
+  Fixture en720 = { "720p", "Movie.2024.720p.WEBRip", "", 720, 0, 0, 0, GB(1), 0, 0 };
+  Fixture multi = { "4k", "Movie.2024.2160p.MULTi.iTA.ENG", "", 2160, 0, 0, 0, GB(15), 0, 0 };
+  FonteNota n;
+  printf("Another language: 4K foreign vs 1080p preferred\n");
+  idioma = "en"; original = "en";
+  { Fixture m[2] = { lat, en }; assert(melhor(m, 2) == 1); }
+  { Fixture m[2] = { ita, en }; assert(melhor(m, 2) == 1); }
+  { Fixture m[2] = { lat, en720 }; assert(melhor(m, 2) == 0); }
+  { Fixture m[1] = { lat }; assert(melhor(m, 1) == 0); }
+  { Fixture m[2] = { multi, en }; assert(melhor(m, 2) == 0); }      // names English too: no penalty
+  avaliar(&lat, &n); assert(n.alertas & FN_A_OUTRO_IDIOMA);
+  avaliar(&en, &n); assert(!(n.alertas & FN_A_OUTRO_IDIOMA));      // no language named: nothing
+  // Original language not known yet (TMDB late): nothing is penalised.
+  original = NULL;
+  avaliar(&lat, &n); assert(!(n.alertas & FN_A_OUTRO_IDIOMA));
+  original = "en";
+  // Italian preferred (the owner): the same 4K iTA wins, and a Spanish film keeps its Spanish.
+  idioma = "it";
+  { Fixture m[2] = { ita, en }; assert(melhor(m, 2) == 0); }
+  original = "es";
+  avaliar(&lat, &n); assert(!(n.alertas & FN_A_OUTRO_IDIOMA));
+  // No preference at all, or "All": nothing changes.
+  idioma = NULL; original = NULL;
+  { Fixture m[2] = { lat, en }; assert(melhor(m, 2) == 0); }
+  assert(!fontenota_idioma_outro("LATINO", "*", NULL) && !fontenota_idioma_outro("LATINO", "", NULL));
+  // Short codes that are ordinary words do not count; subtitles do not count.
+  assert(!fontenota_idioma_outro("Movie.Fin.2024.1080p", "en", NULL));
+  assert(!fontenota_idioma_outro("1080p | Subs: Italian", "en", NULL));
+  assert(fontenota_idioma_outro("1080p 🇪🇸", "en", NULL));
 }
 
 static void genericDubIsNotEnglish(void) {
@@ -356,6 +396,7 @@ static void filas(void) {
 int main(void) {
   codeGeass();
   anime();
+  outroIdioma();
   genericDubIsNotEnglish();
   supportedAudioLanguages();
   quatroK();

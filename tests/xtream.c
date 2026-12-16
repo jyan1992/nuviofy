@@ -58,6 +58,9 @@ char *rede_baixar_st(const char *url, int segundos, const char *const *cab, int 
   if (status) *status = mudo ? 0 : statusHttp;
   return responder(url);
 }
+// Casa (2026-12-15): xtream.c now clears and reads the network error text; stubs keep the test linking.
+const char *rede_ultimo_erro(void) { return ""; }
+void rede_limpar_erro(void) {}
 char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cab, int *status, int *ra) {
   if (ra) *ra = 0;
   return rede_baixar_st(url, segundos, cab, status);
@@ -255,7 +258,7 @@ int main(void) {
     assert(xtream_fonte_canais_cb(37,checkCategory,checkChannel,&stream,&total,nv_perfil_sessao_ler())==ns);
     assert(total==ns && stream.channels==19 && xtream_fonte_total(37)==ns);
     assert(xtream_url("xtream:@00000025:101",url,sizeof url));
-    assert(!strcmp(url,"https://account37.test/live/other/fixture-password/101.m3u8"));
+    assert(!strcmp(url,"https://account37.test/live/other/fixture-password/101.ts"));
     // Explicit legacy account request must not accidentally use the UI's
     // currently edited account, and must preserve account-zero IDs.
     memset(stream.seen,0,(size_t)nc);stream.categories=stream.channels=0;
@@ -273,7 +276,7 @@ int main(void) {
 
   assert(xtream_e_id("xtream:101") && !xtream_e_id("stalker:1") && !xtream_e_id(NULL));
   assert(xtream_url("xtream:101", url, sizeof url));
-  assert(!strcmp(url, "http://meu.servidor.tv:8080/live/joao%40x/s%26nha%201/101.m3u8"));
+  assert(!strcmp(url, "http://meu.servidor.tv:8080/live/joao%40x/s%26nha%201/101.ts"));
   assert(!xtream_url("tt123", url, sizeof url));
   puts("ok  url: servidor/live/usuario/senha/id.m3u8, com escape");
 
@@ -324,7 +327,7 @@ int main(void) {
 
   { const char *ext[2]; int k;
     k = xtream_formatos(ext);
-    assert(k == 2 && !strcmp(ext[0], "m3u8") && !strcmp(ext[1], "ts"));
+    assert(k == 2 && !strcmp(ext[0], "ts") && !strcmp(ext[1], "m3u8"));   // Casa (2026-12-15): .ts first by default
     assert(xtream_url_formato("xtream:101", "ts", url, sizeof url));
     assert(!strcmp(url, "http://meu.servidor.tv:8080/live/joao%40x/s%26nha%201/101.ts"));
     // So .ts declarado: .m3u8 nem e tentado.
@@ -335,7 +338,7 @@ int main(void) {
     // Declares only rtmp: both go, in the usual order.
     semFormatos = 1; xtream_conta_ler(NULL); semFormatos = 0;
     k = xtream_formatos(ext);
-    assert(k == 2 && !strcmp(ext[0], "m3u8"));
+    assert(k == 2 && !strcmp(ext[0], "ts"));
     // The .ts played: it goes first for the rest of the session.
     xtream_formato_funcionou("http://h/live/u/p/7.ts");
     k = xtream_formatos(ext);
@@ -383,9 +386,9 @@ int main(void) {
   assert(xtream_canais(c, 16) == 3);
   assert(!ultimoPost && !strncmp(ultimaPedida, "https://seguro.tv/player_api.php?username=u&password=p&action=", 62));
   // The video never goes through the proxy: it is the panel url, which goes to AVPlay.
-  assert(xtream_url("xtream:9", url, sizeof url) && !strcmp(url, "https://seguro.tv/live/u/p/9.m3u8"));
+  assert(xtream_url("xtream:9", url, sizeof url) && !strcmp(url, "https://seguro.tv/live/u/p/9.ts"));
   xtream_definir_servidor("http://meu.servidor.tv:8080");
-  assert(xtream_url("xtream:9", url, sizeof url) && !strcmp(url, "http://meu.servidor.tv:8080/live/u/p/9.m3u8"));
+  assert(xtream_url("xtream:9", url, sizeof url) && !strcmp(url, "http://meu.servidor.tv:8080/live/u/p/9.ts"));
   puts("ok  https direto; url de video sempre direta");
   // #237: URL pasted with a path (the Xtream panel is always at the root),
   // the path is dropped, the scheme and the port stay.

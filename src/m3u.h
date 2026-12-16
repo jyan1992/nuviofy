@@ -20,6 +20,9 @@ void m3u_esquecer_todos(void);
 int m3u_url_epg(char *saida,unsigned n);
 int m3u_canais_sessao(M3uCanal *saida,int max,uint64_t sessao);
 int m3u_ultimo_total(void);
+// Casa (2026-12-15): why the last list download failed, once per list URL: 0 none, else M3U_ERRO_*; *status = HTTP code.
+enum { M3U_ERRO_PAGINA = 1, M3U_ERRO_HTTP, M3U_ERRO_VAZIA };
+int m3u_erro_pegar(int *status);
 int m3u_e_id(const char *id);
 int m3u_resolver_sessao(const char *id,char *url,unsigned n,uint64_t sessao,int renovar);
 int m3u_cabecalhos(const char *id,char *saida,unsigned n);

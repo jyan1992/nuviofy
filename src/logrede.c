@@ -109,9 +109,60 @@ void logrede_limpar(char *linha) {
   cortarLongas(linha);
 }
 
+// Casa (2026-12-15): which log lines go into the "Report a problem" file. Noise first (per-second frame
+// reports, textures, memory, GPU, pointer), so it wins even when such a line says "fail"; then any error or
+// warning word, an HTTP 4xx/5xx, or one of the [prefixes] that tell why a source, a list, a sync or the
+// player went wrong. Prefixes are the ones the code really prints (grep of "[name]" in printf).
+static const char *const SEG_FORA[] = {
+  "fps=", "fps:", "pior-quadro", "janks=", "[fps", "[tex", "textur", "[mem", "memlog", "[quadro", "[qd",
+  "frame time", "[frame", "[gfx", "[gpu", "[gl]", "[perf", "[vidro", "[ponteiro", "[desc]", "[cor]",
+  "[webp]", "[jpeg]", "[gif]", "[ilha]", "[transicao]", "[tecla]", "[fundo", "[desfoque]", "[esmaecer]", NULL
+};
+static const char *const SEG_DENTRO[] = {
+  // error and warning words (pt and en)
+  "erro", "error", "fail", "falh", "aviso", "warn", "exception", "crash", "timeout", "timed out",
+  "refused", "recus", "nao abriu", "denied", "unauthorized", "forbidden",
+  // prefixes worth reading
+  "[rede", "[addon", "[plugin", "[m3u", "[xtream", "[xtepg", "[stalker", "[live", "[ltv", "[aovivo",
+  "[canal", "[epg", "[proxy-ts", "[sync", "[library-sync", "[autosync", "[trakt", "[simkl", "[mdblist",
+  "[wetrakr", "[floppy", "[player", "[video", "[audio", "[trailer", "[home-trailer", "[fonte",
+  "[voltafonte", "[stream", "[debrid", "[partes", "[host", "[range-", "[buffer", "[movie-buffer",
+  "[queda", "[seek", "[abrir-diag", "[tocar-diag", "[atualizacao", "[login", "[p2p", "[extplayer",
+  "[logrede", NULL
+};
+// "HTTP 404", "http=503", "status 500", "code 401": an HTTP error code next to one of those words.
+static int segHttpErro(const char *b) {
+  static const char *const W[] = { "http", "status", "code", "codigo", NULL };
+  for (int k = 0; W[k]; k++) {
+    const char *p = b;
+    size_t n = strlen(W[k]);
+    while ((p = strstr(p, W[k])) != NULL) {
+      const char *q = p + n;
+      while (*q == ' ' || *q == '=' || *q == ':' || *q == '/') q++;
+      if ((q[0] == '4' || q[0] == '5') && isdigit((unsigned char)q[1]) && isdigit((unsigned char)q[2]) &&
+          !isdigit((unsigned char)q[3]))
+        return 1;
+      p += n;
+    }
+  }
+  return 0;
+}
+int logrede_segnala_linha(const char *linha) {
+  char b[1024];
+  size_t i;
+  if (!linha || !linha[0]) return 0;
+  for (i = 0; i + 1 < sizeof b && linha[i]; i++) b[i] = (char)tolower((unsigned char)linha[i]);
+  b[i] = 0;
+  for (int k = 0; SEG_FORA[k]; k++) if (strstr(b, SEG_FORA[k])) return 0;
+  for (int k = 0; SEG_DENTRO[k]; k++) if (strstr(b, SEG_DENTRO[k])) return 1;
+  return segHttpErro(b);
+}
+
 #ifdef __EMSCRIPTEN__
 void logrede_configurar(int ligado, const char *arquivo) { (void)ligado; (void)arquivo; }
 const char *logrede_url(void) { return ""; }
+void logrede_segnala_aprire(void) {}
+const char *logrede_segnala_url(void) { return ""; }
 #else
 
 #include <arpa/inet.h>
@@ -170,9 +221,11 @@ static const char *const F_TOCAR[] = {
 static const char *const *const FILTROS[4] = { NULL, F_FONTE, F_ABRIR, F_TOCAR };
 static const char *const NOMES_ARQ[4] = { "nuvio-log.txt", "nuvio-source-picking.txt", "nuvio-wont-open.txt",
                                           "nuvio-error-while-playing.txt" };
+#define LR_MODO_SEGNALA 4   // Casa (2026-12-15): the "Report a problem" filter (logrede_segnala_linha)
 static int linhaDoFiltro(const char *l, int modo) {
   char b[1024];
   size_t i;
+  if (modo == LR_MODO_SEGNALA) return logrede_segnala_linha(l);
   if (modo <= 0 || modo > 3) return 1;
   for (i = 0; i + 1 < sizeof b && l[i]; i++) b[i] = (char)tolower((unsigned char)l[i]);
   b[i] = 0;
@@ -185,6 +238,10 @@ static pthread_t fio;
 static int vivo, ouvir = -1, acorda[2] = { -1, -1 }, porta;
 static char arqLog[600], url[96];
 static time_t proximaTentativa, ipQuando;
+// Casa (2026-12-15): "Report a problem": the server stays up until segnalaAte even with the setting off;
+// urlSeg is the report address, empty without a home-network IP (the panel then asks to connect the TV).
+static char urlSeg[96];
+static time_t segnalaAte;
 
 static int privado(in_addr_t a) {
   unsigned h = ntohl(a);
@@ -244,6 +301,8 @@ static void responderTexto(int c, int codigo, const char *tipo, const char *extr
   if (enviarTudo(c, cab, (size_t)k) == 0 && n) enviarTudo(c, corpo, n);
 }
 
+// Casa (2026-12-15): the page opens on "Everything" (f=0, its Download included): opening on "Source picking"
+// made users download the wrong log.
 static const char PAGINA[] =
 "<!doctype html><html lang=en><head><meta charset=utf-8>"
 "<meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -258,13 +317,13 @@ static const char PAGINA[] =
 "#log{padding:8px 12px 40px;white-space:pre-wrap;word-break:break-word}"
 ".l{padding:1px 0}.f{color:var(--fonte)}.d{color:var(--diag)}.n{color:var(--next)}.e{color:var(--erro)}.a{color:var(--abrir)}.h{color:#fff;font-weight:700;margin-top:10px;border-top:1px solid #333}.x{display:none}"
 "</style></head><body><header><b>Nuvio log</b>"
-"<button id=b1 class=on>Source picking</button><button id=b2>Won't open</button><button id=b3>Error while playing</button><button id=b0>Everything</button>"
+"<button id=b1>Source picking</button><button id=b2>Won't open</button><button id=b3>Error while playing</button><button id=b0 class=on>Everything</button>"
 "<input id=q placeholder='Search (e.g. REFUSED, track #, T7)'>"
 "<button id=ba class=on>Auto-scroll</button><button id=bc>Clear</button>"
-"<a class=b id=dl href='/fonte.txt?baixar=1'>Download</a><span id=st></span>"
+"<a class=b id=dl href='/log.txt?baixar=1'>Download</a><span id=st></span>"
 "</header>"
 "<div id=log></div><script>"
-"var de=-1,f=1,auto=1,q='',gen=0,L=document.getElementById('log'),S=document.getElementById('st');"
+"var de=-1,f=0,auto=1,q='',gen=0,L=document.getElementById('log'),S=document.getElementById('st');"
 "var ARQ=['/log.txt','/fonte.txt','/abrir.txt','/tocar.txt'],BT=[b0,b1,b2,b3];"
 "function cls(t){return /=====/.test(t)?'h':/REFUSED|FAILED|failed AFTER|NOT CHANGED/.test(t)?'e':/\\[abrir-diag\\]|\\[tocar-diag\\]/.test(t)?'a':/\\[fonte-diag\\]/.test(t)?'d':/next/i.test(t)?'n':/(falh|erro|error|fail|refused)/i.test(t)?'e':/\\[fonte/.test(t)?'f':''}"
 "function vis(d){return !q||d.textContent.toLowerCase().indexOf(q)>=0}"
@@ -342,6 +401,104 @@ static char *lerTrecho(const char *arq, long de, long max, int filtrar, long *fi
   return saida;
 }
 
+// Casa (2026-12-15): the "Report a problem" file. Header (app version, device, Android, date), then the
+// filtered lines (the last LR_SEG_LINHAS); with fewer than LR_SEG_POUCAS of them, also the last LR_SEG_CRUAS
+// clean lines without filter, in their own section, so a quiet log still says something. Every line went
+// through logrede_limpar inside lerTrecho.
+#ifndef NV_VERSAO
+#define NV_VERSAO "dev"
+#endif
+#ifndef NV_VERSAO_PRE
+#define NV_VERSAO_PRE ""
+#endif
+#define LR_SEG_LINHAS 400
+#define LR_SEG_POUCAS 30
+#define LR_SEG_CRUAS  80
+#define LR_SEG_CRU_LER (256 * 1024)
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+static void segProp(const char *nome, char *dst) {
+  dst[0] = 0;
+  if (__system_property_get(nome, dst) <= 0) dst[0] = 0;
+}
+#endif
+// Start of the last `max` lines of txt (lines end in '\n'); *quantas = how many there are from there.
+static const char *segUltimas(const char *txt, size_t n, int max, int *quantas) {
+  const char *p = txt + n;
+  int k = 0;
+  if (n && p[-1] == '\n') p--;
+  while (p > txt) {
+    if (p[-1] == '\n') { if (++k >= max) break; }
+    p--;
+  }
+  *quantas = n ? k + (p == txt ? 1 : 0) : 0;
+  if (*quantas > max) *quantas = max;
+  return p;
+}
+static void responderSegnala(int c, const char *arq) {
+  char cab[1024], quando[64];
+  long fim = 0;
+  int novo = 0, nf = 0, nc = 0, k;
+  size_t n = 0, nCru = 0, total;
+  char *filtrado = arq[0] ? lerTrecho(arq, -1, LR_FILTRO_LER, LR_MODO_SEGNALA, &fim, &novo, &n) : NULL;
+  char *cru = NULL, *corpo;
+  const char *ini = filtrado ? segUltimas(filtrado, n, LR_SEG_LINHAS, &nf) : "", *iniCru = "";
+  size_t nIni = filtrado ? n - (size_t)(ini - filtrado) : 0, nIniCru = 0;
+  time_t agora = time(NULL);
+  struct tm tm;
+  static const char extra[] = "Content-Disposition: attachment; filename=\"nuviofy-report.txt\"\r\n";
+  localtime_r(&agora, &tm);
+  strftime(quando, sizeof quando, "%Y-%m-%d %H:%M:%S %z", &tm);
+  if (nf < LR_SEG_POUCAS && arq[0] && (cru = lerTrecho(arq, -1, LR_SEG_CRU_LER, 0, &fim, &novo, &nCru)) != NULL) {
+    iniCru = segUltimas(cru, nCru, LR_SEG_CRUAS, &nc);
+    nIniCru = nCru - (size_t)(iniCru - cru);
+  }
+  {
+#ifdef __ANDROID__
+    char marca[100], modelo[100], rel[100], sdk[100];
+    segProp("ro.product.manufacturer", marca); segProp("ro.product.model", modelo);
+    segProp("ro.build.version.release", rel); segProp("ro.build.version.sdk", sdk);
+    k = snprintf(cab, sizeof cab,
+                 "Nuviofy problem report\nApp version: %s%s\nDevice: %s %s\nAndroid: %s (SDK %s)\nGenerated: %s\n"
+                 "Log lines: errors, warnings and network/source/sync/player lines, cleaned (no keys, URLs cut at the host)\n\n"
+                 "===== Filtered log (%d lines, most recent last) =====\n",
+                 NV_VERSAO, NV_VERSAO_PRE, marca[0] ? marca : "?", modelo[0] ? modelo : "?",
+                 rel[0] ? rel : "?", sdk[0] ? sdk : "?", quando, nf);
+#else
+    k = snprintf(cab, sizeof cab,
+                 "Nuviofy problem report\nApp version: %s%s\nDevice: (not Android)\nGenerated: %s\n"
+                 "Log lines: errors, warnings and network/source/sync/player lines, cleaned (no keys, URLs cut at the host)\n\n"
+                 "===== Filtered log (%d lines, most recent last) =====\n",
+                 NV_VERSAO, NV_VERSAO_PRE, quando, nf);
+#endif
+    if (k < 0) k = 0;
+    if ((size_t)k >= sizeof cab) k = (int)sizeof cab - 1;
+  }
+  {
+    char sec[128];
+    int ks = nc ? snprintf(sec, sizeof sec, "\n===== Last %d log lines, unfiltered =====\n", nc) : 0;
+    if (ks < 0) ks = 0;
+    total = (size_t)k + nIni + (size_t)ks + nIniCru + (nf ? 0 : 20);
+    corpo = malloc(total + 1);
+    if (!corpo) {
+      static const char sem[] = "Nuviofy problem report: out of memory, try again.\n";
+      responderTexto(c, 200, "text/plain; charset=utf-8", extra, sem, sizeof sem - 1);
+      free(filtrado); free(cru);
+      return;
+    }
+    n = 0;
+    memcpy(corpo + n, cab, (size_t)k); n += (size_t)k;
+    if (nIni) { memcpy(corpo + n, ini, nIni); n += nIni; }
+    else if (!nf) { memcpy(corpo + n, "(no matching lines)\n", 20); n += 20; }
+    if (ks) { memcpy(corpo + n, sec, (size_t)ks); n += (size_t)ks; }
+    if (nIniCru) { memcpy(corpo + n, iniCru, nIniCru); n += nIniCru; }
+  }
+  printf("[logrede] report downloaded (%d filtered lines, %d unfiltered)\n", nf, nc);
+  fflush(stdout);
+  responderTexto(c, 200, "text/plain; charset=utf-8", extra, corpo, n);
+  free(corpo); free(filtrado); free(cru);
+}
+
 static void atender(int c) {
   char cab[LR_CAB_MAX + 1], metodo[8], caminho[256], arq[600];
   size_t k = 0;
@@ -381,6 +538,11 @@ static void atender(int c) {
   pthread_mutex_unlock(&trava);
   if (!strcmp(caminho, "/") || !strcmp(caminho, "/log") || !strcmp(caminho, "/log/")) {
     responderTexto(c, 200, "text/html; charset=utf-8", NULL, PAGINA, sizeof PAGINA - 1);
+    return;
+  }
+  // Casa (2026-12-15): "Report a problem" (logrede_segnala_aprire).
+  if (!strncmp(caminho, "/segnala.txt", 12) && (!caminho[12] || caminho[12] == '?')) {
+    responderSegnala(c, arq);
     return;
   }
   if (!strncmp(caminho, "/log.txt", 8) || !strncmp(caminho, "/fonte.txt", 10) ||
@@ -460,8 +622,13 @@ static void *servir(void *u) {
 
 static void atualizarUrl(void) {
   char ip[64];
-  if (ipLan(ip, sizeof ip)) snprintf(url, sizeof url, "http://%s:%d/log", ip, porta);
-  else snprintf(url, sizeof url, "http://<TV IP>:%d/log", porta);
+  if (ipLan(ip, sizeof ip)) {
+    snprintf(url, sizeof url, "http://%s:%d/log", ip, porta);
+    snprintf(urlSeg, sizeof urlSeg, "http://%s:%d/segnala.txt", ip, porta);   // Casa (2026-12-15)
+  } else {
+    snprintf(url, sizeof url, "http://<TV IP>:%d/log", porta);
+    urlSeg[0] = 0;   // Casa (2026-12-15): no address a phone can open: the panel says to connect the TV
+  }
   ipQuando = time(NULL);
 }
 
@@ -503,7 +670,7 @@ static void descer(void) {
   pthread_join(fio, NULL);
   close(ouvir); ouvir = -1;
   close(acorda[0]); close(acorda[1]); acorda[0] = acorda[1] = -1;
-  vivo = 0; url[0] = 0;
+  vivo = 0; url[0] = 0; urlSeg[0] = 0;
   puts("[logrede] log page stopped");
   fflush(stdout);
 }
@@ -513,8 +680,11 @@ void logrede_configurar(int ligado, const char *arquivo) {
   pthread_mutex_lock(&trava);
   snprintf(arqLog, sizeof arqLog, "%s", arquivo ? arquivo : "");
   pthread_mutex_unlock(&trava);
-  if (!ligado) { descer(); return; }
   agora = time(NULL);
+  // Casa (2026-12-15): an open "Report a problem" keeps the server up for its 15 minutes.
+  if (segnalaAte && agora < segnalaAte) ligado = 1;
+  else segnalaAte = 0;
+  if (!ligado) { descer(); return; }
   if (!vivo) {
     if (agora < proximaTentativa) return;
     if (!subir()) proximaTentativa = agora + 10;
@@ -524,5 +694,21 @@ void logrede_configurar(int ligado, const char *arquivo) {
 }
 
 const char *logrede_url(void) { return vivo ? url : ""; }
+
+// Casa (2026-12-15): called from Settings on the drawing thread, like logrede_configurar. Bringing the server
+// up is bind + listen + a thread (no network wait); if it fails, logrede_configurar retries every 10 s.
+void logrede_segnala_aprire(void) {
+  time_t agora = time(NULL);
+  segnalaAte = agora + 15 * 60;
+  if (!vivo) {
+    int temArq;
+    pthread_mutex_lock(&trava);
+    temArq = arqLog[0] != 0;
+    pthread_mutex_unlock(&trava);
+    if (temArq && !subir()) proximaTentativa = agora + 10;
+    else if (!temArq) proximaTentativa = 0;
+  } else atualizarUrl();
+}
+const char *logrede_segnala_url(void) { return vivo ? urlSeg : ""; }
 
 #endif

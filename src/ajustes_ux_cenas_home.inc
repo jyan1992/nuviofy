@@ -640,6 +640,20 @@ static void ajcHCwRetido(int op) {
   }
   ajcChaveCanto(k);
 }
+// Casa (2026-12-14): the "Resume now" switch. The window top right (Nuviofy's mini window) and the row of four cards stay
+// at the same size; only the window fades with the switch, so nothing moves or changes size.
+static void ajcHRetomar(int op) {
+  float k = ajcLig(op);
+  int i;
+  ajc_vidro(200, 24, 240, 54, 27, 0.25f + 0.75f * k);
+  ajcHBloco(212, 34, 44, 34, 6, k);
+  ajc_barra(266, 42, 90, 0.8f * k);
+  ajc_barra(266, 54, 56, 0.4f * k);
+  ajc_icone("aj_clapperboard", 412, 51, 18, 0.8f * k);
+  ajc_barra(40, 144, 90, 0.5f);
+  for (i = 0; i < 4; i++) ajcHCw(40 + i * 140, 160, 128, 84, i + 2, 0.2f + 0.2f * i, 1);
+  ajcChaveCanto(k);
+}
 // Proximo do episodio mais alto: a seta nasce do mais alto, nao do mais recente.
 static void ajcHCwFurthest(int op) {
   int on = ajcLig(op) > 0.5f, i, alvo = on ? 5 : 2;
@@ -875,6 +889,7 @@ static int ajcNovaHome(int sec, int op) {
     case AJ_CW_ORDEM: ajcHCwOrdem(); return 1;
     case AJ_CW_NAO_EXIBIDOS: ajcHCwNaoExibidos(op); return 1;
     case AJ_CW_RETIDO_TAMBEM: ajcHCwRetido(op); return 1;
+    case AJ_RETOMAR_AGORA: ajcHRetomar(op); return 1;   // Casa (2026-12-14)
     case AJ_CW_FURTHEST: ajcHCwFurthest(op); return 1;
     case AJ_PS_CONTINUAR: ajcHPsContinuar(op); return 1;
     case AJ_VIDRO: ajcHVidro(op); return 1;

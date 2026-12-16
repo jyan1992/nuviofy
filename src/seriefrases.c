@@ -414,6 +414,20 @@ static int extrairFalas(const char *wikitexto, SfFrase *saida, int max) {
 
 // --- CACHE -------------------------------------------------------------------
 
+// Casa (2026-12-15): Wikidata labels (filming places, awards, network, source work) are asked in the app's
+// metadata language with English as fallback. They used to be asked in Portuguese only and shown as they came,
+// because i18n() cannot translate proper names: an Italian TV read "Tóquio" and "Óscar de melhor fotografia".
+static void idiomaRotulos(char *dst, unsigned tam) {
+  const char *t = ajustes_tmdb_idioma();
+  unsigned j = 0;
+  while (t && t[j] && t[j] != '-' && j + 1 < tam && j < 3) {
+    char c = t[j];
+    dst[j++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+  }
+  dst[j] = 0;
+  if (!dst[0]) snprintf(dst, tam, "en");
+}
+
 static void nomeArquivo(char *dst, unsigned tam, const char *imdb) {
   char limpo[24];
   unsigned k = 0, j = 0;
@@ -423,7 +437,9 @@ static void nomeArquivo(char *dst, unsigned tam, const char *imdb) {
       limpo[j++] = c;
   }
   limpo[j] = 0;
-  snprintf(dst, tam, "frases-%s.txt", limpo);
+  // Casa (2026-12-15): the language is part of the name, since the cached facts are already in that language.
+  { char lg[8]; idiomaRotulos(lg, sizeof lg);
+    snprintf(dst, tam, "frases-%s-%s.txt", limpo, lg); }
 }
 
 // One line per record, with the type in front. Fields are separated by TAB, and so TAB and line break
@@ -533,10 +549,14 @@ static const char *CONSULTA =
   "OPTIONAL{?f p:P2130/psv:P2130 [wikibase:quantityAmount ?orc;wikibase:quantityUnit ?orcU]}"
   "OPTIONAL{?f p:P2142/psv:P2142 [wikibase:quantityAmount ?bil;wikibase:quantityUnit ?bilU]}"
   "OPTIONAL{?f wdt:P1113 ?nEp}OPTIONAL{?f wdt:P2047 ?dur}"
-  "OPTIONAL{?f wdt:P915 ?lo. ?lo rdfs:label ?locL FILTER(lang(?locL)=\"pt\")}"
-  "OPTIONAL{?f wdt:P166 ?pre. ?pre rdfs:label ?preL FILTER(lang(?preL)=\"pt\")}"
-  "OPTIONAL{?f wdt:P449 ?emi. ?emi rdfs:label ?emiL FILTER(lang(?emiL)=\"pt\")}"
-  "OPTIONAL{?f wdt:P144 ?bas. ?bas rdfs:label ?basL FILTER(lang(?basL)=\"pt\")}}";
+  "OPTIONAL{?f wdt:P915 ?lo. OPTIONAL{?lo rdfs:label ?lo1 FILTER(lang(?lo1)=\"%s\")}"
+  "OPTIONAL{?lo rdfs:label ?lo2 FILTER(lang(?lo2)=\"en\")} BIND(COALESCE(?lo1,?lo2) AS ?locL)}"
+  "OPTIONAL{?f wdt:P166 ?pre. OPTIONAL{?pre rdfs:label ?pre1 FILTER(lang(?pre1)=\"%s\")}"
+  "OPTIONAL{?pre rdfs:label ?pre2 FILTER(lang(?pre2)=\"en\")} BIND(COALESCE(?pre1,?pre2) AS ?preL)}"
+  "OPTIONAL{?f wdt:P449 ?emi. OPTIONAL{?emi rdfs:label ?emi1 FILTER(lang(?emi1)=\"%s\")}"
+  "OPTIONAL{?emi rdfs:label ?emi2 FILTER(lang(?emi2)=\"en\")} BIND(COALESCE(?emi1,?emi2) AS ?emiL)}"
+  "OPTIONAL{?f wdt:P144 ?bas. OPTIONAL{?bas rdfs:label ?bas1 FILTER(lang(?bas1)=\"%s\")}"
+  "OPTIONAL{?bas rdfs:label ?bas2 FILTER(lang(?bas2)=\"en\")} BIND(COALESCE(?bas1,?bas2) AS ?basL)}}";
 
 // The User-Agent is not courtesy: Wikimedia refuses a client without identification, and
 // a 403 here would show up as "the title has nothing". It stays IN ENGLISH on purpose: it is a
@@ -611,7 +631,7 @@ static void tituloDaUrl(const char *url, char *dst, size_t tam) {
 }
 
 static void *buscar(void *arg) {
-  char imdb[24], consulta[2200], cod[6000], url[6400];
+  char imdb[24], consulta[3000], cod[9000], url[9400], lg[8];
   char *corpo;
   char wqE[300] = "", wqP[300] = "";
   int respondeu = 0;
@@ -639,7 +659,8 @@ static void *buscar(void *arg) {
     } }
 
   // 2. WIKIDATA: facts + the Wikiquote address, in a single request.
-  snprintf(consulta, sizeof consulta, CONSULTA, imdb);
+  idiomaRotulos(lg, sizeof lg);
+  snprintf(consulta, sizeof consulta, CONSULTA, imdb, lg, lg, lg, lg);
   urlenc(cod, sizeof cod, consulta);
   snprintf(url, sizeof url, "https://query.wikidata.org/sparql?query=%s", cod);
   corpo = deveParar() ? NULL : rede_baixar_com(url, 20, CAB);
@@ -648,9 +669,9 @@ static void *buscar(void *arg) {
     char v[300], u[120];
     pthread_mutex_lock(&trava);
     if (!strcmp(imdb, imdbPedido)) {
-      // The LABELS come in Portuguese (the key) and are not translated: the fact goes
-      // into the 30-day cache, and a label already in Russian would stay in Russian after
-      // the person changed the language. Translation is done by the drawing, on every frame.
+      // The fact NAMES ("Filmado em") stay in Portuguese, as i18n keys translated by the drawing. The VALUES
+      // come from Wikidata already in the metadata language (Casa 2026-12-15), and the cache file carries that
+      // language in its name, so switching language asks again instead of showing the old one.
       nFatos = 0;
       if (sparqlCampo(corpo, "o", v, sizeof v) &&
           sparqlCampo(corpo, "ou", u, sizeof u) && moeda(u)) {
@@ -676,8 +697,8 @@ static void *buscar(void *arg) {
         addFato("Ao todo", d);
       }
       // THE AWARDS ARE LISTED, NEVER COUNTED. MEASURED: the query only sees
-      // the award that has a Portuguese name in Wikidata, so "3" for the Dark Knight
-      // awards would mean "3 awards with a pt label", and writing "won 3
+      // the award that has a name in the chosen language or in English in Wikidata, so "3" for the Dark Knight
+      // awards would mean "3 awards with a label in that language", and writing "won 3
       // awards" would be false. The list does not promise completeness; a number
       // would.
       if (sparqlCampo(corpo, "pr", v, sizeof v)) {

@@ -7,6 +7,7 @@
 #include "extras.h"
 #include "notasfontes.h"
 #include "gfx.h"
+#include <SDL2/SDL.h>   // Casa (2026-12-15): item 25, the sheet takes SDL events and ticks
 
 // --- title line ---------------------------------------------------------------
 typedef struct {
@@ -57,6 +58,22 @@ float notasui_fontes_altura(const NotasSecao *s);
 // Returns the height used.
 float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
                               const float *foco);
+
+// Casa (2026-12-15): item 25, the RATINGS SHEET. OK on the average card opens it over the page, on the
+// right: one row per source (logo, name, critics/audience and votes, 0..100 bar with the average tick,
+// score in the site's format in a square coloured by nf_cor_nota). UP/DOWN move row by row and the list
+// scrolls on a spring; Back closes; OK/LEFT/RIGHT are eaten. The title page owns the timing: it opens it,
+// hands over every event while notasui_folha_aberta(), and calls notasui_folha_desenhar on top of
+// everything on every frame (it returns at once when nothing is on screen, and keeps drawing while the
+// sheet slides out after Back).
+void notasui_folha_abrir(const NotasSecao *s);
+int  notasui_folha_aberta(void);
+// `ja` = 1 hides it at once with no slide (the page is closing); 0 slides it out.
+void notasui_folha_fechar(int ja);
+void notasui_folha_evento(const SDL_Event *e);
+void notasui_folha_desenhar(Uint32 agora);
+// TEST: the row in focus; -1 with the sheet closed.
+int  notasui_folha_teste_foco(void);
 
 // "Notas por episodio" card of the "Numeros da temporada" block (series): seasons
 // x episodes inside `card`; (selT, selI) is the episode in focus in the block

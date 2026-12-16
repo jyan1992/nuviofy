@@ -466,10 +466,12 @@ static void ajDesenharFolha(void) {
 }
 
 // --- MODAIS ----------------------------------------------------------------------
-// Atras do modal a tela RECUA: as ilhas a 16% e um veu preto de 40% (42% no
-// solido) por cima de tudo. O modal e uma ilha centrada com o miolo a 86%.
+// Behind a window the page recedes: islands at 16% and a black veil (85% since
+// 2026-12-16) over everything. The window is a centred island.
 static void ajVeuModal(void) {
-  gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0, 0, 0, ajVid() ? 0.40f : 0.42f);
+  // Casa (2026-12-16): darker (0.85, for every window), so the page text behind a window no longer competes with it
+  // (owner, on the TV: the settings header was still readable above the Report window).
+  gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0, 0, 0, 0.85f);
 }
 // Botao pilula 60 (21/600): o focado cheio no acento, o outro neutro 8%.
 static float ajBotao(const char *rot, const char *icone, float x, float y, int foco, float a) {
@@ -526,29 +528,31 @@ static void ajPontRisco(int sim, int b) { (void)b; if (riscoFolha) riscoFolhaFoc
 static void ajConfirmacao(const char *kick, int alerta, const char *pergunta, const char *texto,
                           const char *de, const char *para, const char *sim, const char *nao, int focoSim,
                           PonteiroFn focar) {
-  GfxRect m = { 560, 300, 800, 0 };
-  float x = m.x + 44, y, hTxt;
-  hTxt = txt_bloco(TXT_AJ_TEXTO, texto, 0, 0, 0, 0, -4000, m.w - 88, 30, 0, 6);
-  m.h = 44 + 22 + 8 + 44 + 14 + hTxt + (de ? 22 + 24 : 0) + 34 + 60 + 44;
-  m.y = m.h < 480 ? 300 : (NV_VTELA_H - m.h) * 0.5f;
-  if (ajustes_tamanho_ajustes() != 1.0f || ajTelaCheia()) { ajCentraModal(&m); x = m.x + 44; }
-  ajIlha(m, 36, 1, 1);
-  y = m.y + 44;
-  if (alerta) { gfx_icone((GfxRect){ x, y - 2, 22, 22 }, "aj_triangle-alert", 0.961f, 0.784f, 0.298f, 1); ajKicker(kick, x + 34, y, 1); }
-  else ajKicker(kick, x, y, 1);
-  y += 22 + 8;
-  { TxtLinha t = ajTxtC(TXT_ILHA_PERGUNTA, pergunta, m.w - 88); txt_desenhar(t, x, y); y += 44; }
-  y += 14;
-  y += ajBloco(TXT_AJ_TEXTO, texto, x, y, m.w - 88, 30, 0.62f, 6);
+  // Casa (2026-12-16): couch sizes (owner: "why do you keep making the text so small?"): 1040 wide, kicker
+  // 19 px, running text 28 px, "from > to" 26/24 px. Same order and the same fixed measures as before.
+  GfxRect m = { 440, 260, 1040, 0 };
+  float x = m.x + 52, y, hTxt;
+  hTxt = txt_bloco(TXT_V2_28, texto, 0, 0, 0, 0, -4000, m.w - 104, 40, 0, 6);
+  m.h = 48 + 26 + 10 + 48 + 16 + hTxt + (de ? 26 + 30 : 0) + 38 + 60 + 48;
+  m.y = (NV_VTELA_H - m.h) * 0.5f;
+  if (ajustes_tamanho_ajustes() != 1.0f || ajTelaCheia()) { ajCentraModal(&m); x = m.x + 52; }
+  apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass picker behind showed through the question on the TV
+  y = m.y + 48;
+  if (alerta) { gfx_icone((GfxRect){ x, y - 2, 26, 26 }, "aj_triangle-alert", 0.961f, 0.784f, 0.298f, 1); ajCaps(TXT_V2_KICK, kick, 2.5f, x + 38, y, 0.7f); }
+  else ajCaps(TXT_V2_KICK, kick, 2.5f, x, y, 0.7f);
+  y += 26 + 10;
+  { TxtLinha t = ajTxtC(TXT_ILHA_PERGUNTA, pergunta, m.w - 104); txt_desenhar(t, x, y); y += 48; }
+  y += 16;
+  y += ajBloco(TXT_V2_28, texto, x, y, m.w - 104, 40, 0.75f, 6);
   if (de) {
-    TxtLinha a = ajTxt(TXT_AJ_SUB, de), b = ajTxt(TXT_AJ_SEG, para);
-    y += 22;
-    txt_desenhar_alpha(a, x, y, 0.55f);
-    ajIcone("aj_chevron-right", x + a.w + 16, y + (a.h - 20) * 0.5f, 20, 1);
-    txt_desenhar(b, x + a.w + 16 + 20 + 16, y);
-    y += 24;
+    TxtLinha a = ajTxt(TXT_V2_26, de), b = ajTxt(TXT_V2_SEG, para);
+    y += 26;
+    txt_desenhar_alpha(a, x, y, 0.65f);
+    ajIcone("aj_chevron-right", x + a.w + 16, y + (a.h - 22) * 0.5f, 22, 1);
+    txt_desenhar(b, x + a.w + 16 + 22 + 16, y);
+    y += 30;
   }
-  y += 34;
+  y += 38;
   { float bx = x;
     float ws = ajBotao(sim, NULL, bx, y, focoSim, 1), wn;
     ponteiro_alvo(bx, y, ws, 60, focar, NULL, 1, 0);
@@ -793,73 +797,78 @@ static void desenhaRiscoFolha(void) {
 #ifdef AJUSTES_TESTE
 static int ajVinculoTeste;
 #endif
+// Casa (2026-12-16): couch sizes, as in the Support and Report windows (owner: "why do you keep making the
+// text so small?"). Wider window, 440 px QR, instructions at 28 px instead of 22, large hints; fixed measures.
 static void desenhaVinculo(const char *servico, const char *codigo,
                            const char *endereco, const char *falha, int esperando) {
-  GfxRect m = { 410, 230, 1100, 620 };
-  if (ajRetrato()) m.h = 1040.0f;
-  float x, y;
+  const float Q = 440.0f, PAD = 64.0f;
+  GfxRect m = { 300, 190, 1320, 700 };
+  if (ajRetrato()) m.h = 1180.0f;
+  float x, y, wTxt;
   char t[96];
   ajCentraModal(&m);
-  ajIlha(m, 36, 1, 1);
-  x = m.x + 56 + 356 + 56; y = m.y + 50;
-  if (ajRetrato()) { x = m.x + 56; y += 396.0f; }
-  ajKicker("Fontes e addons", x, y, 1);
-  y += 22 + 4;
+  ajIlha(m, 40, 1, 1);
+  x = m.x + PAD + Q + PAD; y = m.y + 60;
+  if (ajRetrato()) { x = m.x + PAD; y += Q + 40.0f; }
+  wTxt = m.x + m.w - PAD - x;
+  // Casa (2026-12-16): these sign-ins live under Tu > Trakt, Simkl e listas now; the old kicker named the wrong page
+  ajCaps(TXT_V2_KICK, "Trakt, Simkl e listas", 2.5f, x, y, 0.6f);
+  y += 30;
   snprintf(t, sizeof t, i18n("Conectar %s"), servico);
-  { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, t, m.x + m.w - 56 - x); txt_desenhar(l, x, y); y += 48; }
+  { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, t, wTxt); txt_desenhar(l, x, y); y += 60; }
   if (falha && falha[0]) {
-    TxtLinha l = txt_linha_corta(TXT_AJ_NOME, falha, 236, 108, 108, 255, m.x + m.w - 56 - x);
+    TxtLinha l = txt_linha_corta(TXT_V2_28, falha, 236, 108, 108, 255, wTxt);
     txt_desenhar(l, x, y + 30);
     { AjDica d[2] = { { "OK", "Tentar de novo" }, { "Voltar", "Fechar" } };
-      ajDicasLinha(d, 2, x, m.y + m.h - 50 - 30, 1); }
+      ajDicasLinhaG(d, 2, x, m.y + m.h - 48 - 40, 1, 0); }
     return;
   }
   if (!codigo || !codigo[0]) {
-    TxtLinha l = ajTxt(TXT_AJ_SUB, "Preparando o código…");
-    txt_desenhar_alpha(l, x, y + 30, 0.6f);
+    TxtLinha l = ajTxt(TXT_V2_28, "Preparando o código…");
+    txt_desenhar_alpha(l, x, y + 30, 0.65f);
     return;
   }
   qrVinTex(endereco);
-  { GfxRect tile = { m.x + 56, m.y + (m.h - 356) * 0.5f, 356, 356 };
-    if (ajRetrato()) { tile.x = m.x + (m.w - 356.0f) * 0.5f; tile.y = m.y + 40.0f; }
-    gfx_cor(tile, 28.0f / 356, 1, 1, 1, 1);
+  { GfxRect tile = { m.x + PAD, m.y + (m.h - Q) * 0.5f, Q, Q };
+    if (ajRetrato()) { tile.x = m.x + (m.w - Q) * 0.5f; tile.y = m.y + 48.0f; }
+    gfx_cor(tile, 30.0f / Q, 1, 1, 1, 1);
     if (texQrVin) {
       gfx_tex_aspect_atual = 0.0f;
-      gfx_rect((GfxRect){ tile.x + 14, tile.y + 14, 328, 328 }, texQrVin, GFX_SNAP, 0, 0, 0, 0, 0, 0, 0, 1);
+      gfx_rect((GfxRect){ tile.x + 18, tile.y + 18, Q - 36, Q - 36 }, texQrVin, GFX_SNAP, 0, 0, 0, 0, 0, 0, 0, 1);
     } }
-  y += 30;
-  { TxtLinha l = ajTxt(TXT_AJ_TEXTO, "Aponte a câmera do celular, ou abra:"); txt_desenhar_alpha(l, x, y, 0.6f); y += l.h + 6; }
+  y += 16;
+  { TxtLinha l = ajTxtC(TXT_V2_28, "Aponte a câmera do celular, ou abra:", wTxt); txt_desenhar_alpha(l, x, y, 0.7f); y += l.h + 8; }
   { char e[200]; const char *p = endereco ? strstr(endereco, "://") : NULL;
     snprintf(e, sizeof e, "%s", p ? p + 3 : endereco ? endereco : "-");
     // Casa (2026-12-14): the QR carries the whole address (Simkl's has the code already filled in), the text only
     // the page to type: the query made the line too long and it was drawn cut ("simkl.com/pin?user_code=2...").
     { char *q = strchr(e, '?'); if (q) *q = 0; }
-    { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, e, m.x + m.w - 56 - x); txt_desenhar(l, x, y); y += l.h + 26; } }
-  { TxtLinha l = ajTxt(TXT_AJ_TEXTO, "e informe o código:"); txt_desenhar_alpha(l, x, y, 0.6f); y += l.h + 4; }
+    { TxtLinha l = ajTxtC(TXT_ILHA_TITULO, e, wTxt); txt_desenhar(l, x, y); y += l.h + 28; } }
+  { TxtLinha l = ajTxtC(TXT_V2_28, "e informe o código:", wTxt); txt_desenhar_alpha(l, x, y, 0.7f); y += l.h + 6; }
   txt_tracking(TXT_AJ_NUM64, codigo, 243, 242, 239, x, y, 1.0f, 14.0f);
-  { float by = m.y + m.h - 50 - 30;
+  { float by = m.y + m.h - 48 - 40;
     AjDica d[1] = { { "Voltar", "Fechar" } };
-    float dw = ajDicasLargura(d, 1);
+    float dw = ajDicasLinhaG(d, 1, 0, 0, 1, 1);
     if (esperando) {
       float ar, ag, ab, p = ajustes_animacoes_reduzidas() ? 1.0f
                           : 0.55f + 0.45f * sinf((float)SDL_GetTicks() * (2.0f * 3.14159265f / 1200.0f));
-      TxtLinha l = ajTxt(TXT_AJ_ESTADO, "Aguardando a autorização…");
+      TxtLinha l = ajTxt(TXT_V2_24, "Aguardando a autorização…");
       ajustes_acento(&ar, &ag, &ab);
-      gfx_cor((GfxRect){ x - 6, by + 15 - 11, 22, 22 }, 0.5f, ar, ag, ab, 0.22f * p);
-      gfx_cor((GfxRect){ x, by + 10, 10, 10 }, 0.5f, ar, ag, ab, p);
-      txt_desenhar_alpha(l, x + 20, by + (30 - l.h) * 0.5f, 0.62f);
+      gfx_cor((GfxRect){ x - 7, by + 20 - 13, 26, 26 }, 0.5f, ar, ag, ab, 0.22f * p);
+      gfx_cor((GfxRect){ x, by + 14, 12, 12 }, 0.5f, ar, ag, ab, p);
+      txt_desenhar_alpha(l, x + 24, by + (40 - l.h) * 0.5f, 0.7f);
       if (!strcmp(servico, "Simkl") || !strcmp(servico, "Floppy")) {
         int rest = !strcmp(servico, "Simkl") ? simklauth_restante_s() : floppy_restante_s();
         if (rest >= 0) {
           char c[64];
           TxtLinha lc;
           snprintf(c, sizeof c, i18n("Expira em %d:%02d"), rest / 60, rest % 60);
-          lc = ajTxt(TXT_AJ_ESTADO, c);
-          txt_desenhar_alpha(lc, x + 20 + l.w + 28, by + (30 - lc.h) * 0.5f, rest < 60 ? 0.95f : 0.45f);
+          lc = ajTxt(TXT_V2_24, c);
+          txt_desenhar_alpha(lc, x + 24 + l.w + 28, by + (40 - lc.h) * 0.5f, rest < 60 ? 0.95f : 0.5f);
         }
       }
     }
-    ajDicasLinha(d, 1, m.x + m.w - 56 - dw, by, 1); }
+    ajDicasLinhaG(d, 1, m.x + m.w - PAD - dw, by, 1, 0); }
 }
 static int ajVinculoAtivo(void) {
   TraEstado ta = traktauth_estado();
@@ -911,7 +920,11 @@ static void ajPontEdValor(int i, int b) {
   (void)b;
   if (!ajPontEdVale() || i < 0 || i >= nValores(uxOp) || (!uxRodape && uxPendente == i)) return;
   if (uxOp == AJ_TEX_MB && texAcima(i)) return;
-  if (uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo())) return;
+  // Casa (2026-12-14): touching a library source whose account is not linked explains why it cannot be chosen.
+  if (uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo())) {
+    uxNotificar("Vincule a conta antes de escolher esta fonte.");
+    return;
+  }
   uxRodape = 0; uxPendente = i;
 }
 static void ajIptvToqueEscolher(int i,int b) {
@@ -955,15 +968,21 @@ static void aj2RodapeEditor(GfxRect m, float colW, const AjDica *d, int n) {
 }
 // A ordem real da Home ao lado do limite (gr-wrap: padding 20 24, linhas de
 // 44, nome 22, posicao 17, cartazes 24 x 36).
+// Casa (2026-12-16): bottom edge of the editor window; the list used to run past it (13 rows seen past the panel on the TV).
+static float aj2OrdemFundo = 1e9f;
 static float aj2OrdemHome(float x, float y, float w) {
   int ordem[40], n = 0, i, salvo = uxOriginal;
-  int pend = valor[AJ_FIL_LIMITE], lim, corte;
+  int pend = valor[AJ_FIL_LIMITE], lim, corte, cabe;
   float h;
   for (i = 0; i < fil_n() && n < 40; i++) if (fil_estado(i) != FIL_FORA) ordem[n++] = i;
   lim = pend > salvo ? pend : salvo;
   if (lim > n) lim = n;
   if (lim > 13) lim = 13;
   corte = pend < salvo ? pend : salvo;
+  // Casa (2026-12-16): only as many rows as fit above the window's bottom edge.
+  cabe = (int)((aj2OrdemFundo - (y + 21.8f + 14.0f) - 20 * 2 - (corte < lim ? 40 : 0)) / 44.0f);
+  if (cabe < 1) cabe = 1;
+  if (lim > cabe) lim = cabe;
   h = 20 * 2 + lim * 44 + (corte < lim ? 40 : 0);
   ajCaps(TXT_V2_KICK, "Ordem da Home", 2.52f, x, y + (21.8f - 19.0f * 1.21f) * 0.5f, 0.45f);
   y += 21.8f + 14.0f;
@@ -987,7 +1006,7 @@ static float aj2OrdemHome(float x, float y, float w) {
     l = ajTxt(TXT_V2_18, num);
     txt_desenhar_alpha(l, rx + 26 - l.w, y + (44 - l.h) * 0.5f, 0.35f);
     ajIcone(fil_origem_icone(fil_linha_origem(f)), rx + 26 + 14, y + 11, 22, 0.45f);
-    l = ajTxtC(TXT_V2_24, fil_titulo(f)[0] ? fil_titulo(f) : fil_chave(f), rw - 26 - 14 - 22 - 14 - 3 * 24 - 2 * 6 - 14);
+    l = ajTxtC(TXT_V2_24, fil_titulo(f)[0] ? fil_titulo(f) : fil_chave(f), rw - 26 - 14 - 22 - 14 - 3 * 24 - 2 * 14 - 16);   // Casa (2026-12-16): icon gap is 14, long names touched the icons
     txt_desenhar_alpha(l, rx + 26 + 14 + 22 + 14, y + (44 - l.h) * 0.5f, sai ? 0.35f : (novo || i >= salvo) ? 1.0f : 0.62f);
     for (k = 0; k < 3; k++)
       ajIcone("aj_image", rx + rw - 3 * 24 - 2 * 14 + k * 38, y + 10, 24, sai ? 0.4f : 1.0f);
@@ -1060,15 +1079,29 @@ static void aj2EditorNumero(GfxRect m) {
     if (fp >= 0) gfx_cor((GfxRect){ tx + tw * fp - 1.5f, ty - 11, 3, 32 }, 0.5f, 0.953f, 0.949f, 0.937f, 0.6f);
     { char t[64]; TxtLinha l;
       float lc = ty + 10 + 14 + 13.5f;
-      snprintf(t, sizeof t, "%d", o->min); l = ajTxt(TXT_V2_24, t); txt_desenhar_alpha(l, tx, lc - l.h * 0.5f, 0.5f);
+      float wMin, wMax;
+      snprintf(t, sizeof t, "%d", o->min); l = ajTxt(TXT_V2_24, t); wMin = l.w;
       if (uxOp == AJ_FIL_LIMITE && fil_limite_ilimitado(o->max)) snprintf(t, sizeof t, "%s", i18n("Ilimitado"));
       else snprintf(t, sizeof t, "%d", o->max);
-      l = ajTxt(TXT_V2_24, t); txt_desenhar_alpha(l, tx + tw - l.w, lc - l.h * 0.5f, 0.5f);
+      { TxtLinha lm = ajTxt(TXT_V2_24, t); wMax = lm.w; }
       if (fp >= 0) {
-        char pv[64];
+        char pv[64]; float px;
         uxValorTexto(uxOp, ajPadraoVisual(uxOp), pv, sizeof pv);
         snprintf(t, sizeof t, i18n("padrão %s"), pv); l = ajTxt(TXT_V2_24, t);
-        txt_desenhar_alpha(l, tx + tw * fp - l.w * 0.5f, lc - l.h * 0.5f, 0.5f);
+        // Casa (2026-12-16): the default label ran into the min label ("3padrão 7" on the TV); when it
+        // would touch an end label, that end label is left out and the default label stays inside the track.
+        px = tx + tw * fp - l.w * 0.5f;
+        if (px < tx) px = tx;
+        if (px + l.w > tx + tw) px = tx + tw - l.w;
+        if (px < tx + wMin + 20) wMin = -1;
+        if (px + l.w > tx + tw - wMax - 20) wMax = -1;
+        txt_desenhar_alpha(l, px, lc - l.h * 0.5f, 0.5f);
+      }
+      if (wMin >= 0) { snprintf(t, sizeof t, "%d", o->min); l = ajTxt(TXT_V2_24, t); txt_desenhar_alpha(l, tx, lc - l.h * 0.5f, 0.5f); }
+      if (wMax >= 0) {
+        if (uxOp == AJ_FIL_LIMITE && fil_limite_ilimitado(o->max)) snprintf(t, sizeof t, "%s", i18n("Ilimitado"));
+        else snprintf(t, sizeof t, "%d", o->max);
+        l = ajTxt(TXT_V2_24, t); txt_desenhar_alpha(l, tx + tw - l.w, lc - l.h * 0.5f, 0.5f);
       }
       if (risco >= o->min && risco < o->max && uxPendente > uxValorAtual(uxOp)) {
         snprintf(t, sizeof t, "%d", uxPendente);
@@ -1090,6 +1123,7 @@ static void aj2EditorNumero(GfxRect m) {
   { const char *ef = uxOp == AJ_FIL_LIMITE ? NULL : efeitoOpcao(uxOp);
     if (ef && ef[0] && y + 12 + 80 <= aj2EditorBase(m) + 4.0f) {
       y += 12; y += aj2Ef("aj_info", i18n(ef), lx, y, lw, 1); } }
+  aj2OrdemFundo = m.y + m.h - 40.0f;   // Casa (2026-12-16): see aj2OrdemFundo
   if (pw > 0) aj2PreviaPendente(m.x + m.w - 52 - pw, aj2CabecalhoEditor(m), pw);
   { AjDica d[3] = { { "← →", "Ajustar" }, { "OK", uxOp==AJ_GUIA_CATEGORIAS?"Selecionar":"Confirmar" }, { "Voltar", "Cancelar" } };
     aj2RodapeEditor(m, lw, d, 3); }
@@ -1126,9 +1160,8 @@ static void aj2EditorEscolha(GfxRect m) {
 #ifdef NV_TOUCH_UI
     if (ajTelaCheia() && (y + passo - 4 < y0 || y >= aj2EditorBase(m))) { y += passo; continue; }
 #endif
-    // Servico desligado nao e oferta, e so linha de ponteiro: como o valor nao
-    // aparece na lista do editor, clicar nele nao pode dar passo algum.
-    if (uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo())) { y += 100; continue; }
+    // Casa (2026-12-14): an unlinked service used to be skipped here (an empty 100 px gap, no label, no way to focus it).
+    // It is drawn now, dimmed and with the reason on the right; the row keeps its fixed height.
     char t[160];
     int foco = !uxRodape && i == uxPendente;
     GfxRect r = { lx, y, lw, passo-4.0f };
@@ -1176,14 +1209,16 @@ static void aj2EditorEscolha(GfxRect m) {
         logoapp_miniatura(i, (GfxRect){r.x + 24, r.y + 16, 64, 64}, 1, foco ? 1.0f : 0.7f);
         textoX = r.x + 110;
       }
-      int indisp = uxOp == AJ_TEX_MB && texAcima(i);
+      int semVinculo = uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo());
+      int indisp = (uxOp == AJ_TEX_MB && texAcima(i)) || semVinculo;
       TxtLinha l = ajTxtC(TXT_V2_ROT, t, lw - 210 - (textoX - r.x));
       txt_desenhar_alpha(l, textoX, r.y + (96 - l.h) * 0.5f, indisp ? 0.4f : foco ? 1.0f : 0.88f);
       if (indisp) {
         char mot[96];
         TxtLinha m;
         float mx = r.x + r.w - 30;
-        snprintf(mot, sizeof mot, i18n("acima do máximo desta TV (%d MB)"), tex_teto_ram_mb());
+        if (semVinculo) snprintf(mot, sizeof mot, "%s", i18n("conta não vinculada"));
+        else snprintf(mot, sizeof mot, i18n("acima do máximo desta TV (%d MB)"), tex_teto_ram_mb());
         m = ajTxtC(TXT_V2_28, mot, r.w - 60 - (textoX - r.x) - l.w - 24 - (i == uxOriginal ? 200 : 0));
         if (i == uxOriginal) mx -= 170;
         txt_desenhar_alpha(m, mx - m.w, r.y + (96 - m.h) * 0.5f, 0.5f);
@@ -1358,7 +1393,7 @@ static void aj2InspetorDiferencas(void) {
 // --- A TELA ---------------------------------------------------------------------
 static int ajModalAberto(void) {
   return (uxEditor && (uxRestaurar || uxAvisoRisco || uxEditor == 2)) || riscoFolha || frAberta || hcAberta || ajVinculoAtivo() ||
-         pfTela || teclado_aberto() || registro_envio_aberto() || apoioAberto;
+         pfTela || teclado_aberto() || registro_envio_aberto() || apoioAberto || segnalaAberto;   // Casa (2026-12-15): segnalaAberto
 }
 #ifdef NV_TOUCH_UI
 // Inline pointer editing (Confirm/Cancel footer, Mobile hit targets) is Mobile only.
@@ -1381,7 +1416,9 @@ static void ajDesenharTela(void) {
   // panel and the modals still come on top of it.
   if (ajNuvAtivo() && !filAberta) {
     // Flat near-black page, as in the preview, instead of the grey gradient.
-    gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0.043f, 0.043f, 0.051f, 1);
+    // Casa (2026-12-16): pure black with "Preto AMOLED".
+    if (ajustes_amoled()) gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0, 0, 0, 1);
+    else gfx_cor((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, 0, 0.043f, 0.043f, 0.051f, 1);
     ajNuvDesenhar();
     // Casa (2026-12-11): no veil while a value is picked inside the row (segmented,
     // switch, accent colour, background): it darkened the very row being edited.
@@ -1752,7 +1789,7 @@ static void ajPontFolha(int i, int col) {
 // topo e um chip por nome. As linhas sao as da folha de Addons (84 px).
 static void desenhaFolhaPermitidos(void) {
   int plugin = frAberta == 2, i, n;
-  GfxRect m = { 460, 90, 1000, 900 };
+  GfxRect m = { 340, 112, 1240, 920 };   // Casa (2026-12-16): wider and taller, couch-sized text, below the top bar
   float topo, base, y, alvo;
   char sub[200];
   frMontar();
@@ -1760,13 +1797,13 @@ static void desenhaFolhaPermitidos(void) {
   ponteiro_camada();
   ajVeuModal();
   ajCentraModal(&m);
-  ajIlha(m, 36, 1, 1);
+  apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass let the page behind show through
   snprintf(sub, sizeof sub, "%s", i18n(ajustes_fonte_usar_outros()
     ? "Nenhum marcado = todos. Os marcados vêm primeiro; os outros só tocam se eles não tiverem fonte."
     : "Nenhum marcado = todos. Só os marcados tocam no automático; sem fonte neles, a lista abre."));
   { char k[160];
     snprintf(k, sizeof k, "%s · %s", i18n("Fontes e addons"), i18n("Escolha da fonte"));
-    topo = ajCabecalhoFolha(m, k, plugin ? "Plugins permitidos" : "Add-ons permitidos", sub, 0, 1); }
+    topo = ajCabecalhoFolhaG(m, k, plugin ? "Plugins permitidos" : "Add-ons permitidos", sub, 0, 1); }
   base = m.y + m.h - 96.0f;
   alvo = frFoco * 84.0f - (base - topo - 80.0f) * 0.5f;
   if (alvo > n * 84.0f - (base - topo)) alvo = n * 84.0f - (base - topo);
@@ -1803,17 +1840,17 @@ static void desenhaFolhaPermitidos(void) {
     cw = ajChipLiga(r.x + r.w - 22, y + 40, lig, 1);
     tw = r.w - 22 - 64 - cw - 40;
     // O nome do add-on e do usuario: nao passa por i18n.
-    { TxtLinha t = i == 0 ? ajTxtC(TXT_AJ_ROTULO, nome, tw) : txt_linha_corta(TXT_AJ_ROTULO, nome, AJ_TX, tw);
-      TxtLinha c = ajTxtC(TXT_ILHA_GENERO, apoio, tw);
+    { TxtLinha t = i == 0 ? ajTxtC(TXT_V2_28, nome, tw) : txt_linha_corta(TXT_V2_28, nome, AJ_TX, tw);
+      TxtLinha c = ajTxtC(TXT_V2_24, apoio, tw);
       float ty = y + 40 - (t.h + (apoio[0] ? 4 + c.h : 0)) * 0.5f;
       txt_desenhar_alpha(t, r.x + 22 + 48 + 16, ty, f ? 1.0f : 0.86f);
       if (apoio[0]) txt_desenhar_alpha(c, r.x + 22 + 48 + 16, ty + t.h + 4, 0.42f); }
   }
   gfx_sem_recorte();
   { AjDica d[2] = { { "OK", "Ligar ou desligar" }, { "Voltar", "Fechar" } };
-    ajDicas(d, 2, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
+    ajDicasG(d, 2, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
   if (uxAviso[0]) {
-    TxtLinha t = ajTxtC(TXT_AJ_SUB, uxAviso, 1100);
+    TxtLinha t = ajTxtC(TXT_V2_24, uxAviso, 1100);
     txt_desenhar_alpha(t, (NV_VTELA_W - t.w) * 0.5f, NV_VTELA_H - 50, 0.8f);
   }
 }
@@ -1825,7 +1862,7 @@ static void ajPontHeroCat(int i, int col) {
   if (hcAberta && !teclado_aberto() && hcFocavel(i)) hcFoco = i;
 }
 static void desenhaFolhaHeroCat(void) {
-  GfxRect m = { 460, 90, 1000, 900 };
+  GfxRect m = { 340, 112, 1240, 920 };   // Casa (2026-12-16): wider and taller, couch-sized text, below the top bar
   float topo, base, y, alvo, total = 0, yFoco = 0;
   const char *atual = fil_hero_fonte();
   int i;
@@ -1834,11 +1871,11 @@ static void desenhaFolhaHeroCat(void) {
   ponteiro_camada();
   ajVeuModal();
   ajCentraModal(&m);
-  ajIlha(m, 36, 1, 1);
+  apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass let the page behind show through
   snprintf(sub, sizeof sub, "%s", i18n("Escolha de onde vêm os títulos do destaque. Busque pelo nome do catálogo ou do addon."));
   { char k[160];
     snprintf(k, sizeof k, "%s · %s", i18n("Ajustes"), i18n("Destaque"));
-    topo = ajCabecalhoFolha(m, k, "Catálogos do destaque", sub, 0, 1); }
+    topo = ajCabecalhoFolhaG(m, k, "Catálogos do destaque", sub, 0, 1); }
   base = m.y + m.h - 96.0f;
   for (i = 0; i < hcN; i++) {
     float h = hcL[i].tipo == HC_CAB ? 48.0f : 84.0f;
@@ -1865,10 +1902,10 @@ static void desenhaFolhaHeroCat(void) {
     float tw = r.w - 22 - 64 - 90;
     if (y + h >= topo && y <= base) {
       if (t == HC_CAB) {
-        TxtLinha c = ajTxtC(TXT_ILHA_GENERO, hcL[i].idx ? nome : i18n(nome), r.w - 44);
+        TxtLinha c = ajTxtC(TXT_V2_24, hcL[i].idx ? nome : i18n(nome), r.w - 44);
         txt_desenhar_alpha(c, r.x + 22, y + 22, 0.55f);
       } else if (t == HC_VAZIO) {
-        TxtLinha c = ajTxtC(TXT_AJ_ROTULO, i18n(nome), r.w - 44);
+        TxtLinha c = ajTxtC(TXT_V2_28, i18n(nome), r.w - 44);
         txt_desenhar_alpha(c, r.x + 22, y + 24, 0.6f);
       } else {
         ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, ajPontHeroCat, NULL, i, -1);
@@ -1897,8 +1934,8 @@ static void desenhaFolhaHeroCat(void) {
           }
           ajRosto(nome, r.x + 22, y + 16, 48, 14, 0.09f, 0.85f, TXT_ILHA_INICIAL);
         }
-        { TxtLinha tl = t == HC_CAT ? txt_linha_corta(TXT_AJ_ROTULO, nome, AJ_TX, tw) : ajTxtC(TXT_AJ_ROTULO, nome, tw);
-          TxtLinha c = ajTxtC(TXT_ILHA_GENERO, apoio, tw);
+        { TxtLinha tl = t == HC_CAT ? txt_linha_corta(TXT_V2_28, nome, AJ_TX, tw) : ajTxtC(TXT_V2_28, nome, tw);
+          TxtLinha c = ajTxtC(TXT_V2_24, apoio, tw);
           float ty = y + 40 - (tl.h + (apoio[0] ? 4 + c.h : 0)) * 0.5f;
           txt_desenhar_alpha(tl, r.x + 22 + 48 + 16, ty, f ? 1.0f : 0.86f);
           if (apoio[0]) txt_desenhar_alpha(c, r.x + 22 + 48 + 16, ty + tl.h + 4, 0.42f); }
@@ -1909,7 +1946,7 @@ static void desenhaFolhaHeroCat(void) {
   }
   gfx_sem_recorte();
   { AjDica d[3] = { { "OK", "Escolher" }, { "→", "Misturar outro" }, { "Voltar", "Fechar" } };
-    ajDicas(d, 3, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
+    ajDicasG(d, 3, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
 }
 
 // "Ordem dos add-ons" (2.0.2): a lista na ordem do automatico, com as setas de
@@ -1917,7 +1954,7 @@ static void desenhaFolhaHeroCat(void) {
 // "Sem ordem" no topo apaga a ordem.
 static void desenhaFolhaOrdem(void) {
   int i, n;
-  GfxRect m = { 460, 90, 1000, 900 };
+  GfxRect m = { 340, 112, 1240, 920 };   // Casa (2026-12-16): wider and taller, couch-sized text, below the top bar
   float topo, base, y, alvo;
   char sub[200], k[160];
   frMontar();
@@ -1925,12 +1962,12 @@ static void desenhaFolhaOrdem(void) {
   ponteiro_camada();
   ajVeuModal();
   ajCentraModal(&m);
-  ajIlha(m, 36, 1, 1);
+  apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass let the page behind show through
   snprintf(sub, sizeof sub, "%s", frAberta == 7
     ? i18n("OK no último botão liga ou esconde a nota; as setas mudam a ordem.")
     : i18n("Esquerda e direita escolhem subir ou descer; OK move. Quem está fora da ordem toca depois de todos."));
   snprintf(k, sizeof k, "%s · %s", i18n("Fontes e addons"), i18n("Escolha da fonte"));
-  topo = ajCabecalhoFolha(m, k, frAberta == 7 ? "Quais notas ver" : "Ordem dos add-ons", sub, 0, 1);
+  topo = ajCabecalhoFolhaG(m, k, frAberta == 7 ? "Quais notas ver" : "Ordem dos add-ons", sub, 0, 1);
   base = m.y + m.h - 96.0f;
   alvo = frFoco * 84.0f - (base - topo - 80.0f) * 0.5f;
   if (alvo > n * 84.0f - (base - topo)) alvo = n * 84.0f - (base - topo);
@@ -1951,7 +1988,7 @@ static void desenhaFolhaOrdem(void) {
     ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, ajPontFolha, NULL, i, frCol);
     if (f) ajFocoLinha(r, 22, 1, 1);
     if (i == 0) {
-      TxtLinha t = ajTxtC(TXT_AJ_ROTULO, i18n(frAberta == 7 ? "Padrão" : "Sem ordem"), r.w - 120);
+      TxtLinha t = ajTxtC(TXT_V2_28, i18n(frAberta == 7 ? "Padrão" : "Sem ordem"), r.w - 120);
       ajNeutro((GfxRect){ r.x + 22, y + 16, 48, 48 }, 14, 0.09f, 0.141f, 0.149f, 0.173f, 1);
       ajIcone("aj_arrow-up-down", r.x + 22 + 14, y + 16 + 14, 20, 0.85f);
       txt_desenhar_alpha(t, r.x + 22 + 48 + 16, y + 40 - t.h * 0.5f, f ? 1.0f : 0.86f);
@@ -1960,8 +1997,8 @@ static void desenhaFolhaOrdem(void) {
       int nb = frAberta == 7 ? 3 : 2, c, oculta = frAberta == 7 && !strcmp(apoio, "Oculta");
       float bw = 56.0f, bx = r.x + r.w - 22 - bw * nb - 8.0f * (nb - 1), tw = bx - (r.x + 22 + 48 + 16) - 24;
       char pos[16];
-      TxtLinha t = txt_linha_corta(TXT_AJ_ROTULO, nome, AJ_TX, tw);
-      TxtLinha cap = ajTxtC(TXT_ILHA_GENERO, apoio[0] ? i18n(apoio) : "", tw);
+      TxtLinha t = txt_linha_corta(TXT_V2_28, nome, AJ_TX, tw);
+      TxtLinha cap = ajTxtC(TXT_V2_24, apoio[0] ? i18n(apoio) : "", tw);
       float ty = y + 40 - (t.h + (apoio[0] ? 4 + cap.h : 0)) * 0.5f;
       snprintf(pos, sizeof pos, "%d", i);
       ajRosto(nome, r.x + 22, y + 16, 48, 14, 0.09f, 0.85f, TXT_ILHA_INICIAL);
@@ -1985,9 +2022,9 @@ static void desenhaFolhaOrdem(void) {
   }
   gfx_sem_recorte();
   { AjDica d[2] = { { "OK", frAberta == 7 && frFoco == 0 ? "Escolher" : frAberta == 7 && frCol == 2 ? "Mostrar ou esconder" : "Mover" }, { "Voltar", "Fechar" } };
-    ajDicas(d, 2, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
+    ajDicasG(d, 2, m.x + 44, m.y + m.h - 36, m.w - 88, 1); }
   if (uxAviso[0]) {
-    TxtLinha t = ajTxtC(TXT_AJ_SUB, uxAviso, 1100);
+    TxtLinha t = ajTxtC(TXT_V2_24, uxAviso, 1100);
     txt_desenhar_alpha(t, (NV_VTELA_W - t.w) * 0.5f, NV_VTELA_H - 50, 0.8f);
   }
 }
@@ -2001,11 +2038,11 @@ static void faPont(int i, int col) {
 static void faContaFocar(int i,int b) { (void)b;faFoco=i; }
 static void faFechar(int a, int b) { (void)a; (void)b; if (frAberta >= 4) frAberta = 0; }
 static void desenhaFolhaFalha(void) {
-  GfxRect m = {460, 90, 1000, 900}; float topo, base, y, alvo;
+  GfxRect m = {340, 112, 1240, 920}; float topo, base, y, alvo;   // Casa (2026-12-16): couch-sized text, below the top bar
   if(frAberta==8 && !nv_perfil_sessao_atual(faIptvSessao)) { frAberta=0;return; }
   int contas=frAberta==8;
-  faMontar(); ponteiro_camada(); ajVeuModal(); ajCentraModal(&m); ajIlha(m, 36, 1, 1);
-  topo = ajCabecalhoFolha(m, contas?"TV ao vivo":"Fontes e addons", contas?"Contas de TV ao vivo":frAberta == 4 ? "Ordem e limites dos provedores" : "Ordem e limites dos add-ons",
+  faMontar(); ponteiro_camada(); ajVeuModal(); ajCentraModal(&m); apoioIlhaOpaca(m, 36);   // Casa (2026-12-16): solid, the glass let the page behind show through
+  topo = ajCabecalhoFolhaG(m, contas?"TV ao vivo":"Fontes e addons", contas?"Contas de TV ao vivo":frAberta == 4 ? "Ordem e limites dos provedores" : "Ordem e limites dos add-ons",
                          contas?"":i18n("Limites contam links distintos, incluindo o primeiro. Use as setas para ordenar e o número para ajustar."), 0, 1);
   base = m.y + m.h - 96.0f;
   alvo = faFoco * 84.0f - (base - topo - 80.0f) * 0.5f;
@@ -2027,8 +2064,8 @@ static void desenhaFolhaFalha(void) {
     // Tapping the row edits its limit; reorder always has an explicit arrow.
     ponteiro_alvo_faixa(r.x, r.y, r.w, r.h, topo, base, faPont, contas?faContaFocar:NULL, i, contas?0:2);
     if (f) ajFocoLinha(r, 22.0f, 1.0f, 1.0f);
-    TxtLinha t = txt_linha_corta(TXT_AJ_ROTULO, faItem[i].nome, AJ_TX, tw);
-    TxtLinha ap = ajTxtC(TXT_ILHA_GENERO, faItem[i].apoio, tw);
+    TxtLinha t = txt_linha_corta(TXT_V2_28, faItem[i].nome, AJ_TX, tw);
+    TxtLinha ap = ajTxtC(TXT_V2_24, faItem[i].apoio, tw);
     float ty = y + 40.0f - (t.h + (faItem[i].apoio[0] ? 4.0f + ap.h : 0.0f)) * 0.5f;
     txt_desenhar_alpha(t, r.x + 36.0f, ty, f ? 1.0f : 0.86f);
     if (faItem[i].apoio[0]) txt_desenhar_alpha(ap, r.x + 36.0f, ty + t.h + 4.0f, 0.42f);
@@ -2048,7 +2085,7 @@ static void desenhaFolhaFalha(void) {
     }
   }
   if (!faN) {
-    TxtLinha empty = ajTxtC(TXT_AJ_ROTULO, contas?"Nenhuma":"Nenhum add-on instalado.", m.w - 88.0f);
+    TxtLinha empty = ajTxtC(TXT_V2_28, contas?"Nenhuma":"Nenhum add-on instalado.", m.w - 88.0f);
     txt_desenhar_alpha(empty, m.x + 44.0f, topo + 24.0f, 0.7f);
   }
   gfx_sem_recorte();
@@ -2059,9 +2096,9 @@ static void desenhaFolhaFalha(void) {
   ponteiro_alvo(fechar.x, fechar.y, fechar.w, fechar.h, NULL, faFechar, 0, 0);
   if (!ajTelaCheia()) {
     AjDica d[2] = {{"OK", contas?"Mover":"Editar"}, {"Voltar", "Fechar"}};
-    ajDicasLinha(d, 2, m.x + 44.0f, m.y + m.h - 66.0f, 1.0f);
+    ajDicasLinhaG(d, 2, m.x + 44.0f, m.y + m.h - 76.0f, 1.0f, 0);
   }  if (uxAviso[0]) {
-    TxtLinha aviso = ajTxtC(TXT_AJ_SUB, uxAviso, NV_VTELA_W - 80.0f);
+    TxtLinha aviso = ajTxtC(TXT_V2_24, uxAviso, NV_VTELA_W - 80.0f);
     txt_desenhar_alpha(aviso, (NV_VTELA_W - aviso.w) * 0.5f, NV_VTELA_H - 50.0f, 0.8f);
   }
 }
@@ -2076,13 +2113,13 @@ static void ffPont(int i, int categoria) {
 }
 static void ffPontVoltar(int a, int b) { (void)a; (void)b; ffVoltar(); }
 static void desenhaFolhaFiltros(void) {
-  GfxRect m = {460.0f, 90.0f, 1000.0f, 900.0f};
+  GfxRect m = {340.0f, 112.0f, 1240.0f, 920.0f};   // Casa (2026-12-16): couch-sized text, below the top bar
   float topo, base, alvo, y;
   int n = ffCategoria >= 0 ? fontefiltro_opcoes_n(ffCategoria) : 9;
   int foco = ffCategoria >= 0 ? ffValorFoco : ffFoco;
   FonteFiltroConfig cfg; fontefalha_filtro(&cfg);
-  ponteiro_camada(); ajVeuModal(); ajCentraModal(&m); ajIlha(m, 36.0f, 1.0f, 1.0f);
-  topo = ajCabecalhoFolha(m, ffCategoria >= 0 ? "Filtros das fontes" : "Fontes e addons",
+  ponteiro_camada(); ajVeuModal(); ajCentraModal(&m); apoioIlhaOpaca(m, 36.0f);   // Casa (2026-12-16): solid panel
+  topo = ajCabecalhoFolhaG(m, ffCategoria >= 0 ? "Filtros das fontes" : "Fontes e addons",
                          ffCategoria >= 0 ? fontefiltro_rotulo(ffCategoria) : "Filtros das fontes",
                          i18n(ffCategoria >= 0
                            ? "Marcado = filtrado. OK ou toque marca/desmarca e salva na hora."
@@ -2107,16 +2144,16 @@ static void desenhaFolhaFiltros(void) {
     if (ffCategoria >= 0) {
       int excluido = (cfg.excluir[ffCategoria] & fontefiltro_bit(ffCategoria, i)) != 0;
       GfxRect caixa = {r.x + r.w - 66.0f, y + 20.0f, 40.0f, 40.0f};
-      TxtLinha nome = ajTxtC(TXT_AJ_ROTULO, fontefiltro_opcao(ffCategoria, i), r.w - 122.0f);
+      TxtLinha nome = ajTxtC(TXT_V2_28, fontefiltro_opcao(ffCategoria, i), r.w - 122.0f);
       txt_desenhar_alpha(nome, r.x + 36.0f, y + (r.h - nome.h) * 0.5f, f ? 1.0f : 0.86f);
       if (excluido) {
         ajPilulaAcento(caixa, 12.0f, 1.0f);
         ajIconeT("aj_check", caixa.x + 8.0f, caixa.y + 8.0f, 24.0f, 1.0f);
       } else ajNeutro(caixa, 12.0f, 0.10f, AJ_CHIP_SOL, 1.0f);
     } else {
-      TxtLinha nome = ajTxtC(TXT_AJ_ROTULO, ffNome(i), r.w - 100.0f);
+      TxtLinha nome = ajTxtC(TXT_V2_28, ffNome(i), r.w - 100.0f);
       // Values are already translated, and user-entered release groups remain literal.
-      TxtLinha valorFiltro = txt_linha_corta(TXT_ILHA_GENERO, ffValor(i), AJ_TX, r.w - 100.0f);
+      TxtLinha valorFiltro = txt_linha_corta(TXT_V2_24, ffValor(i), AJ_TX, r.w - 100.0f);
       float ty = y + (r.h - nome.h - 4.0f - valorFiltro.h) * 0.5f;
       txt_desenhar_alpha(nome, r.x + 36.0f, ty, f ? 1.0f : 0.86f);
       txt_desenhar_alpha(valorFiltro, r.x + 36.0f, ty + nome.h + 4.0f, 0.52f);
@@ -2131,10 +2168,10 @@ static void desenhaFolhaFiltros(void) {
   ponteiro_alvo(botao.x, botao.y, botao.w, botao.h, NULL, ffPontVoltar, 0, 0);
   if (!ajTelaCheia()) {
     AjDica d[2] = {{"OK", ffCategoria >= 0 ? "Filtrar" : "Editar"}, {"Voltar", ffCategoria >= 0 ? "Voltar" : "Fechar"}};
-    ajDicasLinha(d, 2, m.x + 44.0f, m.y + m.h - 66.0f, 1.0f);
+    ajDicasLinhaG(d, 2, m.x + 44.0f, m.y + m.h - 76.0f, 1.0f, 0);
   }
   if (uxAviso[0]) {
-    TxtLinha aviso = ajTxtC(TXT_AJ_SUB, uxAviso, NV_VTELA_W - 80.0f);
+    TxtLinha aviso = ajTxtC(TXT_V2_24, uxAviso, NV_VTELA_W - 80.0f);
     txt_desenhar_alpha(aviso, (NV_VTELA_W - aviso.w) * 0.5f, NV_VTELA_H - 50.0f, 0.8f);
   }
 }

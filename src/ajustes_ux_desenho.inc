@@ -157,6 +157,13 @@ static void ajIlhaMaterial(GfxRect r, float raioPx, float a, int modal, int pagi
     gfx_cor_painel(r, raio, 0.082f, 0.086f, 0.102f, a);
   }
 }
+// Casa (2026-12-16): moved here from ajustes_ux_apoio.inc so the list windows can use it too.
+static void apoioIlhaOpaca(GfxRect m, float raioPx) {
+  GfxRect f = ajIlhaMiolo0(m, raioPx);
+  if (f.w > 0.0f && f.h > 0.0f) gfx_ambiente_descarregar_fora(&f, 1);
+  ajIlhaSombra(m, raioPx, 0.45f, 1);
+  gfx_cor_painel(m, raioPx / m.h, 0.082f, 0.086f, 0.102f, 1);
+}
 static void ajIlha(GfxRect r, float raioPx, float a, int modal) {
   ajIlhaMaterial(r, raioPx, a, modal, 0);
 }
@@ -1427,6 +1434,23 @@ static float ajCabecalhoFolha(GfxRect fr, const char *kick, const char *titulo, 
   return y + 18.0f;
 }
 
+// Casa (2026-12-16): the list windows' header at couch size: 19 px bold kicker, 40 px title, 24 px
+// description on up to two lines of 32 (the guide keeps ajCabecalhoFolha, its list top is fixed).
+static float ajCabecalhoFolhaG(GfxRect fr, const char *kick, const char *titulo, const char *sub,
+                               float reservaDir, float a) {
+  float x = fr.x + 48.0f, y = fr.y + 44.0f;
+  ajCaps(TXT_V2_KICK, kick, 2.5f, x, y, 0.6f * a);
+  y += 30.0f;
+  { TxtLinha t = ajTxtC(TXT_ILHA_TITULO, titulo, fr.w - 96.0f - reservaDir);
+    txt_desenhar_alpha(t, x, y + (50.0f - t.h) * 0.5f, a); }
+  y += 50.0f + 10.0f;
+  if (sub && sub[0]) {
+    float hh = ajBloco(TXT_V2_24, sub, x, y + 2, fr.w - 96.0f, 32.0f, 0.65f * a, 2);
+    y += hh > 32.0f ? hh : 32.0f;
+  }
+  return y + 22.0f;
+}
+
 // --- DICAS ---------------------------------------------------------------------------
 typedef struct { const char *k, *l; } AjDica;
 static float ajDicasLinha(const AjDica *d, int n, float x, float y, float a) {
@@ -1452,10 +1476,31 @@ static float ajDicasLargura(const AjDica *d, int n) {
   }
   return w;
 }
+// Casa (2026-12-16): large hints (20 px keys, 24 px labels) for the windows read from the couch; medir=1 only measures.
+static float ajDicasLinhaG(const AjDica *d, int n, float x, float y, float a, int medir) {
+  int i;
+  float x0 = x;
+  for (i = 0; i < n; i++) {
+    TxtLinha k = ajTxt(TXT_V2_KBD20, d[i].k), l = ajTxt(TXT_V2_24, d[i].l);
+    float kw = k.w + 24.0f < 44.0f ? 44.0f : k.w + 24.0f;
+    if (!medir) {
+      ajNeutro((GfxRect){ x, y, kw, 40 }, 20, 0.10f, AJ_CHIP_SOL, a);
+      txt_desenhar_alpha(k, x + (kw - k.w) * 0.5f, y + (40 - k.h) * 0.5f, 0.9f * a);
+      txt_desenhar_alpha(l, x + kw + 12, y + (40 - l.h) * 0.5f, 0.7f * a);
+    }
+    x += kw + 12 + l.w + 28.0f;
+  }
+  return x - x0 - 28.0f;
+}
 // Rodape de dicas de uma ilha: fio de 7% e as teclas, com o fundo em yBase.
 static void ajDicas(const AjDica *d, int n, float x, float yBase, float w, float a) {
   gfx_cor((GfxRect){ x, yBase - 30.0f - 18.0f, w, 1 }, 0, 1, 1, 1, 0.07f * a);
   ajDicasLinha(d, n, x + 6.0f, yBase - 30.0f, a);
+}
+// Casa (2026-12-16): the same footer with the large hints, for the list windows read from the couch.
+static void ajDicasG(const AjDica *d, int n, float x, float yBase, float w, float a) {
+  gfx_cor((GfxRect){ x, yBase - 40.0f - 18.0f, w, 1 }, 0, 1, 1, 1, 0.07f * a);
+  ajDicasLinhaG(d, n, x + 6.0f, yBase - 40.0f, a, 0);
 }
 
 // Como ajDicas, mas quebra em mais de uma linha quando as teclas nao cabem em

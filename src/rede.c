@@ -192,6 +192,22 @@ static long redeLimiteAtual(void) {
   return rede_teto > 0 ? rede_teto : 0;
 }
 
+// Casa (2026-12-15): the "TMDB key" notice used to be guessed from a 20 s timer and came up even with a key that
+// worked. Now it waits for proof: a TMDB API answer of 401 (missing or refused key). Only the host is compared,
+// so nothing of the URL (which carries the key) is kept or logged.
+static int tmdbRecusou;
+__attribute__((unused)) static int ehTmdbApi(const char *url) {
+  return url && (!strncasecmp(url, "https://api.themoviedb.org/", 27) ||
+                 !strncasecmp(url, "https://api.tmdb.org/", 21));
+}
+__attribute__((unused)) static void tmdbVerRecusa(const char *url, long http) {
+  if (http == 401 && ehTmdbApi(url) && !__atomic_exchange_n(&tmdbRecusou, 1, __ATOMIC_ACQ_REL)) {
+    printf("[rede] TMDB recusou a chave (HTTP 401)\n");
+    fflush(stdout);
+  }
+}
+int rede_tmdb_recusou(void) { return __atomic_load_n(&tmdbRecusou, __ATOMIC_ACQUIRE); }
+
 #ifdef __EMSCRIPTEN__
 // ---------------------------------------------------------------- EMSCRIPTEN
 // Network path for the Tizen target (WASM).
@@ -1340,7 +1356,12 @@ static int tmdbFallback(void *c, int r, const char *pedido) {
   free(alias);
   return r;
 }
-static int performTmdb(void *c, const char *url) { return tmdbFallback(c, curl_perform(c), url); }
+static int performTmdb(void *c, const char *url) {
+  int r = tmdbFallback(c, curl_perform(c), url);
+  // Casa (2026-12-15): every curl path goes through here, so this is where a TMDB 401 is seen (see tmdbVerRecusa).
+  if (!r && curl_getinfo && ehTmdbApi(url)) { long http = 0; curl_getinfo(c, INFO_RESPONSE_CODE, &http); tmdbVerRecusa(url, http); }
+  return r;
+}
 
 static int retrySegundos(const char *s, size_t n) {
   char b[128], *fim;
@@ -1653,6 +1674,8 @@ static void anotarErro(int r) {
   snprintf(redeErroTxt, sizeof redeErroTxt, "curl %d", r);
 }
 const char *rede_ultimo_erro(void) { return redeErroTxt; }
+// Casa (2026-12-15): for callers that read the error after a call that may return before any request.
+void rede_limpar_erro(void) { redeErroTxt[0] = 0; }
 
 // PROGRESS WATCH. libcurl calls this at least once per second during the transfer, whether a byte arrives or not.
 //  - STALLED BODY: the response has started and no new byte has arrived within `paradoMs`: connection dead in the
@@ -1660,10 +1683,18 @@ const char *rede_ultimo_erro(void) { return redeErroTxt; }
 //    rede_baixar_interno2 retries on a new connection with what is left of the deadline. It only counts AFTER the
 //    first byte of the body: before it, the server may still be thinking (an addon catalog takes seconds to build).
 //  - CANCELLATION: the receiver only saw the cancellation when a byte arrived; a stalled connection never cancelled.
+//  - SILENT REUSED CONNECTION (Casa 2026-12-15): a GET sent through a connection taken from the cache that has not
+//    even received the status line after `reusoMs`. A user log (PenguPlay add-on, pengu.uk) had "curl 28, connection
+//    reused, 0 bytes, 15003 ms" and right after it the Android fallback got the same URL with HTTP 200 in 670 ms: the
+//    cached connection was dead (NAT or server dropped it without FIN) and the request waited the whole deadline.
+//    Aborting it as a stalled body (curl 42) lets rede_baixar_interno3 retry on a NEW connection within the deadline.
+//    Only GETs set reusoMs (a repeated POST could write twice) and only reused connections count: a fresh
+//    connection to a slow add-on keeps the whole deadline, as before.
 typedef struct {
-  unsigned long ultimoMs, paradoMs;
+  unsigned long ultimoMs, paradoMs, inicioMs, reusoMs;
   long long visto;
   int parou;
+  void *c;
 } Vigia;
 static int vigiar(void *u, long long dlTotal, long long dlAgora,
                   long long ulTotal, long long ulAgora) {
@@ -1676,6 +1707,13 @@ static int vigiar(void *u, long long dlTotal, long long dlAgora,
     v->parou = 1;
     return 1;
   }
+  if (v->reusoMs && v->c && curl_getinfo && agora - v->inicioMs > v->reusoMs) {
+    long novas = -1, http = -1;
+    curl_getinfo(v->c, INFO_NUM_CONNECTS, &novas);
+    curl_getinfo(v->c, INFO_RESPONSE_CODE, &http);
+    if (novas == 0 && http == 0) { v->parou = 1; return 1; }
+    v->reusoMs = 0;   // answered (or a new connection): the check is done for this attempt
+  }
   return 0;
 }
 static unsigned long paradoMsDe(unsigned long prazoMs) {
@@ -1687,7 +1725,8 @@ static unsigned long paradoMsDe(unsigned long prazoMs) {
 static void ligarVigia(void *c, Vigia *v, unsigned long prazoMs) {
   memset(v, 0, sizeof *v);
   v->paradoMs = paradoMsDe(prazoMs);
-  v->ultimoMs = redeAgoraMs();
+  v->ultimoMs = v->inicioMs = redeAgoraMs();
+  v->c = c;
   curl_setopt(c, OPT_XFERINFOFUNCTION, vigiar);
   curl_setopt(c, OPT_XFERINFODATA, v);
   curl_setopt(c, OPT_NOPROGRESS, (long)0);
@@ -2105,6 +2144,7 @@ static char *viaAndroid(const char *verbo, const char *url, int segundos,
                      &st, retryAfter, &bytes, erro, sizeof erro);
     if (r) tmdbLigou();
   }
+  tmdbVerRecusa(url, st);   // Casa (2026-12-15): the Android fallback can meet the TMDB 401 too
   free(alias); free(cabs);
   hostDaUrl(url, h, sizeof h);
   if (__atomic_add_fetch(&logados, 1, __ATOMIC_RELAXED) <= 12 || !r) {
@@ -2333,6 +2373,11 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
     curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
     opcoesComuns(c, resta);
     ligarVigia(c, &vigia, prazoMs);
+    // Casa (2026-12-15): first attempt only, and only when a retry still fits (see Vigia).
+    // Half the budget: a live server that is slow to build its answer still gets that long, and the retry on a fresh
+    // connection keeps the other half (PenguPlay: 15 s budget, the fresh request answered in 670 ms). Under 10 s the
+    // retry would not fit (valeRepetir), so short budgets are left as they were.
+    if (tentativa == 0 && prazoMs >= 10000) vigia.reusoMs = prazoMs / 2;
     curl_setopt(c, OPT_ACCEPT_ENCODING, "");   // "" = todas as que a lib suporta
     if (cab && slist_append) {
       int k;

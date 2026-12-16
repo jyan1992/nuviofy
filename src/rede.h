@@ -235,6 +235,9 @@ long rede_corte_host(const char *url);
 // zero bytes and without exceeding the timeout: the server refused to continue (#92, v1.4.7:
 // Real-Debrid, with the video playing). Read it right after the call, on the same thread.
 int rede_resto_recusado(void);
+// Casa (2026-12-15): 1 once any TMDB API request of this run was answered 401 (key missing or refused).
+// Drives the one "TMDB key" notice (app.c), which no longer guesses from a timer.
+int rede_tmdb_recusou(void);
 
 // SIDE READ TO THE VIDEO (#385). The thread that calls rede_lateral(1) is a read
 // ALONGSIDE the player on the same file (mkvass prefetch and harvest, the MKV probe,
@@ -464,6 +467,7 @@ void rede_preparar(void);
 // The transport failure code of the LAST request on this thread ("curl 35"), or
 // "" when it passed. No URL, body or secret; it serves the screen and the log (#223).
 const char *rede_ultimo_erro(void);
+void rede_limpar_erro(void);
 
 // WARMING CONNECTIONS (2.0.2). Opens DNS + TCP + TLS of each origin ("https://host")
 // with a HEAD on "/" (without following redirects, no body, never a stream path)

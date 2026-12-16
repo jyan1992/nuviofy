@@ -192,6 +192,8 @@ const char *extras_ficha_status(void);          // "Released", "Post Production"
 int         extras_ficha_duracao(void);         // minutos; 0 = nao ha
 const char *extras_ficha_paises(void);          // "United States of America, Canada"
 const char *extras_ficha_classificacao(void);   // "R", "PG-13", "14"
+// Casa (2026-12-15): item 52, the Italian certification only ("T", "6+", "14+", "VM18"), "" when TMDB has none for IT.
+const char *extras_ficha_classificacao_it(void);
 const char *extras_ficha_digital(void);         // earliest announced digital release, ISO or empty
 const char *extras_ficha_lancamento(void);      // "2026-01-15"
 

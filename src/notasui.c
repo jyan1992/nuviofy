@@ -9,6 +9,10 @@
 #include "textogate.h"
 #include "focoprof.h"
 #include "plrui.h"
+// Casa (2026-12-15): item 25, the ratings sheet needs the springs, the pointer layer and the shared Back key.
+#include "anim.h"
+#include "ponteiro.h"
+#include "teclavoltar.h"
 #define NV_TXT_TELA
 #include "escala.h"
 #include <SDL2/SDL.h>
@@ -428,6 +432,11 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
   if (a > 0) painel(box, CARD_RAIO, a);
   if (f > 0.01f) gfx_cor(box, CARD_RAIO / h, 1, 1, 1, 0.07f * f * a);
   if (ajustes_vidro() && a > 0) foco_anel(box, CARD_RAIO / h, f, a);
+  // Casa (2026-12-15): item 25, OK on this card now opens the ratings sheet. A fixed chevron in the right
+  // padding (it never moves, never fades) says the card leads somewhere; it sits outside `larg`, so the
+  // text flow measured below is the same with or without it.
+  if (a > 0) gfx_icone((GfxRect){ x + SCORE_W - 34.0f, y + 30.0f, 24.0f, 24.0f }, "aj_chevron-right",
+                       0.75f, 0.76f, 0.80f, a);
   if (r.n == 0) {
     // Only the MDBList aggregate score (or none that counts): nothing to compare.
     txt_bloco_corta(TXT_DET_META2, i18n("Só a nota agregada chegou; não há o que comparar."),
@@ -615,6 +624,272 @@ float notasui_fontes_desenhar(const NotasSecao *s, float x, float y, float a,
   }
   if (!aberto) textogate_passo(&gateFontes, txt_pendentes - pend0, SDL_GetTicks());
   return m.h;
+}
+
+// ---------------------------------------------------------------------------
+// FOLHA DE NOTAS (item 25)
+// ---------------------------------------------------------------------------
+// Casa (2026-12-15): item 25. Before, the "Notas" section was a single focus stop (the average card) and OK
+// did nothing: the per-source blocks were a two/four-column grid read in zig-zag, with an unexplained
+// "+5/-3" and a white tick, a label cut with an ellipsis when narrow, and no vote counts. OK on the card now
+// opens this sheet on the right (the same place as the friends list): ONE row per source, top to bottom in
+// the fixed order of the grid, with the logo, the name, critics/audience and the votes when known, a 0..100
+// bar with the average tick, and the score in the site's own format inside a square coloured by nf_cor_nota.
+// Rules kept on purpose: every width is fixed when the sheet opens (value square, columns), so nothing
+// changes size while it is in use; no opacity animation at all (the veil is a cut, the sheet and the focus
+// slide on critically damped springs); no text is cut (a long label drops to a smaller face, then wraps).
+#define NF_FOLHA_W      880.0f
+#define NF_FOLHA_MARGEM  48.0f
+#define NF_FOLHA_PAD     44.0f
+#define NF_FOLHA_RAIO    36.0f
+#define NF_FOLHA_CAB    176.0f   // header: title, average square, rule
+#define NF_FOLHA_LIN    116.0f   // one source row
+#define NF_FOLHA_LOGO   112.0f   // logo box
+#define NF_FOLHA_QH      60.0f   // value square height
+#define NF_FOLHA_QMIN   112.0f   // value square minimum width
+#define NF_FOLHA_MQW    124.0f   // average square in the header
+#define NF_FOLHA_MQH     76.0f
+#define NF_FOLHA_PISO    40      // nf_cor_nota floor: below 40/100 the colour no longer tells scores apart
+#define NF_FOLHA_BARRA    8.0f
+
+static struct {
+  int aberta, n, foco;
+  int fontes[EX_NFONTES], cru[EX_NFONTES], norm[EX_NFONTES], votos[EX_NFONTES];
+  NfResumo r;
+  float qw;                         // value square width, fixed at opening
+  float desl, deslVel;              // horizontal slide, 0 = in place
+  float rol, rolVel;                // vertical scroll of the rows
+  float focoY, focoVel;             // highlight position, slides between rows
+  Uint32 ultimo;
+} folha = { .desl = 1.0e9f };   // starts far off screen: a zeroed offset would read as "visible" before the first open
+
+// Narrow screens (phone layout) get the whole width minus the margins.
+static float folhaLarg(void) {
+  float w = NV_TELA_W - 2.0f * NF_FOLHA_MARGEM;
+  return w < NF_FOLHA_W ? w : NF_FOLHA_W;
+}
+static float folhaFora(void) { return folhaLarg() + NF_FOLHA_MARGEM + 40.0f; }
+static int folhaVisivel(void) { return folha.aberta || folha.desl < folhaFora() - 0.5f; }
+
+// "48.213" / "48,213": the thousands separator follows the decimal one of the interface.
+static void milhar(int v, char *dst, size_t cap) {
+  char d[16];
+  int n, i, j = 0;
+  char sep = virgula() ? '.' : ',';
+  snprintf(d, sizeof d, "%d", v);
+  n = (int)strlen(d);
+  for (i = 0; i < n && j + 2 < (int)cap; i++) {
+    if (i && (n - i) % 3 == 0) dst[j++] = sep;
+    dst[j++] = d[i];
+  }
+  dst[j] = 0;
+}
+
+// Second line of a row: who rates (critics / audience) and how many voted, when known. Today only Trakt
+// reports its vote count (extras_votos_trakt); the others come back as 0 and the line keeps only the group.
+static void linhaGrupo(int i, char *dst, size_t cap) {
+  int f = folha.fontes[i];
+  const char *g = nf_grupo(f) == NF_CRITICA ? i18n("Crítica")
+                : nf_grupo(f) == NF_PUBLICO ? i18n("Público") : "";
+  char v[64] = "";
+  if (folha.votos[i] == 1) snprintf(v, sizeof v, "%s", i18n("1 voto"));
+  else if (folha.votos[i] > 1) {
+    char num[24];
+    milhar(folha.votos[i], num, sizeof num);
+    snprintf(v, sizeof v, i18n("%s votos"), num);
+  }
+  if (g[0] && v[0]) snprintf(dst, cap, "%s  ·  %s", g, v);
+  else snprintf(dst, cap, "%s", g[0] ? g : v);
+}
+
+void notasui_folha_abrir(const NotasSecao *s) {
+  Medidas m;
+  int i;
+  float maxw = 0.0f;
+  if (!s) return;
+  medir(s, &m);
+  if (!m.nFontes) return;
+  // A snapshot: a source that arrives from the network while the sheet is open does not push the rows.
+  folha.n = m.nFontes;
+  for (i = 0; i < m.nFontes; i++) {
+    char v[24];
+    float w;
+    folha.fontes[i] = m.fontes[i];
+    folha.cru[i] = s->cru[m.fontes[i]];
+    folha.norm[i] = m.norm[i];
+    folha.votos[i] = m.fontes[i] == EX_TRAKT ? extras_votos_trakt() : 0;
+    nf_texto(folha.fontes[i], folha.cru[i], virgula(), 1, v, sizeof v);
+    w = (float)txt_largura(TXT_G26B, v);
+    if (w > maxw) maxw = w;
+  }
+  nf_resumo(m.fontes, m.norm, m.nFontes, &folha.r);
+  // ONE width for every square, the widest value plus padding: the column does not breathe row by row.
+  folha.qw = maxw + 36.0f > NF_FOLHA_QMIN ? maxw + 36.0f : NF_FOLHA_QMIN;
+  if (!folhaVisivel()) { folha.desl = folhaFora(); folha.deslVel = 0.0f; }
+  folha.foco = 0;
+  folha.rol = folha.rolVel = 0.0f;
+  folha.focoY = folha.focoVel = 0.0f;
+  folha.ultimo = 0;
+  folha.aberta = 1;
+}
+
+int  notasui_folha_aberta(void) { return folha.aberta; }
+void notasui_folha_fechar(int ja) {
+  folha.aberta = 0;
+  if (ja) { folha.desl = folhaFora(); folha.deslVel = 0.0f; }
+}
+int  notasui_folha_teste_foco(void) { return folha.aberta ? folha.foco : -1; }
+
+void notasui_folha_evento(const SDL_Event *e) {
+  SDL_Keycode k;
+  if (!folha.aberta) return;
+  // Casa (2026-12-15): review of item 25, BACK closes on its KEYUP: the key-repeat KEYDOWNs of a long press stay
+  // here, so they can no longer reach the page and leave it right after the sheet shut.
+  if ((e->type == SDL_KEYDOWN || e->type == SDL_KEYUP) && nv_tecla_voltar(e)) {
+    if (e->type == SDL_KEYUP) folha.aberta = 0;
+    return;
+  }
+  if (e->type != SDL_KEYDOWN) return;
+  k = e->key.keysym.sym;
+  if (k == SDLK_DOWN && folha.foco + 1 < folha.n) folha.foco++;
+  else if (k == SDLK_UP && folha.foco > 0) folha.foco--;
+  // OK, LEFT and RIGHT are eaten on purpose: the rows are read, not activated.
+}
+
+// POINTER (#99): the row under the cursor takes the focus, like the arrows.
+static void folhaPonteiro(int i, int b) {
+  (void)b;
+  if (folha.aberta && i >= 0 && i < folha.n) folha.foco = i;
+}
+
+static void folhaLinha(int i, float x, float w, float ly) {
+  int f = folha.fontes[i], norm = folha.norm[i];
+  float qx = x + w - NF_FOLHA_PAD - folha.qw;
+  float nx = x + NF_FOLHA_PAD + NF_FOLHA_LOGO + 24.0f;
+  float nw = qx - 28.0f - nx;
+  float cr, cg, cb, tinta;
+  char v[24], g[96];
+  const char *lab = rotulo(f);
+  marcaCaixa(f, folha.cru[i], x + NF_FOLHA_PAD, ly + NF_FOLHA_LIN * 0.5f, NF_FOLHA_LOGO, 1.0f);
+  // Name: the large face when it fits, the row face when not, and two lines as the last resort. Never cut.
+  if ((float)txt_largura(TXT_ILHA_NOME, lab) <= nw) {
+    TxtLinha l = txt_linha(TXT_ILHA_NOME, lab, 243, 242, 239, 255);
+    txt_desenhar_alpha(l, nx, ly + 18.0f, 1.0f);
+  } else if ((float)txt_largura(TXT_ILHA_SUB, lab) <= nw) {
+    TxtLinha l = txt_linha(TXT_ILHA_SUB, lab, 243, 242, 239, 255);
+    txt_desenhar_alpha(l, nx, ly + 22.0f, 1.0f);
+  } else txt_bloco(TXT_ILHA_HORA, lab, 243, 242, 239, nx, ly + 8.0f, nw, 19.0f, 1.0f, 2);
+  linhaGrupo(i, g, sizeof g);
+  if (g[0]) {
+    if ((float)txt_largura(TXT_ILHA_SUB, g) <= nw) {
+      TxtLinha l = txt_linha(TXT_ILHA_SUB, g, 160, 164, 172, 255);
+      txt_desenhar_alpha(l, nx, ly + 52.0f, 1.0f);
+    } else txt_bloco(TXT_ILHA_HORA, g, 160, 164, 172, nx, ly + 48.0f, nw, 18.0f, 1.0f, 2);
+  }
+  // 0..100 bar on the comparable scale, the white tick at the average (the same tick as in the header).
+  nf_cor_nota(norm, NF_FOLHA_PISO, &cr, &cg, &cb, &tinta);
+  { float by = ly + NF_FOLHA_LIN - 30.0f;
+    float fw = nw * (float)norm / 100.0f;
+    if (fw < NF_FOLHA_BARRA) fw = NF_FOLHA_BARRA;
+    gfx_cor((GfxRect){ nx, by, nw, NF_FOLHA_BARRA }, 0.5f, 1, 1, 1, 0.08f);
+    gfx_cor((GfxRect){ nx, by, fw, NF_FOLHA_BARRA }, 0.5f, cr, cg, cb, 1.0f);
+    if (folha.r.n > 1)
+      gfx_cor((GfxRect){ nx + nw * (float)folha.r.media / 100.0f - 1.0f, by - 5.0f, 2.0f, 18.0f },
+              0, 1, 1, 1, 0.80f); }
+  // The score in the site's own format, centred in the fixed-width square.
+  { int c = tinta > 0.5f ? 250 : 20;
+    TxtLinha l;
+    float qy = ly + (NF_FOLHA_LIN - NF_FOLHA_QH) * 0.5f;
+    nf_texto(f, folha.cru[i], virgula(), 1, v, sizeof v);
+    l = txt_linha(TXT_G26B, v, c, c, c, 255);
+    gfx_cor((GfxRect){ qx, qy, folha.qw, NF_FOLHA_QH }, 0.30f, cr, cg, cb, 1.0f);
+    txt_desenhar_alpha(l, qx + (folha.qw - (float)l.w) * 0.5f, qy + (NF_FOLHA_QH - (float)l.h) * 0.5f, 1.0f); }
+}
+
+void notasui_folha_desenhar(Uint32 agora) {
+  float dt, w, x, y0, h, areaY, areaH, total, maxY, alvo;
+  int i;
+  if (!folhaVisivel()) { folha.ultimo = 0; return; }
+  dt = folha.ultimo ? (float)(Uint32)(agora - folha.ultimo) * 0.001f : 0.0f;
+  folha.ultimo = agora;
+  w = folhaLarg();
+  folha.desl = anim_mola2(&folha.deslVel, folha.desl, folha.aberta ? 0.0f : folhaFora(), dt, NV_MOLA2_SCROLL);
+  if (!folhaVisivel()) { folha.ultimo = 0; return; }
+  x = NV_TELA_W - NF_FOLHA_MARGEM - w + folha.desl;
+  // Casa (2026-12-16): start below the clock (108 like ajModalGrande); at 48 the clock pill sat on the sheet's corner on the TV.
+  y0 = 108.0f;
+  h = NV_TELA_H - y0 - NF_FOLHA_MARGEM;
+
+  // The veil is a cut, not a fade: on with the sheet, off once it has slid out.
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+  plrui_material((GfxRect){ x, y0, w, h }, NF_FOLHA_RAIO, 1, 1.0f);
+
+  // --- header: "Notas", how many sources make the average, and the average square ---
+  { float tx = x + NF_FOLHA_PAD, ty = y0 + 36.0f;
+    float mx = x + w - NF_FOLHA_PAD - NF_FOLHA_MQW;
+    float sw = (folha.r.n > 0 ? mx - 24.0f : x + w - NF_FOLHA_PAD) - tx;
+    char b[96];
+    TxtLinha lt = txt_linha(TXT_ILHA_TITULO, "Notas", 243, 242, 239, 255);
+    txt_desenhar_alpha(lt, tx, ty, 1.0f);
+    ty += (float)lt.h + 14.0f;
+    if (folha.r.n > 0) {
+      float cr, cg, cb, tinta;
+      int c;
+      TxtLinha ln, l100;
+      if (folha.r.n > 1) snprintf(b, sizeof b, i18n("Média de %d fontes"), folha.r.n);
+      else snprintf(b, sizeof b, "%s", i18n("Só uma fonte tem nota"));
+      // The same white tick as on the bars: the legend of the mark is the sentence beside it.
+      if (folha.r.n > 1) gfx_cor((GfxRect){ tx, ty + 3.0f, 2.0f, 20.0f }, 0, 1, 1, 1, 0.80f);
+      txt_bloco(TXT_ILHA_SUB, b, 180, 184, 192, tx + (folha.r.n > 1 ? 14.0f : 0.0f), ty,
+                sw - 14.0f, 26.0f, 1.0f, 2);
+      nf_cor_nota(folha.r.media, NF_FOLHA_PISO, &cr, &cg, &cb, &tinta);
+      c = tinta > 0.5f ? 250 : 20;
+      snprintf(b, sizeof b, "%d", folha.r.media);
+      ln = txt_linha(TXT_LOG_T34, b, c, c, c, 255);
+      gfx_cor((GfxRect){ mx, y0 + 34.0f, NF_FOLHA_MQW, NF_FOLHA_MQH }, 0.28f, cr, cg, cb, 1.0f);
+      txt_desenhar_alpha(ln, mx + (NF_FOLHA_MQW - (float)ln.w) * 0.5f,
+                         y0 + 34.0f + (NF_FOLHA_MQH - (float)ln.h) * 0.5f, 1.0f);
+      l100 = txt_linha(TXT_ILHA_HORA, "de 100", 160, 164, 172, 255);
+      txt_desenhar_alpha(l100, mx + (NF_FOLHA_MQW - (float)l100.w) * 0.5f,
+                         y0 + 34.0f + NF_FOLHA_MQH + 8.0f, 1.0f);
+    } else {
+      txt_bloco(TXT_ILHA_SUB, i18n("Só a nota agregada chegou; não há o que comparar."),
+                180, 184, 192, tx, ty, sw, 26.0f, 1.0f, 3);
+    }
+    gfx_cor((GfxRect){ x + NF_FOLHA_PAD, y0 + NF_FOLHA_CAB - 1.0f, w - 2.0f * NF_FOLHA_PAD, 1.0f },
+            0, 1, 1, 1, 0.09f); }
+
+  // --- rows: the focused one is kept in the middle of the area while there is room to scroll ---
+  areaY = y0 + NF_FOLHA_CAB + 8.0f;
+  areaH = y0 + h - 20.0f - areaY;
+  total = (float)folha.n * NF_FOLHA_LIN;
+  maxY = total - areaH;
+  if (maxY < 0.0f) maxY = 0.0f;
+  alvo = (float)folha.foco * NF_FOLHA_LIN - (areaH - NF_FOLHA_LIN) * 0.5f;
+  if (alvo < 0.0f) alvo = 0.0f;
+  if (alvo > maxY) alvo = maxY;
+  folha.rol = anim_mola2(&folha.rolVel, folha.rol, alvo, dt, NV_MOLA2_SCROLL);
+  folha.focoY = anim_mola2(&folha.focoVel, folha.focoY, (float)folha.foco * NF_FOLHA_LIN, dt, NV_MOLA2_SCROLL);
+
+  gfx_recorte(x, areaY, w, areaH);
+  plrui_linha_foco((GfxRect){ x + 16.0f, areaY + folha.focoY - folha.rol + 4.0f, w - 32.0f, NF_FOLHA_LIN - 8.0f },
+                   24.0f, 1.0f);
+  for (i = 0; i < folha.n; i++) {
+    float ly = areaY + (float)i * NF_FOLHA_LIN - folha.rol;
+    if (ly + NF_FOLHA_LIN < areaY || ly > areaY + areaH) continue;
+    if (folha.aberta && folha.desl < 1.0f)
+      ponteiro_alvo_faixa(x + 16.0f, ly + 4.0f, w - 32.0f, NF_FOLHA_LIN - 8.0f,
+                          areaY, areaY + areaH, folhaPonteiro, NULL, i, 0);
+    folhaLinha(i, x, w, ly);
+  }
+  gfx_sem_recorte();
+
+  // Scroll thumb in the right padding, fixed size, only when the rows do not all fit.
+  if (maxY > 0.0f) {
+    float th = areaH * areaH / total, tyy = areaY + (areaH - th) * folha.rol / maxY;
+    gfx_cor((GfxRect){ x + w - 20.0f, areaY, 4.0f, areaH }, 0.5f, 1, 1, 1, 0.06f);
+    gfx_cor((GfxRect){ x + w - 20.0f, tyy, 4.0f, th }, 0.5f, 1, 1, 1, 0.35f);
+  }
 }
 
 // ---------------------------------------------------------------------------

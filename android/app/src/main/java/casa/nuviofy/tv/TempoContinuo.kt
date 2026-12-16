@@ -23,7 +23,10 @@ import kotlin.math.abs
 // just read. Only for channels: a film or an episode has a clock of its own and can be seeked.
 @UnstableApi
 class TempoContinuoFactory : ExtractorsFactory {
-    private val base = DefaultExtractorsFactory()
+    // Casa (2026-12-15): zapping speed. A live TS joined mid-stream often starts with non-IDR keyframes; without this
+    // flag Media3 waits for the next IDR (up to a GOP, 1-2 s) before the first picture. Only channels use this factory.
+    private val base = DefaultExtractorsFactory().setTsExtractorFlags(
+        androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
     override fun createExtractors(): Array<Extractor> = embrulhar(base.createExtractors())
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
         embrulhar(base.createExtractors(uri, responseHeaders))
@@ -33,6 +36,8 @@ class TempoContinuoFactory : ExtractorsFactory {
         // Xtream paths: /timeshift/user/pass/min/start/id.ts and /live/user/pass/id.ts.
         fun serve(uri: Uri): Boolean {
             val p = uri.path ?: return false
+            // Casa (2026-12-15): Dispatcharr's direct TS proxy (/proxy/ts/stream/<uuid>) has no .ts suffix.
+            if (p.contains("/proxy/ts/")) return true
             return p.endsWith(".ts", true) && (p.contains("/timeshift/") || p.contains("/live/"))
         }
     }

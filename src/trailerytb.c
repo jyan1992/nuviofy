@@ -4,6 +4,7 @@
 #include "js.h"
 #include "dados.h"
 #include "ajustes.h"
+#include "extras.h"
 #include "idiomacod.h"
 #include <SDL2/SDL.h>
 #include <pthread.h>
@@ -202,6 +203,26 @@ static int atributo(const char *linha, const char *nome, char *dst, unsigned tam
   return 0;
 }
 
+// Casa (2026-12-15): YouTube now adds automatic dubs to many videos, and then NO track of the
+// group is DEFAULT=YES: the first one won, which on an Italian trailer was the English dub (owner:
+// "why is the Piedone trailer in English?"). Track in the wanted language first (original, then
+// dubbed by people, then automatic), then the original voice, then the default, then any.
+static int pontosFaixaAudio(const char *linha, const char *iso) {
+  char lg[24], nm[96], id[48];
+  size_t n;
+  int orig, aut, pt;
+  atributo(linha, "LANGUAGE", lg, sizeof lg);
+  atributo(linha, "NAME", nm, sizeof nm);
+  atributo(linha, "YT-EXT-AUDIO-CONTENT-ID", id, sizeof id);
+  n = strlen(id);
+  orig = strstr(nm, "original") != NULL || (n > 2 && !strcmp(id + n - 2, ".4"));
+  aut  = strstr(nm, "dubbed-auto") != NULL || (n > 3 && !strcmp(id + n - 3, ".10"));
+  pt = strstr(linha, "DEFAULT=YES") ? 1 : 0;
+  if (orig) pt += 4;
+  if (iso && iso[0] && !strncmp(lg, iso, 2) && (!lg[2] || lg[2] == '-')) pt += aut ? 8 : 12;
+  return pt;
+}
+
 // The whole master would make the player start at 144p and climb (the poster crop is
 // computed on the first frame): reduced to ONE avc1 variant, the largest that fits the
 // ceiling in Settings (Android: at most 1080p), with its audio group.
@@ -239,10 +260,12 @@ static int montarReduzido(const char *yt, const char *master, char *saida, unsig
   }
   if (!melhorH || !dados_caminho(pasta, sizeof pasta, "trailer")) return 0;
   snprintf(cr, sizeof cr, "%s/yt-%s-play.m3u8", pasta, yt);
-  // Audio: the group's DEFAULT=YES track (the video may have automatic dubs in the same
-  // group); with none from the group, the variant does not play.
+  // Audio: the track in the trailer language (see pontosFaixaAudio); with none from the group,
+  // the variant does not play.
   {
-    char linha[8192], grp[128], esc[8192] = "";
+    char linha[8192], grp[128], esc[8192] = "", alvo[4] = "";
+    int melhor = -1;
+    extras_trailer_audio_iso(alvo);
     for (p = master; aud[0] && (p = strstr(p, "#EXT-X-MEDIA:")) != NULL; p++) {
       const char *fl = strchr(p, '\n');
       size_t n = fl ? (size_t)(fl - p) : strlen(p);
@@ -252,8 +275,13 @@ static int montarReduzido(const char *yt, const char *master, char *saida, unsig
       if (!strstr(linha, "TYPE=AUDIO")) continue;
       atributo(linha, "GROUP-ID", grp, sizeof grp);
       if (strcmp(grp, aud)) continue;
-      if (!esc[0] || strstr(linha, "DEFAULT=YES")) snprintf(esc, sizeof esc, "%s", linha);
-      if (strstr(linha, "DEFAULT=YES")) break;
+      { int pt = pontosFaixaAudio(linha, alvo);
+        if (pt > melhor) { melhor = pt; snprintf(esc, sizeof esc, "%s", linha); } }
+    }
+    if (melhor > 1) {
+      char nm[96] = "";
+      atributo(esc, "NAME", nm, sizeof nm);
+      printf("[trailer] youtube %s: audio '%s' (lingua %s)\n", yt, nm, alvo[0] ? alvo : "original");
     }
     if (aud[0] && !esc[0]) return 0;
     if (!(g = fopen(cr, "w"))) return 0;

@@ -102,6 +102,9 @@ const char *simkl_rota_lista(int adicionar);
 // Skips the network when /sync/activities answers the same as last time (the doc says not to download
 // all-items "on a timer").
 int simkl_continuar(CatItem *saida, int max);
+// Casa (2026-12-15): reads the Simkl watched history when /sync/activities changed, for rows that skip Simkl.
+void simkl_vistos_sincronizar(void);
+int simkl_continuar_falhou(void);   // Casa (2026-12-14): 1 = the last read got no complete answer
 // The id ("tt:S:E") is a Simkl "next up" from the last reading (progress 0).
 int simkl_e_a_seguir(const char *id);
 
@@ -181,6 +184,28 @@ int simkl_scrobble_ocioso(void);
 void simkl_scrobble_retentar(void);
 // Espera ate `ms` o fio esvaziar. Stops sem resposta sobrevivem em disco.
 void simkl_scrobble_drenar(unsigned ms);
+
+// --- ratings coming IN (Casa 2026-12-14) ------------------------------------------
+// GET /sync/ratings/{movies|shows|anime}/1,2,...,10 (api.simkl.org, get-user-ratings): `user_rating` 1-10 (null =
+// removed) and `user_rated_at` (ISO) per entry, with the work under "movie"/"show"/"anime" and ids.imdb. The scale is
+// the app's own (half stars 1-10), so nothing is converted. Entries without a tt id are skipped.
+typedef struct { char imdb[24]; int nota; long long quandoS; } SimklNota;   // quandoS: epoch seconds, 0 = unknown
+#define SIMKL_NOTAS_MAX 1200
+// PURE: reads one answer of the route above. Returns how many entries were stored (<= max).
+int simkl_ler_notas(const char *json, SimklNota *dst, int max);
+// Starts the three reads on a background thread (never blocks). 0 = nothing started (no link, a read already running).
+int simkl_notas_pedir(void);
+// Main thread: takes the finished batch (newest first). Returns the count (0 = the account has no ratings) or -1 when
+// nothing is ready (still reading, failed, or dropped by a profile change).
+int simkl_notas_pegar(SimklNota *dst, int max);
+
+// --- watched history coming IN (Casa 2026-12-15, issue #8) -----------------------------------------------------
+// PURE: walks one /sync/all-items answer. filmes=1: the "movies" list (status completed), fn(imdb, 0, 0, ms) per film;
+// filmes=0: the "shows" list with extended=full, fn(imdb, season, episode, ms) per watched episode. ms = watched_at or
+// last_watched_at in epoch ms (0 = unknown). Entries without a tt id are skipped. Returns how many works the list had,
+// 0 for an empty library ({} / [] / null), -1 for a body that is not a Simkl answer (HTML, error, cut).
+typedef void (*SimklVistoFn)(void *u, const char *imdb, int temporada, int episodio, long long ms);
+int simkl_ler_vistos(const char *json, int filmes, SimklVistoFn fn, void *u);
 
 // Esquece caches, tabelas e o estado do scrobble (logout, troca de perfil,
 // desvincular). O token e de simklauth.c.

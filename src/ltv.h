@@ -125,11 +125,14 @@ typedef struct {
 } LtvM3uCanal;
 typedef int (*LtvM3uCb)(const LtvM3uCanal *c, void *u);   // 0 = parar
 // Streaming parser: feeds chunks of any size. A line longer than LTV_M3U_LINHA is
-// discarded whole (never cut in the middle of a URL).
-#define LTV_M3U_LINHA 4096
+// discarded whole (never cut in the middle of a URL), except an #EXTINF line, which is
+// truncated (its URL line follows and must not be lost).
+// Casa (2026-12-16): 16384 (was 4096): providers put long catchup-source attributes in #EXTINF.
+#define LTV_M3U_LINHA 16384
+#define LTV_M3U_URL   4096   /* longest URL line accepted */
 typedef struct {
   LtvM3uCb cb; void *u;
-  char linha[LTV_M3U_LINHA]; size_t nl; int linhaGrande;
+  char linha[LTV_M3U_LINHA]; size_t nl; int linhaGrande;   // linhaGrande: 1 = drop, 2 = truncated #EXTINF
   char ext[LTV_M3U_LINHA]; int temExt;
   char opUa[256], opRef[256];
   char urlTvg[1024];

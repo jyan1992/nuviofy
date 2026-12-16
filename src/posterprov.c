@@ -408,6 +408,7 @@ const char *posterprov_redigir(const char *url, char *out, size_t n) {
 // ---------------------------------------------------------------- estado
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static PosterProvCfg cfg;
+static int precisaImdb;   // Casa (2026-12-15): issue #6, see posterprov_hook_imdb
 static char prefixo[PP_INSTANCIA_MAX + 8];      // esquema://host do provedor
 
 // Session failures: a set of hashes, linear probing, never evicted (a whole home
@@ -460,6 +461,9 @@ void posterprov_configurar(const PosterProvCfg *c) {
   cfg.chave[sizeof cfg.chave - 1] = 0;
   cfg.modelo[sizeof cfg.modelo - 1] = 0;
   prefixo_de(&cfg);
+  // Casa (2026-12-15): issue #6, see posterprov_hook_imdb.
+  { char d[PP_MODELO_MAX];
+    precisaImdb = cfg.prov == PP_MODELO && modelo_decodificar(cfg.modelo, d) && strstr(d, "{imdb") && !strstr(d, "tmdb"); }
   memset(falhou, 0, sizeof falhou);
   memset(slots, 0, sizeof slots);
   nFalhou = seguidas = 0;
@@ -479,6 +483,11 @@ int posterprov_ativo(void) {
 }
 
 void posterprov_hook_estado(int (*fn)(const char *)) { hookEstado = fn; }
+// Casa (2026-12-15): issue #6, a template that only names {imdb} (no tmdb alternative) cannot draw items
+// that come with a TMDB id alone, as in many collection folders. The hook (ppimdb.c in the app) gives
+// their IMDb id: 1 known, -1 none, 0 still being looked up (the catalog poster is shown meanwhile).
+static int (*hookImdb)(long tmdb, int serie, char *out, size_t n);
+void posterprov_hook_imdb(int (*fn)(long, int, char *, size_t)) { hookImdb = fn; }
 void posterprov_hook_relogio(long (*fn)(void)) { hookRelogio = fn; }
 
 static uint32_t hash_item(const char *imdb, long tmdb, const char *tipo) {
@@ -541,6 +550,15 @@ const char *posterprov_card_formato(const char *origem, const char *imdb, long t
     char decoded[PP_MODELO_MAX];
     if (cfg.prov != PP_MODELO || !modelo_decodificar(cfg.modelo, decoded) ||
         (!strstr(decoded, "{shape}") && !strstr(decoded, "{shape?}"))) return orig;
+  }
+  char ttResolvido[16];
+  if (precisaImdb && hookImdb) {
+    Ident d;
+    if (ident(imdb, tmdb, tipo, &d) && !d.tt[0] && d.tm > 0) {
+      int st = hookImdb(d.tm, d.serie, ttResolvido, sizeof ttResolvido);
+      if (st == 0) return orig;
+      if (st > 0) { imdb = ttResolvido; tmdb = d.tm; }
+    }
   }
   pthread_mutex_lock(&trava);
   if (disjuntorAte) {

@@ -1012,6 +1012,9 @@ static void scoutpag_evento(SDL_Keycode k) {
     if (k == SDLK_LEFT) { if (spAba > 0) { spAba--; spCol = 0; spMontar(); spTrocaT = 0.0f; } else sair = 1; }
     else if (k == SDLK_RIGHT && spAba < 2) { spAba++; spCol = 0; spMontar(); spTrocaT = 0.0f; }
     else if (k == SDLK_DOWN) { spLinha = SP_L_CHIPS; spChipFoco = spChipSel; }
+    // Casa (2026-12-15): UP from the tabs had nowhere to go, so the top bar could not be reached from
+    // Discover (owner, 15/12). Leaving upwards lets the router open the bar (saiuPorCima).
+    else if (k == SDLK_UP) sair = 1;
   } else if (spLinha == SP_L_CHIPS) {
     if (k == SDLK_LEFT) { if (spChipFoco > 0) spChipFoco--; else sair = 1; }
     else if (k == SDLK_RIGHT && spChipFoco < spChips() - 1) spChipFoco++;

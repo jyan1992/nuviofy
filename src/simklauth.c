@@ -249,6 +249,13 @@ int simklauth_carregar_perfil(int p) {
   return simklauth_carregar();
 }
 
+// Casa (2026-12-16): simkl.c keys its watched-history cache by profile.
+int simklauth_perfil_atual(void) {
+  int p;
+  pthread_mutex_lock(&trava); p = perfil; pthread_mutex_unlock(&trava);
+  return p;
+}
+
 int simklauth_trocar_perfil(int p) {
   int antes;
   if (p <= 0) p = 1;

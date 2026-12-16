@@ -133,6 +133,8 @@ int main(void) {
   assert(fil_origem_de("continue_watching") == FIL_ORIGEM_APP);
   assert(fil_origem_de("social_activity")   == FIL_ORIGEM_APP);
   assert(fil_origem_de("last_session")      == FIL_ORIGEM_APP);
+  // Casa (2026-12-15): the upcoming movies row is an app row (fixed shape, outside the catalog limit).
+  assert(fil_origem_de("upcoming_movies")   == FIL_ORIGEM_APP);
   assert(fil_origem_de("collection_a24")    == FIL_ORIGEM_COLECAO);
   // A key that only STARTS similar is not a collection: the prefix must match exactly.
   assert(fil_origem_de("collections_movie_x") == FIL_ORIGEM_CATALOGO);

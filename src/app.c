@@ -11,6 +11,7 @@
 //   2. detalhe — camada sobre a tela corrente
 //   3. menu    — camada sobre a tela corrente
 //   4. a tela corrente (home, busca, biblioteca ou ajustes)
+#include "avisodisp.h"
 #include "mediaurl.h"
 #include "arranque.h"
 #include "celbotao.h"
@@ -51,6 +52,7 @@
 #include "discord.h"
 #include "simklauth.h"
 #include "simkl.h"
+#include "reacao.h"
 #include "floppy.h"
 #include "mdbscrobble.h"   // Casa (2026-12-14)
 #include "wetrakr.h"       // Casa (2026-12-14)
@@ -175,6 +177,7 @@ void video_tpk_cdn_arquivo(const char *url, int usenet, int item, int file);
 #include "ilha_voo.h"
 #include "colecoes.h"
 #include "posterprov.h"
+#include "ppimdb.h"
 #include "proximo.h"
 #include "trakt.h"
 #include "visto.h"
@@ -904,6 +907,10 @@ static int saiuPorEsquerda, saiuPorCima;   // a ultima tecla foi ESQUERDA ou CIM
 // um canal minimizado. Manter a regra aqui evita que cada tela invente sua
 // propria nocao de PiP/Guia.
 static int sidebar_permitida(void) {
+  // Casa (2026-12-15): with the top bar the TV guide shows it too (its own preview player does not count as a minimised
+  // channel); the bar sits at y 32..92, clear of the guide header (title left, chips at y 96, clock right).
+  if (tela == TELA_GUIA && ajustes_menu_topo() && !guia_overlay_aberta() &&
+      (!player_mini_ativo() || player_mini_no_guia_ativo())) return 1;
   return tela != TELA_GUIA && tela != TELA_AUDIO_CALIB && !player_mini_ativo();
 }
 #ifdef NV_TOUCH_UI
@@ -1043,8 +1050,57 @@ static int ltdDoGuia;
 // Perfil, nao a home. Qualquer outra troca de tela esquece.
 static int socialDoPerfil;
 
+// Casa (2026-12-15): item 30, the section change SLIDES like the hero (owner, 15/12). On the Nuviofy layout a
+// change between the top-bar sections makes the new screen enter from the side of the bar it sits on, 64 px
+// in 300 ms with a fade, through gfx_deslocar_tela (on top of the screens' own transforms). Left out: the
+// Home and the TV guide (native video holes would not follow the slide) and reduced animations.
+static Uint32 trTelaEm;
+static int trTelaDir;
+// Casa (2026-12-15): THE CARD SLIDE OF THE TOP BAR (owner, 15/12: "it must look like the card passing from right to
+// left"). A section chosen on the bar does not fade in: the outgoing page, kept as a photo (gfx_foto_*), leaves
+// through one side while the new one pushes in from the other, the full screen width, the bar standing still on
+// top. Right to left when the chosen pill sits to the right of the old one (Home -> Discover), the other way back.
+// The photo is taken in the draw pass of the frame after the choice (the router holds the switch for that one
+// frame: the old page no longer exists after trocarTela), and video holes are left out of the photo and of the
+// incoming page while it moves, since the native video cannot follow.
+enum { TR_FOTO_NADA, TR_FOTO_PEDIDA, TR_FOTO_TIRADA };
+static int trFotoEstado, trFotoEspera, trTelaFoto;
+#define TR_TELA_MS 380.0f
+#define TR_TELA_CURTA_MS 300.0f
+static int trTelaOrdem(Tela t) {
+  switch (t) {
+    case TELA_HOME: return 0; case TELA_GUIA: return 1; case TELA_EXPLORAR: return 2; case TELA_BUSCA: return 3;
+    case TELA_BIBLIOTECA: return 4; case TELA_AGENDA: return 5; case TELA_PERFIL: return 6; case TELA_AJUSTES: return 7;
+    default: return -1;
+  }
+}
+static void trTelaArmar(Tela de, Tela para) {
+  int a = trTelaOrdem(de), b = trTelaOrdem(para);
+  trTelaEm = 0;
+  if (a < 0 || b < 0 || para == TELA_HOME || para == TELA_GUIA || !ajustes_home_nuviofy() ||
+      anim_politica_reduzida || ajustes_animacoes_reduzidas()) return;
+  trTelaEm = SDL_GetTicks(); if (!trTelaEm) trTelaEm = 1;
+  trTelaDir = b > a ? 1 : -1;
+  if (trTelaFoto) { gfx_foto_liberar(); trTelaFoto = 0; }
+}
+// 1 when a choice on the bar can take the card slide: Nuviofy layout, full animations, both pills in the bar and no
+// floating mini player (its window lives over every page).
+static int trBarraPode(void) {
+  int a = menu_topo_posicao(menu_destino_anterior()), b = menu_topo_posicao(menu_destino());
+  return ajustes_home_nuviofy() && !anim_politica_reduzida && !ajustes_animacoes_reduzidas() &&
+         a >= 0 && b >= 0 && a != b && !player_mini_ativo() && !player_aberto() && !detail_aberto();
+}
+static void trBarraArmar(void) {
+  int a = menu_topo_posicao(menu_destino_anterior()), b = menu_topo_posicao(menu_destino());
+  trTelaFoto = gfx_foto_ok();
+  if (!trTelaFoto || a < 0 || b < 0 || a == b) { trTelaFoto = 0; gfx_foto_liberar(); return; }
+  trTelaEm = SDL_GetTicks(); if (!trTelaEm) trTelaEm = 1;
+  trTelaDir = b > a ? 1 : -1;
+}
+
 static void trocarTela(Tela nova) {
   if (nova == tela) return;
+  trTelaArmar(tela, nova);
   if (nova != TELA_SOCIAL) socialDoPerfil = 0;
   if (tela == TELA_AJUSTES) ajustes_encerrar();
   if (tela == TELA_LIVETV_DIAG) livetvdiag_encerrar();
@@ -1646,6 +1702,13 @@ static void motivoCanalXtream(char *t, size_t nt, char *d, size_t nd) {
   } else if (aviso == XA_TELAS_CHEIAS) {
     snprintf(t, nt, i18n("Todas as telas da conta Xtream estão em uso (%d de %d)."), c.conexoes, c.maxConexoes);
     snprintf(d, nd, "%s", i18n("Feche o Xtream em outro aparelho e tente de novo."));
+  } else if (cod[0] == '4' && cod[1] == '0' && cod[2] == '0' && cod[3] >= '1' && cod[3] <= '5' && !cod[4]) {
+    // Casa (2026-12-15): Media3 4001-4005 are the TV's own video decoder giving up, not a server
+    // reply: the card said "Server response: 4003" on Rai 1 after it had played for a minute.
+    snprintf(t, nt, "%s", i18n("A TV não conseguiu decodificar este canal."));
+    if (cod[3] == '2' || cod[3] == '3')
+      snprintf(d, nd, i18n("O sinal mudou durante a transmissão (erro %s). Tente de novo em alguns segundos."), cod);
+    else snprintf(d, nd, i18n("Esta TV não suporta o formato de vídeo deste canal (erro %s)."), cod);
   } else if (cod[0]) {
     snprintf(t, nt, "%s", i18n("O provedor não entregou este canal."));
     if (umFormato) snprintf(d, nd, i18n("Resposta do servidor: %s. A conta só permite %s."), cod, umFormato);
@@ -2460,7 +2523,11 @@ static void prepararAoAbrir(void) {
   int lembrada;
   if (!preparoAtivo() || ajustes_fonte_manual() || player_aberto() || player_mini_ativo() ||
       player_retido() || aguardandoFonte || !detail_aberto() || preparoRodando) return;
-  if (addons_estado() == ADD_BUSCANDO || stream_n() < 1 || stream_n_candidatas() < 1) return;
+  if (stream_n() < 1 || stream_n_candidatas() < 1) return;
+  // Casa (2026-12-14): it waited for the LAST add-on, so a page opened for a few seconds never got its source ready.
+  // Now it starts when Play itself would choose (good source, remembered one or the waiting time over). Sources that
+  // arrive later are appended: index and list generation stay valid, so the choice is not made twice.
+  if (addons_estado() == ADD_BUSCANDO && (fontefalha_ativa() || !autoParcialPronto())) return;
   ci = cat_item(detail_indice());
   if (!ci || !ci->imdb[0] || !nv_tipo_vod(ci->tipo)) return;
   idDoAlvo(ci, alvo, sizeof alvo);
@@ -3468,6 +3535,7 @@ static void renovarVodInterrompido(void) {
   aguardandoFonte = 2; fontePedidoGeracao = geracao; fonteEscolhida = -2;
   limparFontePendente();
   player_voltar_a_esperar();
+  player_queda_renovar();   // Casa (2026-12-15): a drop, not an opening: no full loading screen
   player_toast(i18n("Conexão caiu, reconectando…"), 3000);
   if (pedirFonteJob(FJOB_RENOVAR_VOD, geracao, alvo, 0) < 0) {
     vodRenovandoDesde = 0; aguardandoFonte = 0;
@@ -3724,6 +3792,14 @@ static void tocarCanal(const CatItem *it) {
   if (ni < 0) ni = cat_acrescentar(it);
   if (ni < 0) return;
   limparFonteVOD();
+  // Casa (2026-12-15): zapping without black: the old channel's last frame stays on screen until the new one
+  // shows its first (NvPlayer.zapCongelar). Only full screen: in the PiP or the guide preview it would cover the page.
+  // Casa (2026-12-15): and quadro(6) asks the Android player to keep the decoder for the next channel (NvPlayer.zapSegurar),
+  // in the guide preview too: the old picture stays until the new one replaces it, no black and no new player.
+  if (player_aberto() && player_id_canal()[0]) {
+    cacheboost_backend_quadro(6);
+    if (player_video_tela_cheia()) cacheboost_backend_quadro(5);
+  }
   if (player_aberto() || player_retido()) player_encerrar();
   diagnostico_cancelar_vazao();
   player_abrir(ni, NULL);
@@ -3767,8 +3843,16 @@ static void cwRetidoSincronizar(void) {
   char antes[64];
   cw_retido_tambem_definir(ajustes_cw_retido_tambem());
   snprintf(antes, sizeof antes, "%s", cw_retido());
-  if (!cw_retido_definir(cw_retido_escolher(ajustes_relogio_ligado() || ajustes_home_nuviofy(), ilhacart_vivo_imdb(),
-                                            home_retomar_imdb())))
+  // Casa (2026-12-14): "Retomar agora" off hides the strip (any Home) and the mini window (Nuviofy). Nothing holds the title
+  // then, so it stays in (or goes back to the front of) "Continuar assistindo" and never vanishes from both places. With the
+  // clock on, a classic Home keeps the island card, which is the clock's own and still holds it. The live card is dropped
+  // too (ilhacart_player_saiu no longer makes it; this clears one made before the switch was turned off).
+  // Casa (2026-12-15): the switch now wins in every Home, clock card included (owner: "Resume now" off everywhere).
+  if (!ajustes_retomar_agora() && ilhacart_vivo_imdb()[0]) ilhacart_esquecer_vivo();
+  if (!cw_retido_definir(!ajustes_retomar_agora()
+                           ? ""
+                           : cw_retido_escolher(ajustes_relogio_ligado() || ajustes_home_nuviofy(), ilhacart_vivo_imdb(),
+                                                home_retomar_imdb())))
     return;
   if (antes[0] && !cw_retido_exclui(antes)) {
     int i = cat_indice_por_imdb(antes);
@@ -3922,15 +4006,55 @@ static void perfilEncerrarSessao(void) {
 }
 
 // Casa (2026-12-14): a Reddit user had every synopsis in English: the public build ships no TMDB key, and
-// nothing said so. Once, after 20 s on the Home (the account's key has arrived by then, if there is one), a
-// notice explains where the person's own free key goes. Dismissed, it never returns (avisodisp).
+// nothing said so. A notice explains where the person's own free key goes.
+// Casa (2026-12-15): the owner saw it on every opening and even with a key that worked. It came from a 20 s
+// timer that guessed. Now it needs proof, and is said at most once per run and once per cause on this TV:
+//   - refused key: a TMDB API request answered 401 (rede_tmdb_recusou), whatever key was in use; once per key;
+//   - missing key: still no key at all after the account cycle had its chance to bring one
+//     (sync_perfil_pronto), or after 90 s on the Home when there is no account cycle.
+// A working build key never gets a 401 and is never empty, so with it the notice cannot appear.
+// The mark is per TV (tmdb-aviso.txt), not per profile: the key belongs to the TV, not to who is watching.
+#define TMDB_AVISO_ARQ "tmdb-aviso.txt"
 static float avisoTmdbHomeS;
+static int avisoTmdbDito;   // Casa (2026-12-15): once per run, also across profile switches
+static int avisoTmdbJaDito(const char *causa) {
+  char *t = dados_ler(TMDB_AVISO_ARQ);
+  int r = t && strstr(t, causa) != NULL;
+  free(t);
+  return r;
+}
+static void avisoTmdbMarcar(const char *causa) {
+  char *t = dados_ler(TMDB_AVISO_ARQ), buf[320];
+  snprintf(buf, sizeof buf, "%s%s\n", t && strlen(t) < 256 ? t : "", causa);
+  free(t);
+  dados_gravar(TMDB_AVISO_ARQ, buf);
+}
 static void avisoTmdbPasso(float dt) {
-  if (avisoTmdbHomeS < 0 || !app_home_recebe_teclas()) return;
+  int recusou, semChave;
+  if (avisoTmdbDito || avisoTmdbHomeS < 0 || !app_home_recebe_teclas()) return;
   avisoTmdbHomeS += dt;
-  if (avisoTmdbHomeS < 20.0f) return;
-  avisoTmdbHomeS = -1;
-  if (desc_chave_tmdb_reserva()[0]) return;
+  recusou = rede_tmdb_recusou();
+  semChave = !desc_chave_tmdb_reserva()[0] &&
+             (sync_perfil_pronto() ? avisoTmdbHomeS >= 5.0f : avisoTmdbHomeS >= 90.0f);
+  if (!recusou && !semChave) return;
+  avisoTmdbDito = 1;
+  if (recusou) {
+    // A refused key is marked with a hash of that key (never the key itself): the same bad key is not
+    // announced on every opening, but a new key that is refused again is.
+    char causa[32];
+    const char *k = desc_chave_tmdb_reserva();
+    unsigned h = 5381u;
+    while (*k) h = h * 33u + (unsigned char)*k++;
+    snprintf(causa, sizeof causa, "recusada-%08x", h);
+    if (avisoTmdbJaDito(causa)) return;
+    avisoTmdbMarcar(causa);
+    avisos_modo_seguro("tmdb-chave-recusada", i18n("Chave do TMDB"),
+                       i18n("O TMDB recusou a chave: as sinopses ficam em inglês e faltam elenco e trailers. Confira Chave do TMDB nos Ajustes."));
+    return;
+  }
+  // The old per-profile mark (2026-12-14) still counts: whoever saw it then is not told again.
+  if (avisoTmdbJaDito("sem-chave") || avisodisp_tem("tmdb-sem-chave-dito")) return;
+  avisoTmdbMarcar("sem-chave");
   avisos_modo_seguro("tmdb-sem-chave", i18n("Chave do TMDB"),
                      i18n("Sem a sua chave do TMDB as sinopses ficam em inglês e faltam elenco e trailers. Ela é gratuita: procure Chave do TMDB nos Ajustes."));
 }
@@ -5041,6 +5165,7 @@ void app_atualizar(float dt, Uint32 agora) {
   // logo e lido direto por descoberta.c, que ja depende dos Ajustes.
   artehero_fundo_addon(ajustes_fundo_addon());
   posterprov_preferir_addon(ajustes_poster_addon());
+  posterprov_hook_imdb(ppimdb_obter);   // Casa (2026-12-15): issue #6, see ppimdb.c
   col_arte_conta(ajustes_col_arte_conta());
   // O backend precisa progredir mesmo no login, perfis e transicoes que
   // retornam cedo: seek pendente no Tizen e prazo de recuo DV no webOS.
@@ -5125,8 +5250,19 @@ void app_atualizar(float dt, Uint32 agora) {
   // integer compare per frame, no network here.
   if (servidores_passo()) desc_repetir_silencioso();
   simklauth_passo((unsigned)agora);
+  reacao_simkl_passo((unsigned)agora);   // Casa (2026-12-14): Simkl ratings into the app (no network on this thread)
   if (!player_aberto()) simkl_scrobble_retentar();
   floppy_passo((unsigned)agora);
+  // Casa (2026-12-15): a M3U list that could not be read says so on screen (Reddit promise), without the address.
+  { int st = 0, er = m3u_erro_pegar(&st);
+    if (er) {
+      char t[240];
+      if (er == M3U_ERRO_PAGINA) snprintf(t, sizeof t, "%s", i18n("A lista M3U respondeu com uma página da web, não com canais. Confira o link."));
+      else if (er == M3U_ERRO_VAZIA) snprintf(t, sizeof t, "%s", i18n("A lista M3U não tem canais. Confira o link."));
+      else if (st > 0) snprintf(t, sizeof t, i18n("A lista M3U não foi baixada (HTTP %d). Confira o link ou o provedor."), st);
+      else snprintf(t, sizeof t, "%s", i18n("A lista M3U não respondeu. Confira a conexão ou o link."));
+      ilha_avisar("m3u-erro", ILHA_ERRO, "aj_triangle-alert", t, 8000u, 0);
+    } }
 
   if (tela == TELA_ESCOLHA_PERFIL) {
     sync_passo((unsigned)agora);
@@ -5791,7 +5927,24 @@ void app_atualizar(float dt, Uint32 agora) {
   { int c = menu_pediu_colecao();
     const ColFolder *pf = c >= 0 ? col_folder(c) : NULL;
     if (pf) vertudo_colecao(pf); }
-  if (menu_mudou_destino()) {
+  // Casa (2026-12-15): the card slide, see trBarraPode. A choice holds the switch for one frame while the draw pass
+  // takes the photo of the page that is leaving; if no frame draws it (three updates), the switch goes on plain.
+  int mudouDestino = menu_mudou_destino(), slideBarra = 0;
+  if (mudouDestino && trFotoEstado != TR_FOTO_NADA) {
+    trFotoEstado = TR_FOTO_NADA;   // a second choice before the photo: switch plain to the latest one
+    // Casa (2026-12-15): and the photo already taken (TIRADA) is not left holding ~6 MB until the next slide.
+    if (!trTelaFoto) gfx_foto_liberar();
+  } else if (mudouDestino && trBarraPode()) {
+    // Casa (2026-12-15): a slide still running ends here: the new photo overwrites the same texture, and the
+    // old slide would show it (one-frame jump), then trTelaArmar would free it.
+    if (trTelaFoto) { gfx_foto_liberar(); trTelaFoto = 0; trTelaEm = 0; }
+    trFotoEstado = TR_FOTO_PEDIDA; trFotoEspera = 0; mudouDestino = 0;
+  } else if (trFotoEstado == TR_FOTO_PEDIDA && ++trFotoEspera > 3) {
+    trFotoEstado = TR_FOTO_NADA; mudouDestino = 1;
+  } else if (trFotoEstado == TR_FOTO_TIRADA) {
+    trFotoEstado = TR_FOTO_NADA; mudouDestino = 1; slideBarra = 1;
+  }
+  if (mudouDestino) {
     switch (menu_destino()) {
       case MENU_GUIA:
         // PiP ativo: overlay sobre o mini (recomendacao backlog C) em vez da
@@ -5819,13 +5972,21 @@ void app_atualizar(float dt, Uint32 agora) {
         else trocarTela(TELA_HOME);
         break;
     }
+    if (slideBarra) trBarraArmar();
   }
   // Pedidos de abrir um titulo, vindos de qualquer tela.
   if (!detail_aberto() && !player_aberto()) {
     int idx = -1;
     HomeItem it;
     SpotPedido pedPessoa;
-    if (tela == TELA_HOME && home_pediu_abrir()) {
+    int ctxTrailer = 0;
+    const int ctxTit = ctx_pediu_titulo(&ctxTrailer);
+    if (ctxTit >= 0) {
+      // Casa (2026-12-15): from the held-OK menu. On the home the page still grows out of the card.
+      if (tela == TELA_HOME && home_item_focado(&it) && it.indice == ctxTit && it.arte) abrirTitulo(&it, 1, 1);
+      else abrirPorIndice(ctxTit);
+      if (ctxTrailer && detail_aberto()) detail_pedir_trailer();
+    } else if (tela == TELA_HOME && home_pediu_abrir()) {
       if (home_item_focado(&it)) abrirTitulo(&it, 1, 1);
     } else if (tela == TELA_EXPLORAR && explorar_pediu_abrir(&idx)) {
       abrirPorIndice(idx);
@@ -6563,6 +6724,36 @@ void app_atualizar(float dt, Uint32 agora) {
       fflush(stdout);
       int prox = stream_canal_proxima(canalFonteIdx);
       const Stream *s;
+      // Casa (2026-12-15): a live channel that had been playing and then hits a decoder error
+      // (Media3 4001-4005: on the Mi Box Rai 1 crashed the hardware decoder after 57 s, right as
+      // the broadcast changed audio rate and picture size) is not a dead source: the next source
+      // is usually the same feed in another format and it costs a second connection to a
+      // one-screen provider. Reopen the SAME source, at most 3 times in 5 minutes per channel.
+      { static char decId[64];
+        static int decIdx = -1, decVezes;
+        static Uint32 decDesde;
+        const char *e = video_erro_texto();
+        const Stream *mesma = stream_item(canalFonteIdx);
+        if (decIdx != canalFonteIdx || strncmp(decId, player_id_canal(), sizeof decId - 1) ||
+            SDL_GetTicks() - decDesde > 300000u) {
+          snprintf(decId, sizeof decId, "%s", player_id_canal());
+          decIdx = canalFonteIdx; decVezes = 0; decDesde = SDL_GetTicks();
+        }
+        // Only a decoder that fell over while playing (4002/4003 with a frame already shown): 4001/4004/4005 at
+        // open are deterministic (no decoder, unsupported format) and must move on at once.
+        if (mesma && !canalGravado() && e && !strncmp(e, "400", 3) && (e[3] == '2' || e[3] == '3') &&
+            video_pronto() && desde > 10000u && decVezes < 3) {
+          static char viaProxy[NV_MEDIA_URL_MAX + 128];
+          decVezes++;
+          printf("[canal] decoder error after %u ms of playback: reopening source %d (%d/3)\n",
+                 (unsigned)desde, canalFonteIdx, decVezes);
+          fflush(stdout);
+          marco("canal: decoder caiu, reabrindo a mesma fonte");
+          canalFonteDesde = SDL_GetTicks();
+          player_definir_fonte(urlCanal(mesma, viaProxy, sizeof viaProxy));
+          return;
+        }
+      }
       // Try the other route once before advancing: proxy -> direct (#283),
       // or webOS direct -> proxy when bytes arrived without a decoder (#625).
       if (retentarCanal()) return;
@@ -6783,7 +6974,8 @@ void app_atualizar(float dt, Uint32 agora) {
     if (aguardandoFonte != 2 && guia_pediu_canal(&it)) {
       // OK num canal que nao e o do preview abre em tela cheia: a sessao do
       // preview sai antes (miniGuia armado mandaria o canal novo para o preview).
-      if (player_mini_no_guia_ativo()) player_fechar_mini();
+      // Casa (2026-12-15): a still frame left by a guide zap (preview-sized) must not sit under the full screen.
+      if (player_mini_no_guia_ativo()) { cacheboost_backend_quadro(9); player_fechar_mini(); }
       catchupDoGuia = 1;
       tocarCanal(&it);
     } }
@@ -6793,17 +6985,31 @@ void app_atualizar(float dt, Uint32 agora) {
     if (aguardandoFonte != 2 && guia_pediu_preview(&it)) {
       // UMA conexao por vez (conta limitada ou nao): o preview novo so abre
       // depois de a sessao anterior estar fechada — nunca duas no ar.
-      if (player_mini_no_guia_ativo() && strcmp(player_id_canal(), it.imdb))
+      if (player_mini_no_guia_ativo() && strcmp(player_id_canal(), it.imdb)) {
+        // Casa (2026-12-15): browsing the guide zaps like full screen does (owner's request): before the old
+        // channel is closed, quadro(6) keeps its player and picture for the next channel (NvPlayer.zapSegurar)
+        // and quadro(5) copies its last frame into the preview's rectangle (NvPlayer.zapCongelar). The hero keeps
+        // the hole open over that still picture (guia.c, desenharHero) until the new first frame: no logo, no
+        // black, no plasma. The kept player is paused, so the picture really stands still, but its stream is only
+        // closed when the new channel's source replaces it in the same player (setMediaSource): one connection at a
+        // time is guaranteed only on a limited account, where the player is never kept and is released first.
+        if (player_id_canal()[0]) { cacheboost_backend_quadro(6); cacheboost_backend_quadro(5); }
         player_fechar_mini();
+      }
       float x, y, w, h;
       guia_preview_rect(&x, &y, &w, &h);
       player_mini_no_guia(x, y, w, h);
       player_manter_mini();
       tocarCanal(&it);
     } }
-  if (guia_pediu_parar_preview() && player_mini_no_guia_ativo()) player_fechar_mini();
+  // Casa (2026-12-15): quadro(9) drops a guide zap's still frame with the preview, or it stayed up to 12 s and the
+  // next film or channel opened its hole on it (player.c, quadroMorno).
+  if (guia_pediu_parar_preview() && player_mini_no_guia_ativo()) { cacheboost_backend_quadro(9); player_fechar_mini(); }
   // OK no canal que ja toca no preview: tela cheia crescendo, SEM carregar.
   if (guia_pediu_restaurar() && player_mini_no_guia_ativo()) {
+    // Casa (2026-12-15): OK on a channel still loading after a guide zap: the held picture is the preview's size and
+    // would stay a small box in the middle of the full screen; the normal loading screen takes its place.
+    if (player_carregando()) cacheboost_backend_quadro(9);
     player_restaurar();
     printf("[guia] preview -> tela cheia no mesmo fluxo\n");
     fflush(stdout);
@@ -6816,8 +7022,10 @@ void app_atualizar(float dt, Uint32 agora) {
   // Sessao do preview sem guia na tela (saiu por um caminho que nao passou
   // pelo sair() do guia): nao fica tocando escondida.
   if (player_mini_no_guia_ativo() && !player_janela_animando(NULL, NULL, NULL, NULL) &&
-      (tela != TELA_GUIA || !guia_aberta()))
+      (tela != TELA_GUIA || !guia_aberta())) {
+    cacheboost_backend_quadro(9);   // Casa (2026-12-15): with the preview goes a guide zap's still frame
     player_fechar_mini();
+  }
 
   // CH+/- COM CANAL NO AR: zap na ordem do guia (`dir` e o deslocamento que o
   // debounce do player somou, nao so +1/-1). A lista pode ainda nao ter
@@ -7173,6 +7381,26 @@ static void desenharCtxDoPainel(Uint32 agora) {
   ctx_desenhar(agora);
 }
 
+// Casa (2026-12-15): the current section's own drawing, shared by the frame and by the photo of the card slide.
+static void desenharTelaAtual(Uint32 agora) {
+  switch (tela) {
+    case TELA_EXPLORAR:   explorar_desenhar(agora);   break;
+    case TELA_GUIA:       guia_desenhar(agora);       break;
+    case TELA_BUSCA:      busca_desenhar(agora);      break;
+    case TELA_BIBLIOTECA: biblioteca_desenhar(agora); break;
+    case TELA_AGENDA:     agendaui_desenhar(agora);   break;
+    case TELA_PERFIL:     perfil_desenhar(agora);     break;
+    case TELA_SOCIAL:     amigoperfil_desenhar(agora);     break;
+    case TELA_ADDONS:     addonsui_desenhar(agora);   break;
+    case TELA_PLUGINS:    pluginsui_desenhar(agora);  break;
+    case TELA_AJUSTES:    ajustes_desenhar(agora);    break;
+    case TELA_DIAGNOSTICO: diagnostico_desenhar(agora); break;
+    case TELA_LIVETV_DIAG: livetvdiag_desenhar(agora); break;
+    case TELA_AUDIO_CALIB: audcalib_desenhar(agora); break;
+    default:              home_desenhar(agora);       break;
+  }
+}
+
 // TUDO QUE FICA ATRAS DO PAINEL DE SALVOS: a tela, "Ver tudo", o cartaz com
 // menu, o detalhe e o menu lateral. Funcao propria para spainel_fundo poder
 // pinta-la direto ou uma vez so, dentro do FBO do fundo parado.
@@ -7184,22 +7412,41 @@ static void desenharAtrasDoPainel(void *ctx) {
 #ifdef NV_TOUCH_UI
     sidebarToqueRegistrar(0);
 #endif
-    switch (tela) {
-      case TELA_EXPLORAR:   explorar_desenhar(agora);   break;
-      case TELA_GUIA:       guia_desenhar(agora);       break;
-      case TELA_BUSCA:      busca_desenhar(agora);      break;
-      case TELA_BIBLIOTECA: biblioteca_desenhar(agora); break;
-      case TELA_AGENDA:     agendaui_desenhar(agora);   break;
-      case TELA_PERFIL:     perfil_desenhar(agora);     break;
-      case TELA_SOCIAL:     amigoperfil_desenhar(agora);     break;
-      case TELA_ADDONS:     addonsui_desenhar(agora);   break;
-      case TELA_PLUGINS:    pluginsui_desenhar(agora);  break;
-      case TELA_AJUSTES:    ajustes_desenhar(agora);    break;
-      case TELA_DIAGNOSTICO: diagnostico_desenhar(agora); break;
-      case TELA_LIVETV_DIAG: livetvdiag_desenhar(agora); break;
-      case TELA_AUDIO_CALIB: audcalib_desenhar(agora); break;
-      default:              home_desenhar(agora);       break;
+    // Casa (2026-12-15): item 30, see trTelaArmar; the photo of the page that leaves, see trBarraPode. The photo
+    // is taken before anything of this frame is drawn on the screen.
+    if (trFotoEstado == TR_FOTO_PEDIDA) {
+      if (gfx_foto_comecar()) {
+        gfx_sem_recorte();
+        glClearColor(NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        desenharTelaAtual(agora);
+        gfx_foto_terminar();
+      }
+      trFotoEstado = TR_FOTO_TIRADA;
     }
+    { float grupoAnt = gfx_opacidade_grupo;
+      int desliza = 0;
+      if (trTelaEm) {
+        // Casa (2026-12-15): a switch armed inside the update can be stamped after this frame's clock: start at 0.
+        float dur = trTelaFoto ? TR_TELA_MS : TR_TELA_CURTA_MS;
+        float k = agora < trTelaEm ? 0.0f : (float)(agora - trTelaEm) / dur;
+        if (k >= 1.0f) { trTelaEm = 0; if (trTelaFoto) { gfx_foto_liberar(); trTelaFoto = 0; } }
+        else if (trTelaFoto) {
+          // Smootherstep: the two pages move as one card, no fade.
+          float e = k * k * k * (k * (k * 6.0f - 15.0f) + 10.0f);
+          gfx_foto_desenhar(-trTelaDir * NV_TELA_W * e);
+          gfx_deslocar_tela(trTelaDir * NV_TELA_W * (1.0f - e));
+          gfx_furos_suprimir(1);
+          desliza = 1;
+        } else {
+          float e = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
+          gfx_deslocar_tela(trTelaDir * 64.0f * (1.0f - e));
+          gfx_opacidade_grupo = grupoAnt * (0.25f + 0.75f * e);
+          desliza = 1;
+        }
+      }
+      desenharTelaAtual(agora);
+      if (desliza) { gfx_deslocar_tela(0.0f); gfx_furos_suprimir(0); gfx_opacidade_grupo = grupoAnt; } }
   }
   CAMADA_SE(vertudo_aberta());
 #ifdef NV_TOUCH_UI
@@ -7244,7 +7491,9 @@ static void desenharAtrasDoPainel(void *ctx) {
   // significa "nao pinte a faixa", no de fora significava "nao exista".
   // Com a pagina do titulo aberta, so a barra aberta POR CIMA dela
   // (menu_sobre), ate recolher; a rail fixa nao aparece na pagina.
-  if (menu_visivel() && sidebar_permitida() && (!detail_aberto() || menu_sobre())) {
+  // Casa (2026-12-15): the full-screen usage guide in Settings hides the top bar, which used to cover its small headers.
+  if (menu_visivel() && sidebar_permitida() && (!detail_aberto() || menu_sobre()) &&
+      !(tela == TELA_AJUSTES && ajustes_guia_aberto())) {
     // Layout Dinamica: a pilula da barra fica no canto das telas do menu, no
     // lugar do titulo delas (que nao e desenhado: menu_pilula_titulo). Na
     // home some com a pagina rolada. Telas fora do menu (Addons, Social,
@@ -7252,10 +7501,12 @@ static void desenharAtrasDoPainel(void *ctx) {
     // barra abre pelo ESQUERDA na borda e pela faixa do ponteiro.
     menu_pilula_mostrar(vertudo_aberta() || detail_aberto() ? -1.0f   // "Ver tudo"/colecao/pagina tem cabecalho proprio
                         : tela == TELA_HOME ? home_topo_fracao()
-                        : ajustes_menu_topo() ? -1.0f   // #461: a barra no topo fechada so mora na home
-                        : (tela == TELA_EXPLORAR || tela == TELA_BUSCA ||
+                        // Casa (2026-12-15): the top bar stays visible on every menu screen (TV guide included); only the
+                        // screens with their own header (Ver tudo, collection, title page: -1 above) and the player lack it.
+                        : (tela == TELA_EXPLORAR || tela == TELA_BUSCA || tela == TELA_GUIA ||
                            tela == TELA_BIBLIOTECA || tela == TELA_AGENDA ||
-                           tela == TELA_PERFIL || tela == TELA_AJUSTES) ? 1.0f : -1.0f);
+                           tela == TELA_PERFIL ||
+                           (tela == TELA_AJUSTES && (!ajustes_menu_topo() || ajustes_home_nuviofy()))) ? 1.0f : -1.0f);
     CAMADA_SE(menu_aberto());
     menu_desenhar(agora);
   }
@@ -7404,7 +7655,8 @@ static int relogioCabe(void) {
   // AJUSTES NO GLASS UI (mockup de 03/10): o relogio fica no canto, em cima da
   // ilha de categorias — a tela nao tem mais titulo ali. Com folha, vinculo ou
   // teclado por cima ele some, como na home com um cartao na frente.
-  if (tela == TELA_AJUSTES) return !menu_aberto() && ajustes_relogio_cabe();
+  // Casa (2026-12-15): no clock pill over the full-screen usage guide (it covered the chapter line and the right-hand eyebrow).
+  if (tela == TELA_AJUSTES) return !menu_aberto() && ajustes_relogio_cabe() && !ajustes_guia_aberto();
   // BARRA DA APPLE TV ABERTA: o cabecalho do painel ja tem relogio; a ilha no
   // canto mostrava a mesma hora duas vezes (captura da TCL, 11:29 + 11:29).
   if (!menu_relogio_cabe()) return 0;

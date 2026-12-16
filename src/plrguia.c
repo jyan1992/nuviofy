@@ -15,7 +15,8 @@
 
 // Measures of NuvioTV ARC (ParentalGuideOverlay.kt) in 1080p pixels, a
 // bit larger: the owner finds the player's letters small (01/12).
-#define PG_X        64.0f   // = PLR_MARGEM
+// Casa (2026-12-15): 40 instead of 64, and 8 s of reading instead of 5 (asked by the owner).
+#define PG_X        40.0f
 #define PG_Y        56.0f
 #define PG_LINHA_W   6.0f
 #define PG_LISTA_X  20.0f   // da barra ate o texto
@@ -31,7 +32,7 @@
 #define T_ITEM_OUT  0.15f
 #define T_LIN_OUT   0.30f
 #define T_CONT_OUT  0.20f
-#define T_ESPERA    5.00f
+#define T_ESPERA    8.00f
 
 static float mostrado(int n)  { return T_CONT_IN + T_LIN_IN + n * (0.08f + T_ITEM_IN); }
 static float fimEspera(int n) { return mostrado(n) + T_ESPERA; }

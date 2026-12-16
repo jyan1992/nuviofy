@@ -674,7 +674,16 @@ void intro_definir_capitulos(const IntroTrecho *v,int n){
       ultimo.id,ultimo.t,ultimo.e,nTrechos);fflush(stdout);}
   pthread_mutex_unlock(&trava);
 }
-void intro_desligar(void){pthread_mutex_lock(&trava);geracao++;nTrechos=nCreditosLimitados=0;nCapTr=0;botaoVis=0;botaoIdx=-1;temUltimo=0;falhou=0;pthread_mutex_unlock(&trava);}
+// Casa (2026-12-16): test stretch (intro_teste_trecho): accepted by valido() without the window checks.
+static int testeAtivo;static IntroTrecho testeTr;
+void intro_teste_trecho(double ini,double fim,int tipo){
+  IntroTrecho v={ini,fim,tipo,0};
+  pthread_mutex_lock(&trava);
+  testeTr=v;testeAtivo=1;
+  nCapTr=0;capTr[nCapTr++]=v;fundirCapitulos();
+  pthread_mutex_unlock(&trava);
+}
+void intro_desligar(void){pthread_mutex_lock(&trava);testeAtivo=0;geracao++;nTrechos=nCreditosLimitados=0;nCapTr=0;botaoVis=0;botaoIdx=-1;temUltimo=0;falhou=0;pthread_mutex_unlock(&trava);}
 
 // MEDIA DURATION AND TYPE (movie/series), to refuse absurd windows.
 static double durMidia;static int ehFilme;
@@ -776,7 +785,8 @@ static char mostrado[8];          // o botao deste trecho ja apareceu sozinho
 static int valido(int i){
   const char *m;int ok;
   if(verGer!=geracao){memset(veredito,0,sizeof veredito);memset(mostrado,0,sizeof mostrado);verGer=geracao;botaoIdx=-1;botaoVis=0;}
-  ok=intro_janela_ok(trechos[i].tipo,trechos[i].inicio,trechos[i].fim,durMidia,ehFilme,&m);
+  if(testeAtivo&&trechos[i].inicio==testeTr.inicio&&trechos[i].fim==testeTr.fim){ok=1;m="teste";}
+  else ok=intro_janela_ok(trechos[i].tipo,trechos[i].inicio,trechos[i].fim,durMidia,ehFilme,&m);
   // Logs once per verdict (it changes if the real duration arrives later).
   if(veredito[i]!=(ok?1:-1)){
     veredito[i]=(signed char)(ok?1:-1);

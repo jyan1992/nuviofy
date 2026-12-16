@@ -1,4 +1,5 @@
 // Bootstrap: janela, contexto GL, loop e telemetria. Toda a UI vive nos modulos.
+#include "teclach.h"
 #include "app_id.h"
 #include "arranque.h"
 #include "swapint.h"
@@ -83,6 +84,7 @@
 #include "sessao.h"
 #include "perfis.h"
 #include "sync.h"
+#include "contalib.h"   // Casa (2026-12-15): contalib_definir_genero
 #include "traktauth.h"
 #include "simklauth.h"
 #include "floppy.h"
@@ -327,6 +329,16 @@ static int teclaCh(const SDL_Event *e) {
 #endif
   return e->key.keysym.scancode == (SDL_Scancode)NV_SCANCODE_CH_UP;
 }
+// Casa (2026-12-15): the raw CH- counts as proof too: a remote with CH- has CH+ as well, and the
+// hints that name CH+/CH- (teclach.h) should not wait for a CH+ press that may come much later.
+static int teclaChMenos(const SDL_Event *e) {
+  if (e->type != SDL_KEYDOWN) return 0;
+#if defined(NV_ANDROID) || defined(NV_TPK) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
+  if (e->key.keysym.sym == SDLK_F8) return 1;
+#endif
+  return e->key.keysym.scancode == (SDL_Scancode)NV_SCANCODE_CH_DOWN;
+}
+// Casa (2026-12-14): the first press proves that this remote has the key (teclach.h).
 static void entregarCh(SDL_Event *e) {
   remapCanal(e);
   app_evento(e);
@@ -1786,6 +1798,9 @@ int main(int argc, char **argv) {
   trakt_carregar(dirArte);
   desc_tmdb(dirArte);
   desc_espera_addons_definir(esperaAddonsDaConta);
+  // Casa (2026-12-15): language poster and title of the cards from the localized cache (artehero.h).
+  artehero_definir_loc(desc_loc_arte);
+  contalib_definir_genero(desc_genero_pt);   // Casa (2026-12-15): account genres in the interface language
   desc_iniciar();
   // RESOLUCAO DE LAYOUT, e nao metade: o snapshot e o fundo parado atras do
   // painel de Salvos (app.c), e a esquerda dele e uma faixa de 1120 px da home
@@ -2009,6 +2024,7 @@ int main(int argc, char **argv) {
 #endif
       // CH+ segurado x tocado (central.h). Com canal na tela (zap) ele segue
       // direto, sem atraso.
+      if (teclaCh(&e) || teclaChMenos(&e)) teclach_vista();   // Casa (2026-12-15): CH- proves it too
       if (teclaCh(&e) && central_tecla(&e, !app_zap_ativo() && app_central_pode())) continue;
       remapCanal(&e);
       // TECLA DESCONHECIDA, UMA LINHA CADA, UMA VEZ SO.
@@ -2239,6 +2255,7 @@ int main(int argc, char **argv) {
     ajustes_idioma_auto_tick();   // locale da TV (webOS): chega de um fio
     corviva_quadro(dt, ajustes_cor_viva(), ajustes_cor_logo(),
                    ajustes_animacoes_reduzidas());
+    home_fundo_quadro(dt);
     ajustes_textura_quadro();   // Textura: a do titulo em cena vai ao gfx
     fUpd = NV_DT(t0);
 
@@ -2673,6 +2690,8 @@ int main(int argc, char **argv) {
         } }
       quadros = 0; ultRelato = agora; pior = 0; janks = 0; piorTxtMs = 0; piorTxtN = 0;
       txt_despejos = 0;
+      // Casa (2026-12-15): churn diagnosis, see tex_diag_maiores().
+      { extern void tex_diag_maiores(void); if (tex_despejos >= 30) tex_diag_maiores(); }
       tex_despejos = 0; tex_despejos_quentes = 0;
       dados_desc_zerar();
       pEv=pBomb=pUpd=pDes=pSwap=pAux=pClr=0;

@@ -229,7 +229,8 @@ static char colNome[80];
 // The collection's own art (poster w342 and backdrop w780, absolute URL) and its synopsis: the page's mini card and the saga's list screen.
 static char colCapa[160], colFundo[160], colSinopse[600];
 // Ficha tecnica e trailers: mesma viagem /movie/<id> da colecao.
-static char fichaStatus[32], fichaPaises[160], fichaCert[12], fichaLanc[16], fichaDigital[16];
+static char fichaStatus[32], fichaPaises[160], fichaCert[24], fichaLanc[16], fichaDigital[16];
+static char fichaCertIt[12];   // Casa (2026-12-15): item 52, the Italian certification alone, for the "Official age" badge style
 // ORIGINAL LANGUAGE of the title, from TMDB's `original_language`. It comes in the SAME body of /movie/<id> and /tv/<id> that this file already downloads: no extra trip. Empty when TMDB does not answer, and empty is a state to handle, not an error: whoever reads it falls back to the earlier behaviour.
 //
 // Cinemeta does NOT have this field. Checked on 17/09 on tt0118799 (La vita e bella): it returns `country` = "Italy", which is the PRODUCTION country. Deriving the language from the country gets every co-production and every multilingual country wrong, so that derivation does not exist here.
@@ -415,6 +416,9 @@ static void urlFicha(char *dst, size_t cap, int serie, long idT,
                      int datas, int trailers, int mais, const char *original) {
   char append[80] = "", langs[24] = "", extra[48] = "";
   if (!serie && datas) snprintf(append, sizeof append, "release_dates");
+  // Casa (15/12/2026): item 52, the series' age rating lives in content_ratings (release_dates is films only), and it was never
+  // asked for: the Details page could not show a rating badge on any series. Same toggle as the films' dates.
+  if (serie && datas) snprintf(append, sizeof append, "content_ratings");
   if (trailers) {
     snprintf(append + strlen(append), sizeof append - strlen(append), "%svideos", append[0] ? "," : "");
     idiomasDeVideo(idioma, original, langs, sizeof langs);
@@ -1119,13 +1123,29 @@ static void *buscar(void *arg) {
         }
 
         // Age rating: release_dates.results[] has one block per country, and each block has release_dates[] with `certification`. We prefer BR; failing that, US; failing both, the first non-empty one that appears. Many countries bring the key with an EMPTY string, and accepting the first occurrence without looking at the content filled the badge with nothing.
-        if (!serie && ajustes_tmdb_datas())
-        { const char *res = js_array(corpo, fimC, "results");
-          char br[12] = "", us[12] = "", qq[12] = "";
+        // Casa (15/12/2026): item 52, also for SERIES, from content_ratings.results[] ({iso_3166_1, rating}, one per country,
+        // no inner list): the same country preference and the same "code (country)" form as the film.
+        if (ajustes_tmdb_datas())
+        { const char *res = NULL;
+          if (!serie) res = js_array(corpo, fimC, "results");
+          else {
+            const char *cr = strstr(corpo, "\"content_ratings\"");
+            if (cr) cr = strchr(cr, '{');
+            res = cr ? js_array(cr, js_fim(cr), "results") : NULL;
+          }
+          char br[12] = "", us[12] = "", qq[12] = "", lo[12] = "", reg[4] = "", qqPais[4] = "";
+          char itc[12] = "";   // Casa (2026-12-15): item 52, published with fichaCert below
+          // Casa (2026-12-15): the owner (Italian UI) saw "L", the Brazilian rating. The country of the
+          // user's TMDB language comes first ("it-IT" -> IT), then US, then BR as before; a Brazilian
+          // user still gets BR first because their region is BR.
+          { const char *li = desc_tmdb_idioma(), *h = li ? strchr(li, '-') : NULL;
+            if (h && h[1] && h[2]) { reg[0] = h[1]; reg[1] = h[2]; reg[2] = 0; } }
           while (res) {
             const char *rf = js_fim(res);
             char pais[8] = "", c[12] = "";
             js_texto(res, rf, "iso_3166_1", pais, sizeof pais);
+            if (serie) js_texto(res, rf, "rating", c, sizeof c);   // Casa (15/12/2026): item 52
+            else
             { const char *d = js_array(res, rf, "release_dates");
               while (d && !c[0]) {
                 const char *df = js_fim(d);
@@ -1133,14 +1153,21 @@ static void *buscar(void *arg) {
                 d = js_prox(df);
               } }
             if (c[0]) {
+              if (reg[0] && !strcmp(pais, reg)) snprintf(lo, sizeof lo, "%s", c);   // Casa (2026-12-15)
+              if (!strcmp(pais, "IT")) snprintf(itc, sizeof itc, "%s", c);   // Casa (2026-12-15): item 52
               if      (!strcmp(pais, "BR")) snprintf(br, sizeof br, "%s", c);
               else if (!strcmp(pais, "US")) snprintf(us, sizeof us, "%s", c);
-              else if (!qq[0])              snprintf(qq, sizeof qq, "%s", c);
+              else if (!qq[0])            { snprintf(qq, sizeof qq, "%s", c); snprintf(qqPais, sizeof qqPais, "%.2s", pais); }
             }
             res = js_prox(rf);
           }
-          snprintf(fichaCert, sizeof fichaCert, "%s",
-                   br[0] ? br : us[0] ? us : qq); }
+          // Casa (2026-12-15): local first, and the country goes next to the code ("T (IT)"): a bare "T" or
+          // "L" reads like a glitch, and the same letter means different things in different countries.
+          { const char *cv = lo[0] ? lo : us[0] ? us : br[0] ? br : qq;
+            const char *cp = lo[0] ? reg : us[0] ? "US" : br[0] ? "BR" : qqPais;
+            if (cv[0] && cp[0]) snprintf(fichaCert, sizeof fichaCert, "%s (%s)", cv, cp);
+            else snprintf(fichaCert, sizeof fichaCert, "%s", cv);
+            snprintf(fichaCertIt, sizeof fichaCertIt, "%s", itc); } }   // Casa (2026-12-15): item 52
 
         // Trailers: videos.results[] (trailersDaFicha).
         if (ajustes_tmdb_trailers())
@@ -1573,6 +1600,7 @@ static void zerarPublicado(void) {
   colNome[0] = colCapa[0] = colFundo[0] = colSinopse[0] = 0;
   nTrailer = fichaDur = nEstudio = 0;
   fichaStatus[0] = fichaPaises[0] = fichaCert[0] = fichaLanc[0] = fichaDigital[0] = 0;
+  fichaCertIt[0] = 0;   // Casa (2026-12-15): item 52
   fichaIdiomaOrig[0] = 0;
   agStatus[0] = agDataProx[0] = agDataUlt[0] = agNomeEp[0] = 0;
   agTemp = agEp = 0;
@@ -1927,6 +1955,7 @@ int         extras_agenda_episodio(void)     { return agEp; }
 int         extras_ficha_duracao(void)       { return fichaDur; }
 const char *extras_ficha_paises(void)        { return fichaPaises; }
 const char *extras_ficha_classificacao(void) { return fichaCert; }
+const char *extras_ficha_classificacao_it(void) { return fichaCertIt; }   // Casa (2026-12-15): item 52
 const char *extras_ficha_lancamento(void)    { return fichaLanc; }
 const char *extras_ficha_digital(void)       { return fichaDigital; }
 

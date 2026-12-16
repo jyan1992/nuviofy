@@ -82,6 +82,8 @@ void menu_definir_destino(int destino);
 // Consumes the flag: whoever reads it handles it. Without it, the app would have to store the
 // previous destination just to find out it changed.
 int  menu_mudou_destino(void);
+int  menu_destino_anterior(void);   // Casa (2026-12-15): the destination before the last change chosen on the bar
+int  menu_topo_posicao(int d);       // place of `d` in the top bar, -1 when it is not a pill
 
 const char *menu_rotulo(int destino);
 
@@ -89,6 +91,7 @@ const char *menu_rotulo(int destino);
 // Consumes the flag, like menu_mudou_destino. It is not a MenuDestino on purpose: switching
 // profile is not an app tab, it is an action that sends the person back to the selection screen.
 int  menu_pediu_trocar(void);
+void menu_pedir_trocar(void);   // Casa (2026-12-15): Settings > Profile opens the chooser
 // Dinamica layout: index of col_folder of the Streaming folder chosen on the bar (the "Streaming"
 // row lives there in this layout), once; -1 with no request. Whoever reads it opens the collection
 // (vertudo_colecao), like OK on the folder on the home.

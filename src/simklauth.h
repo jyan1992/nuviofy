@@ -89,5 +89,6 @@ int simklauth_invalidar_se(unsigned long long cred);
 // became on: the caller forgets the caches of simkl.c and rebuilds the home.
 int  simklauth_carregar_perfil(int perfil);
 int  simklauth_trocar_perfil(int perfil);
+int  simklauth_perfil_atual(void);   // Casa (2026-12-16): profile whose link is loaded
 
 #endif

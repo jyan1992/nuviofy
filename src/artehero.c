@@ -106,11 +106,29 @@ const char *artehero_url_metahub_fundo(const CatItem *item) {
   return falhou(buf) ? NULL : fixar(buf, buf);
 }
 
+static ArteHeroLocFn locFn;
+void artehero_definir_loc(ArteHeroLocFn f) { locFn = f; }
+int artehero_loc(const CatItem *c, char *poster, size_t np, char *titulo, size_t nt,
+                 int *semLogo) {
+  if (!locFn) {
+    if (poster && np) poster[0] = 0;
+    if (titulo && nt) titulo[0] = 0;
+    if (semLogo) *semLogo = 0;
+    return 0;
+  }
+  return locFn(c, poster, np, titulo, nt, semLogo);
+}
+
 // Casa (05/12/2026): la locandina verticale standard del titolo, per quando
 // il catalogo manda un'immagine orizzontale (Top X, col numero gia' stampato).
+// Casa (2026-12-15): the poster in the interface language first. metahub's is TMDB's default poster, the Spanish
+// "En nombre de otro" for the Italian "In nome di altri" in the Top 10 row.
 const char *artehero_url_metahub_poster(const CatItem *item) {
   char id[32], buf[256];
   if (!idLimpoOk(item, id, sizeof id)) return NULL;
+  { char lp[160];
+    if (artehero_loc(item, lp, sizeof lp, NULL, 0, NULL) && lp[0] && !falhou(lp))
+      return fixar(lp, lp); }
   snprintf(buf, sizeof buf, "https://images.metahub.space/poster/medium/%s/img", id);
   return falhou(buf) ? NULL : fixar(buf, buf);
 }

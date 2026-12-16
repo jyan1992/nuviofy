@@ -91,12 +91,16 @@ static int mesmoNome(const char *a, const char *b) {
   return na[0] && !strcmp(na, nb);
 }
 
+// Casa (2026-12-16): opening a person is an explicit OK on a face, not background enrichment, so it uses the
+// app's TMDB key even when "TMDB data" is off (the same rule as the artwork fallback, desc_chave_tmdb_reserva).
+// Accounts coming from the Nuvio web app often have tmdb_enabled off: every face then answered "try again"
+// (Reddit FoldLive4725, 16/12).
 static long resolverId(const char *nomeAlvo, const char *imdb, const char *tipo) {
-  const char *chave = desc_chave_tmdb();
+  const char *chave = desc_chave_tmdb_reserva();
   char url[700], enc[300], *corpo = NULL;
   long idPessoa = 0, idTitulo = 0;
   int serie = !strcmp(tipo, "series");
-  if (!chave || !chave[0] || !ajustes_tmdb_elenco() || !nomeAlvo[0]) return 0;
+  if (!chave || !chave[0] || !nomeAlvo[0]) return 0;
   if (idbase_e_imdb(imdb)) {
     snprintf(url, sizeof url, "%s/find/%s?api_key=%s&external_source=imdb_id",
              TMDB, imdb, chave);
@@ -161,7 +165,7 @@ static const char *traduzArea(const char *s) {
 static void buscarPedido(const Pedido *pedido) {
   char url[400], *corpo;
   long id = pedido->id;
-  const char *chave = desc_chave_tmdb();
+  const char *chave = desc_chave_tmdb_reserva();   // Casa (2026-12-16): see resolverId
 
   if (!chave || !chave[0]) return;
   if (id <= 0)

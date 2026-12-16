@@ -1,3 +1,4 @@
+#include "teclach.h"
 #include "arteurl.h"
 // The clock island: see ilha.h.
 //
@@ -52,6 +53,7 @@ typedef struct {
   int temModal, abrir;
   IlhaModal modal;
   char titulo[120], kicker[48], dica[64];   // o aviso v2 (ilha.h, IlhaAvisoEx)
+  char dicaSemTecla[128];   // Casa (2026-12-15): ilha.h, IlhaAvisoEx.dicaSemTecla
   int acao;
 } Aviso;
 
@@ -280,6 +282,7 @@ void ilha_avisar_ex(const IlhaAvisoEx *e) {
   snprintf(a.titulo, sizeof a.titulo, "%s", e->titulo ? e->titulo : "");
   snprintf(a.kicker, sizeof a.kicker, "%s", e->kicker ? e->kicker : "");
   snprintf(a.dica, sizeof a.dica, "%s", e->dica ? e->dica : "");
+  snprintf(a.dicaSemTecla, sizeof a.dicaSemTecla, "%s", e->dicaSemTecla ? e->dicaSemTecla : "");   // Casa (2026-12-15)
   a.acao = e->acao;
   if (a.acao) a.tecla = 1;
   a.ordem = ++ordemSeq;
@@ -470,7 +473,11 @@ void ilha_atividade_carga(const IlhaAtvCarga *c) {
 int ilha_atividade_expansivel(void) { return atvDetalhes[0] && atvVisto && SDL_GetTicks() - atvVisto < 400u; }
 
 void ilha_relogio_visivel(int visivel) {
-  relogioQuer = visivel;
+  // Casa (2026-12-15): the clock pill hides while a trailer really plays (hero, title page
+  // background, full screen) so the trailer plays clean, as Gianluca asked. Single
+  // choke point for every caller; notices and banners do not depend on relogioQuer, so they
+  // keep coming out of the island, and the island's own show/hide animation is reused.
+  relogioQuer = visivel && !trailer_medidor_esconde();
 }
 void ilha_ponto_enquete(int aberto) { pontoEnquete = aberto ? 1 : 0; if (!pontoEnquete) pontoPediu = 0; }
 int  ilha_ponto_pediu(void) { int p = pontoPediu; pontoPediu = 0; return p; }
@@ -995,6 +1002,8 @@ static float kickerV2(const char *s, float x, float y, float cr, float cg, float
   return txt_tracking(TXT_AJ_CAPS13, up, (int)(cr * 255.0f), (int)(cg * 255.0f), (int)(cb * 255.0f),
                       x < 0.0f ? -10000.0f : x, y, x < 0.0f ? 0.0f : a, 2.0f);
 }
+// Casa (2026-12-15): a notice that leans on CH+/BLUE, on a remote without them, with a way that works instead.
+static int semTeclaDica(const Aviso *v) { return v->tecla && !teclach_existe() && v->dicaSemTecla[0]; }
 typedef struct { TxtLinha t1, t2, dica; float kw; } LinhasV2;
 static float larguraAvisoV2(const Aviso *v, LinhasV2 *L) {
   float disco = v->titulo[0] ? 56.0f : 40.0f, vao = v->titulo[0] ? 18.0f : 16.0f, col, w;
@@ -1011,9 +1020,12 @@ static float larguraAvisoV2(const Aviso *v, LinhasV2 *L) {
     col = (float)L->t2.w > L->kw ? (float)L->t2.w : L->kw;
   }
   w = disco + vao + col;
-  if (v->tecla) {
+  if (v->tecla && teclach_existe()) {
     L->dica = txt_linha(TXT_AJ_TEXTO, v->dica[0] ? v->dica : i18n("abre"), 243, 242, 239, 255);
     w += 22.0f + TECLA + 10.0f + (float)L->dica.w;
+  } else if (semTeclaDica(v)) {   // Casa (2026-12-15): no CH+ on this remote: the way that works, no key drawn
+    L->dica = txt_linha_corta(TXT_AJ_TEXTO, v->dicaSemTecla, 243, 242, 239, 255, NV_ILHA_TEXTO_MAX);
+    w += 22.0f + (float)L->dica.w;
   }
   return w + (v2PadE(v) - PAD_E) + (V2_PAD_D - PAD_D);
 }
@@ -1037,10 +1049,12 @@ static void desenharAvisoV2(const Aviso *v, GfxRect r, float a) {
     txt_desenhar_alpha(L.t2, x, yc + 8.5f - (float)L.t2.h * 0.5f, a);
     x += (float)L.t2.w > L.kw ? (float)L.t2.w : L.kw;
   }
-  if (v->tecla) {
+  if (v->tecla && teclach_existe()) {
     x += 22.0f;
     sintro_tecla_atalho(x, yc - TECLA * 0.5f, TECLA, a);
     txt_desenhar_alpha(L.dica, x + TECLA + 10.0f, yc - (float)L.dica.h * 0.5f, a * 0.60f);
+  } else if (semTeclaDica(v)) {   // Casa (2026-12-15)
+    txt_desenhar_alpha(L.dica, x + 22.0f, yc - (float)L.dica.h * 0.5f, a * 0.60f);
   }
 }
 
@@ -1067,9 +1081,12 @@ static float larguraAviso(const Aviso *v, int nMais, LinhasAviso *L) {
     L->mais = txt_linha(TXT_MINI, b, 206, 206, 203, 255);
     w += 16.0f + ((float)L->mais.w + 16.0f < 30.0f ? 30.0f : (float)L->mais.w + 16.0f);
   }
-  if (v->tecla) {
+  if (v->tecla && teclach_existe()) {
     L->abre = txt_linha(TXT_CAPTION2, i18n("abre"), 176, 180, 190, 255);
     w += 18.0f + TECLA + 8.0f + (float)L->abre.w;
+  } else if (semTeclaDica(v)) {   // Casa (2026-12-15): as in larguraAvisoV2
+    L->abre = txt_linha_corta(TXT_CAPTION2, v->dicaSemTecla, 176, 180, 190, 255, NV_ILHA_TEXTO_MAX);
+    w += 18.0f + (float)L->abre.w;
   }
   return w;
 }
@@ -1101,10 +1118,12 @@ static void desenharAviso(const Aviso *v, GfxRect r, float a) {
     txt_desenhar_alpha(L.mais, x + (cwM - (float)L.mais.w) * 0.5f, yc - (float)L.mais.h * 0.5f, a);
     x += cwM;
   }
-  if (v->tecla) {
+  if (v->tecla && teclach_existe()) {
     x += 18.0f;
     sintro_tecla_atalho(x, yc - TECLA * 0.5f, TECLA, a);
     txt_desenhar_alpha(L.abre, x + TECLA + 8.0f, yc - (float)L.abre.h * 0.5f, a);
+  } else if (semTeclaDica(v)) {   // Casa (2026-12-15)
+    txt_desenhar_alpha(L.abre, x + 18.0f, yc - (float)L.abre.h * 0.5f, a);
   }
 }
 

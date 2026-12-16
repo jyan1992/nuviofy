@@ -160,6 +160,18 @@ void parental_pedir(const char *imdbPedido) {
   else pthread_detach(fio);
 }
 
+int parental_e_de(const char *imdb) {
+  char id[24];
+  int r;
+  if (!imdb || imdb[0] != 't') return 0;
+  snprintf(id, sizeof id, "%s", imdb);
+  { char *dp = strchr(id, ':'); if (dp) *dp = 0; }
+  pthread_mutex_lock(&trava);
+  r = !strcmp(idPedido, id);
+  pthread_mutex_unlock(&trava);
+  return r;
+}
+
 int parental_n(void) {
   int n;
   pthread_mutex_lock(&trava);

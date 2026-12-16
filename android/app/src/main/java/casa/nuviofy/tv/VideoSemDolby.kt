@@ -149,4 +149,26 @@ open class FabricaRender(ctx: Context, private val semDolby: Boolean) : DefaultR
             .setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
     }
+
+    // Casa (2026-12-15): MPEG audio layer 1/2 (the MP2 of Rai and most Italian DVB channels) never goes to
+    // the Amlogic hardware decoder. On the Mi Box c2.amlogic.audio.decoder.mp2 lost frame sync on Rai 1 and
+    // reported a new sample rate / channel count every 50 ms (11025, 32000, 44100, 48000 Hz, mono/stereo):
+    // a new AudioTrack each time, heard as screeching, then the stall Gianluca saw while zapping (and the
+    // likely cause of the earlier 4003 on Rai 1). With no hardware decoder left, the FFmpeg renderer
+    // (extension mode ON, after MediaCodec) decodes MP2 in software, which is cheap for MP2.
+    override fun buildAudioRenderers(
+        context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean, audioSink: androidx.media3.exoplayer.audio.AudioSink,
+        eventHandler: android.os.Handler,
+        eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: ArrayList<Renderer>
+    ) {
+        val semMp2Amlogic = MediaCodecSelector { mime, seguro, tunel ->
+            val lista = mediaCodecSelector.getDecoderInfos(mime, seguro, tunel)
+            if (mime == MimeTypes.AUDIO_MPEG_L2 || mime == MimeTypes.AUDIO_MPEG_L1)
+                lista.filterNot { it.name.startsWith("c2.amlogic.") || it.name.startsWith("OMX.amlogic.") }
+            else lista
+        }
+        super.buildAudioRenderers(context, extensionRendererMode, semMp2Amlogic, enableDecoderFallback,
+            audioSink, eventHandler, eventListener, out)
+    }
 }

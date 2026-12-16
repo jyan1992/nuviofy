@@ -1,5 +1,7 @@
 static int aj2GrupoDe(int s);   // ajustes_ux_v2.inc: o grupo (coluna da grade) da categoria
 static void guiaIrCapitulo(const char *icone);   // ajustes_ux_guia.inc
+static int ajNuvAtivo(void);           // Casa (2026-12-16): ajustes_nuv.inc, for the glass picker arrows
+static int nuvVidroServe(int op);      // Casa (2026-12-16): ajustes_nuv.inc
 // #339: AJ2_T_LAYOUT e o segmentado "Painel | Lista" no fim da fileira das pilulas.
 enum { AJ2_T_BUSCA = 0, AJ2_T_PERFIL, AJ2_T_DIF, AJ2_T_LAYOUT, AJ2_T_TOUR, AJ2_T_RESOLVER, AJ2_T_N };
 static int aj2TopoVisivel(int t) { return t >= 0 && t < AJ2_T_N && (t != AJ2_T_LAYOUT || ajLayoutSelecionavel()); }
@@ -52,6 +54,8 @@ static int uxRequisito(int op) {
     case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_VIDRO_QUALIDADE: return AJ_VIDRO;
     case AJ_RAIL: case AJ_RAIL_BLUR: return AJ_RAIL_MODERNA;
     case AJ_HERO_CHEIO: return AJ_HOME_LAYOUT;
+    case AJ_HERO_ESTILO: case AJ_FUNDO_NUV: return AJ_HOME_LAYOUT;   // Casa (2026-12-14)
+    case AJ_CW_VISUAL: case AJ_HERO_CW: return ajustes_home_nuviofy() ? AJ_CW_LIGADO : AJ_HOME_LAYOUT;
     case AJ_HERO_CATALOGOS: return AJ_HERO;
     case AJ_HERO_TRAILER_ESPERA: return AJ_HERO_TRAILER;
     // #509: um ajuste de som para todo trailer; ativo sempre que algum trailer
@@ -250,6 +254,11 @@ static void uxAplicar(void) {
     ajIptvEsquecer(&c);ajIptvEspelhar();guia_recarregar(1);ajIptvListaAbrir(c.tipo);return;
   }
   if(uxOp==AJ_IPTV_CONTA && !nv_perfil_sessao_atual(iptvListaSessao)) { uxCancelar();return; }
+  // Casa (2026-12-14): OK on a library source whose account is not linked: say what to do instead of doing nothing.
+  if (uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(uxPendente, trakt_ativo(), simkl_ativo(), floppy_ativo())) {
+    uxNotificar("Vincule a conta antes de escolher esta fonte.");
+    return;
+  }
   int antes = uxValorAtual(uxOp), bit;
   // Conta/sync pode ter mudado o valor enquanto o seletor estava aberto.
   if (antes != uxOriginal) {
@@ -371,6 +380,9 @@ static int uxEvento(SDL_Keycode k) {
         return 1;
       }
     }
+    // Casa (2026-12-16): the Nuviofy glass picker has no "Restore default" footer, so Right moved the
+    // focus onto nothing (seen on the TV: no row lit, arrows dead until Left). There the side arrows do nothing.
+    if ((k == SDLK_RIGHT || k == SDLK_LEFT) && uxEditor == 1 && !filAberta && ajNuvAtivo() && nuvVidroServe(uxOp)) { uxRodape = 0; return 1; }
     if (k == SDLK_RIGHT && uxTemPadrao(uxOp)) { uxRodape = 1; return 1; }
     if (k == SDLK_LEFT) { uxRodape = 0; return 1; }
     if (uxOk(k)) {
@@ -392,14 +404,13 @@ static int uxEvento(SDL_Keycode k) {
       else {
         int ant = uxPendente;
         do uxPendente += d;
-        while ((uxOp == AJ_TEX_MB || uxOp == AJ_SALVOS_DEST) && uxPendente >= 0 && uxPendente < nValores(uxOp) &&
-               (uxOp == AJ_TEX_MB ? texAcima(uxPendente)
-                                  : !ajustes_fonte_oferecida_f(uxPendente, trakt_ativo(), simkl_ativo(), floppy_ativo())));
+        // Casa (2026-12-14): the library-source rows of an unlinked account are no longer skipped: the focus lands on
+        // them (they are drawn dimmed, with the reason) and OK explains it (see uxAplicar). Skipping them silently was
+        // why "Trakt" and "Simkl" seemed impossible to select.
+        while (uxOp == AJ_TEX_MB && uxPendente >= 0 && uxPendente < nValores(uxOp) && texAcima(uxPendente));
         if (uxPendente < 0) uxPendente = 0;
         if (uxPendente >= nValores(uxOp)) uxPendente = nValores(uxOp) - 1;
         if (uxOp == AJ_TEX_MB && texAcima(uxPendente)) uxPendente = ant;
-        else if (uxOp == AJ_SALVOS_DEST &&
-                 !ajustes_fonte_oferecida_f(uxPendente, trakt_ativo(), simkl_ativo(), floppy_ativo())) uxPendente = ant;
       }
     }
     return 1;

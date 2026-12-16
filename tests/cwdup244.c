@@ -104,6 +104,7 @@ static void um(CatItem *c, const char *imdb, const char *tipo, int t, int e, int
   snprintf(c->tipo, sizeof c->tipo, "%s", tipo);
   c->temporada = t; c->episodio = e; c->progresso = prog; c->retomadoMs = ms;
 }
+void simkl_vistos_sincronizar(void) {}
 int   simkl_continuar(CatItem *s, int m) {
   if (m < 3) return 0;
   um(&s[0], "tt500:1:8", "series", 1, 8, 30, 800000);   // a mesma obra do Trakt

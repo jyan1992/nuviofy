@@ -26,4 +26,15 @@ const char *logrede_url(void);
 // Cleans one log line in place (exposed for tests). The line never grows.
 void logrede_limpar(char *linha);
 
+// Casa (2026-12-15): "Report a problem" (Settings > About and help). GET /segnala.txt gives a short,
+// filtered and cleaned log (header with app version, device and date, then only errors and the useful
+// [prefix] lines, at most ~400) that the person downloads on the phone through a QR and attaches to
+// their message. Opening it keeps the server up for 15 minutes even with the Log setting off, so
+// nobody has to find and later switch off a developer option.
+void logrede_segnala_aprire(void);
+// "http://192.168.1.20:8099/segnala.txt" with the server up and a home-network IP; "" otherwise.
+const char *logrede_segnala_url(void);
+// Casa (2026-12-15): 1 = the line goes into the report (exposed for tests). `linha` is not changed.
+int logrede_segnala_linha(const char *linha);
+
 #endif

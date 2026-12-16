@@ -370,7 +370,8 @@ static int linhaM3u(LtvM3u *p, char *l) {
   aparar(l);
   if (!*l) return 1;
   p->nLinhas++;
-  if (!strncmp(l, "#EXTM3U", 7)) {
+  // Casa (2026-12-16): tags matched regardless of case ("#extinf" exists in the wild).
+  if (!strncasecmp(l, "#EXTM3U", 7)) {
     char u[1024];
     p->cabecalho = 1;
     if (!p->urlTvg[0] && (ltv_m3u_atributo(l, "url-tvg", u, sizeof u) ||
@@ -380,7 +381,7 @@ static int linhaM3u(LtvM3u *p, char *l) {
     }
     return 1;
   }
-  if (!strncmp(l, "#EXTINF", 7)) {
+  if (!strncasecmp(l, "#EXTINF", 7)) {
     snprintf(p->ext, sizeof p->ext, "%s", l);
     p->temExt = 1; p->opUa[0] = p->opRef[0] = 0;
     return 1;
@@ -401,13 +402,22 @@ static int linhaM3u(LtvM3u *p, char *l) {
     return 1;
   }
   if (*l == '#') return 1;
-  if (!p->temExt) return 1;              // URL without #EXTINF: there is no name
+  // Casa (2026-12-16): a plain URL line without #EXTINF is a channel too (as in m3u_parse.c);
+  // its name is synthesized below. Only stream schemes, so stray text is still ignored.
+  if (!p->temExt) {
+    if (strncasecmp(l, "http://", 7) && strncasecmp(l, "https://", 8) && strncasecmp(l, "rtmp://", 7) &&
+        strncasecmp(l, "rtsp://", 7) && strncasecmp(l, "udp://", 6)) return 1;
+    p->ext[0] = 0;                       // no stale attributes from the previous entry
+  }
+  if (strlen(l) >= LTV_M3U_URL) { p->temExt = 0; p->opUa[0] = p->opRef[0] = 0; return 1; }   // absurd URL: skip the entry
   { LtvM3uCanal c;
     char id[160], nm[200], logo[600], grp[200], chno[16], cu[32], cus[600], cud[16];
-    char ua[256], ref[256], url[LTV_M3U_LINHA];
+    char ua[256], ref[256], url[LTV_M3U_URL], sint[200];
     snprintf(url, sizeof url, "%s", l);
     snprintf(ua, sizeof ua, "%s", p->opUa);
     snprintf(ref, sizeof ref, "%s", p->opRef);
+    // Casa (2026-12-16): the options belong to this entry only (a URL-only list has no #EXTINF to reset them).
+    p->opUa[0] = p->opRef[0] = 0;
     sufixoCab(url, ua, sizeof ua, ref, sizeof ref);
     memset(&c, 0, sizeof c);
     ltv_m3u_atributo(p->ext, "tvg-id", id, sizeof id);
@@ -421,6 +431,20 @@ static int linhaM3u(LtvM3u *p, char *l) {
     ltv_m3u_atributo(p->ext, "catchup-days", cud, sizeof cud);
     c.nome = nomeExtinf(p->ext);
     if (!c.nome[0]) c.nome = nm[0] ? nm : id;
+    if (!c.nome[0]) {
+      // Casa (2026-12-16): synthesized name: last path segment without query, else "M3U <n>".
+      const char *s = strstr(url, "://"), *q, *e;
+      size_t k;
+      s = s ? s + 3 : url;
+      e = s + strcspn(s, "?#");
+      while (e > s && e[-1] == '/') e--;
+      q = e;
+      while (q > s && q[-1] != '/') q--;
+      k = (size_t)(e - q);
+      if (q > s && k && k < sizeof sint) { memcpy(sint, q, k); sint[k] = 0; }   // q > s: has a path (not just the host)
+      else snprintf(sint, sizeof sint, "M3U %d", p->nCanais + 1);
+      c.nome = sint;
+    }
     c.url = url; c.tvgId = id; c.tvgNome = nm; c.logo = logo; c.grupo = grp;
     c.ua = ua; c.referer = ref; c.catchup = cu; c.catchupSrc = cus;
     c.chno = atoi(chno); c.catchupDias = atoi(cud);
@@ -438,7 +462,7 @@ int ltv_m3u_alimentar(LtvM3u *p, const char *buf, size_t n) {
   for (i = 0; i < n; i++) {
     char ch = buf[i];
     if (ch == '\n' || ch == '\r') {
-      if (!p->linhaGrande) {
+      if (p->linhaGrande != 1) {
         p->linha[p->nl] = 0;
         if (!linhaM3u(p, p->linha)) { p->nl = 0; return 0; }
       }
@@ -446,14 +470,19 @@ int ltv_m3u_alimentar(LtvM3u *p, const char *buf, size_t n) {
       continue;
     }
     if (p->linhaGrande) continue;
-    if (p->nl + 1 >= sizeof p->linha) { p->linhaGrande = 1; p->nl = 0; continue; }
+    if (p->nl + 1 >= sizeof p->linha) {
+      // Casa (2026-12-16): an overlong #EXTINF is cut, not dropped, so its URL line still finds it.
+      p->linha[p->nl] = 0;
+      if (!strncasecmp(p->linha, "#EXTINF", 7)) { p->linhaGrande = 2; continue; }
+      p->linhaGrande = 1; p->nl = 0; continue;
+    }
     p->linha[p->nl++] = ch;
   }
   return 1;
 }
 
 void ltv_m3u_fim(LtvM3u *p) {
-  if (p->nl && !p->linhaGrande && !p->parou) {
+  if (p->nl && p->linhaGrande != 1 && !p->parou) {
     p->linha[p->nl] = 0;
     linhaM3u(p, p->linha);
   }

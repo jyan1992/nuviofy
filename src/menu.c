@@ -170,6 +170,7 @@ static int visiveis(void) {
 static int   pediuTrocar = 0;
 static int   aberto  = 0;
 static int   destino = MENU_INICIO;
+static int   destinoAnt = MENU_INICIO;   // Casa (2026-12-15): see menu_destino_anterior
 static int   linha   = MENU_INICIO;   // highlight; only becomes a destination when chosen
 static int   mudou   = 0;
 // OVER A LAYER (the title page, owner, 03/10): the bar opens over it without closing it. There RIGHT only
@@ -428,6 +429,9 @@ int menu_iniciar(void) {
   return 1;
 }
 
+static int tvDinamica(void);
+static int topoLista(int *ordem);
+static int topoIndice(const int *ordem, int n, int id);
 void menu_abrir(void) {
   if (aberto) return;
 #ifdef NV_TOUCH_UI
@@ -436,6 +440,13 @@ void menu_abrir(void) {
   // The highlight always starts on the destination in force, never where it was left last time: the bar is a map
   // of where you are, and opening with the highlight on another item would make the user read that the screen has already changed.
   linha = mostra(destino) ? destino : MENU_INICIO;
+  // Casa (2026-12-15): Library, Agenda and Profile are not pills of the Nuviofy top bar. Opening it from those
+  // screens (Up at their top edge) left the focus on an item that is never drawn: the bar took the D-pad with
+  // nothing lit, and Left/Right walked an invisible cursor. Start on Home instead (the side panel resets it).
+  if (ajustes_menu_topo() && !tvDinamica()) {
+    int ordem[NV_MENU_FOCOS], n = topoLista(ordem);
+    if (topoIndice(ordem, n, linha) < 0) linha = MENU_INICIO;
+  }
   aberto = 1;
   buscaOk = buscaLongo = 0;
   sobre = semRail = 0;   // abertura comum; menu_abrir_sobre liga depois
@@ -444,7 +455,6 @@ void menu_fechar(void) { aberto = 0; linha = destino; }
 static float tvPilAlfa = 1.0f, tvPilAlvo = 1.0f, tvAbre = 0.0f, tvAbreV = 0.0f;   // Apple TV bar (defined here for menu_abrir_lateral)
 static float latPilAlvo = 1.0f;
 static int latMedida;   // Casa (2026-12-12): the width of the side panel holds until the next opening
-static int tvDinamica(void);
 void menu_abrir_lateral(void) {
   if (aberto) return;
   if (!ajustes_home_nuviofy() || tvDinamica()) { menu_abrir(); return; }
@@ -480,6 +490,13 @@ void menu_definir_destino(int d) {
   if (!aberto) linha = d;
 }
 int menu_mudou_destino(void) { int m = mudou; mudou = 0; return m; }
+// Casa (2026-12-15): the section slide needs where the bar came FROM and the place of each item in the bar, so the
+// new page enters from the side of the pill that was chosen (owner, 15/12: Home -> Discover right to left).
+int menu_destino_anterior(void) { return destinoAnt; }
+int menu_topo_posicao(int d) {
+  int ordem[NV_MENU_FOCOS + 1], n = topoLista(ordem);
+  return topoIndice(ordem, n, d);
+}
 const char *menu_rotulo(int d) {
   // Casa (07/12/2026): Nuviofy names, as in Nuvio Arc.
   // Casa (2026-12-11): the owner renamed Scout to "Discover" everywhere (key already translated).
@@ -509,11 +526,14 @@ static void escolher(void) {
     linha = destino;
     return;
   }
-  if (linha != destino) { destino = linha; mudou = 1; }
+  if (linha != destino) { destinoAnt = destino; destino = linha; mudou = 1; }
   aberto = 0;
 }
 
 int menu_pediu_trocar(void) { int p = pediuTrocar; pediuTrocar = 0; return p; }
+// Casa (2026-12-15): Settings > Profile showed the active profile and OK on it did nothing; the owner
+// expected the profile chooser. Settings asks for it through the same request the side menu uses.
+void menu_pedir_trocar(void) { pediuTrocar = 1; }
 int menu_pediu_colecao(void) { int c = pediuColecao; pediuColecao = -1; return c; }
 int menu_pediu_spotlight(void) { int p = pediuSpot; pediuSpot = 0; return p; }
 
@@ -1006,8 +1026,20 @@ static GfxRect tvPilula(void) {
   return r;
 }
 
+// Casa (2026-12-15): rectangle of the top bar track in REAL px, filled by topoAtualizar (that already measures the strip
+// every frame, so the screens asking for it pay nothing). 0 until the first update: the screens then use the fixed band.
+static float topoRetaCache[4];
 int menu_pilula_rect(float *x, float *y, float *w, float *h) {
   GfxRect r;
+  // Casa (2026-12-15): with the top bar the "pill" of the screens is the bar itself: busca, biblioteca and perfil
+  // move their content below it (y 32..92) and the screens with a title drop it, as on the Dinamica layout.
+  if (ajustes_menu_topo()) {
+    if (x) *x = topoRetaCache[2] > 0.0f ? topoRetaCache[0] : NV_CHROME_EDGE;
+    if (y) *y = NV_CHROME_TOP;
+    if (w) *w = topoRetaCache[2] > 0.0f ? topoRetaCache[2] : NV_TELA_W - 2.0f * NV_CHROME_EDGE;
+    if (h) *h = NV_CHROME_H;
+    return 1;
+  }
   if (!tvDinamica()) { if (x) *x = 0; if (y) *y = 0; if (w) *w = 0; if (h) *h = 0; return 0; }
   r = tvPilula();
   // The returned rectangle INCLUDES the arrow, which sits to the left of the pill. In pixels of the REAL
@@ -1019,7 +1051,7 @@ int menu_pilula_rect(float *x, float *y, float *w, float *h) {
     if (h) *h = r.h * e; }
   return 1;
 }
-int menu_pilula_titulo(void) { return tvDinamica(); }
+int menu_pilula_titulo(void) { return tvDinamica() || ajustes_menu_topo(); }   // Casa (2026-12-15): the top bar names the screen too
 float menu_pilula_alfa(void) {
   if (!tvDinamica()) return 0.0f;
   { float a = tvPilAlfa * (1.0f - tvAbre); return a < 0.0f ? 0.0f : a; }
@@ -1620,6 +1652,8 @@ static void topoAtualizar(float dt) {
   int pousa = anim_politica_reduzida || ajustes_animacoes_reduzidas();
   tvPilAlfa = anim_mola(tvPilAlfa, tvPilAlvo, dt, TV_MOLA_PILULA);
   topoMedir(&t);
+  { float e = NV_MENU_ESCALA;   // Casa (2026-12-15): track rectangle for menu_pilula_rect
+    topoRetaCache[0] = (topoX0(&t) - TOPO_TRILHA) * e; topoRetaCache[2] = (t.larg + 2.0f * TOPO_TRILHA) * e; }
   topoCapsulaPasso(&topoSel, &t, topoIndice(t.ordem, t.n, destino), pousa, dt);
   topoCapsulaPasso(&topoFoc, &t, aberto ? topoIndice(t.ordem, t.n, linha) : -1, pousa, dt);
 }

@@ -1,6 +1,6 @@
 // Live channel (aovivo.h): the arithmetic the OSD and zapping use.
 //   - zap order: wraps at the ends, negative/large offset, empty list;
-//   - 600 ms debounce: adds up taps, waits for the last one, cancels +1/-1;
+//   - 300 ms debounce: adds up taps, waits for the last one, cancels +1/-1;
 //   - now / next: coverage, gap, overlapping grid, no grid;
 //   - the same, end to end, over a mock XMLTV grid (epg.c).
 #include "stub_perfisessao.h"
