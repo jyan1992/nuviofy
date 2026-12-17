@@ -133,7 +133,7 @@ Ideas are welcome too.
 Nuviofy has no server of its own, no analytics and no crash reporting. It talks to the services it needs for what you turn on, and each of them sees your IP address and the request:
 
 - **Metadata and artwork:** TMDB, the Nuvio catalogue, Metahub, Kitsu, Wikiquote / Wikidata, and Fanart.tv, MDBList, RatingPosterDB or Seekr if you add a key.
-- **Account and tracking:** Nuvio cloud, Floppy.
+- **Account and tracking:** Nuvio cloud, Trakt, Simkl, MDBList and WeTrakr if you link them, Floppy.
 - **Playback:** your add-ons and playlists, YouTube for some trailers, TheIntroDB / IntroDB for intro markers.
 - **Other:** GitHub to look for updates and a few missing files, Cloudflare or ipapi.co to find your country for streaming availability.
 
@@ -154,4 +154,4 @@ Keys are read from a local properties file and are not in the repository. Withou
 
 Nuviofy is a modified version of [Nuvio Legacy](https://github.com/VRF-Tech/nuvio-native-legacy) by iqui27 / VRF-Tech, a native rewrite of [Nuvio](https://github.com/NuvioMedia/NuvioTV) by NuvioMedia. Thank you to both. The changes in this repository date from December 2026, and the license stays [GPL-3.0](LICENSE).
 
-Nuviofy is an independent project, not affiliated with or endorsed by them or by any streaming service. This product uses the TMDB API but is not endorsed or certified by TMDB. Fonts and libraries keep their own licenses.
+Nuviofy is an independent project, not affiliated with or endorsed by them or by any streaming service. This product uses the TMDB API but is not endorsed or certified by TMDB. Nuviofy uses Trakt but is not endorsed or certified by Trakt. Fonts and libraries keep their own licenses.
