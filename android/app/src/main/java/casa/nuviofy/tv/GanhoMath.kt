@@ -35,7 +35,11 @@ object GanhoMath {
     // One normalized sample (-1..1) times g >= 1, soft-limited above the knee.
     fun amostra(x: Float, g: Float): Float {
         if (g <= 1f) return x
-        val y = x * g
+        return limitar(x * g)
+    }
+
+    // Casa (2026-12-18): the soft limiter alone (linear up to the knee), also used by NoiteCompressor (R8).
+    fun limitar(y: Float): Float {
         val a = abs(y)
         if (a <= JOELHO) return y
         val faixa = 1f - JOELHO

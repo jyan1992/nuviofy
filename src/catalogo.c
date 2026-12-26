@@ -165,6 +165,9 @@ static int nAlocado;
 // 1 while the catalog on screen came from the disk cache, and not from the network of this
 // session. See the note in catalogo.h.
 static int veioDoCache;
+// Casa (2026-12-18): 1 while the start-up cache is being published (main thread): cat_definir_tudo skips the trend files.
+// Thread-local: another thread publishing at the same moment (discovery) must not skip its trends.
+static _Thread_local int publicandoCache;
 
 // Guarantees room for `quero` items. Returns 0 if it could not (and the caller keeps what it
 // already had, which is better than losing everything).
@@ -447,7 +450,8 @@ int cat_visto(const CatItem *c) {
 // possible; the episode suffix is the fallback for items that have not yet entered the vector.
 const char *cat_tipo_por_imdb(const char *imdb) {
   int i = cat_indice_por_imdb(imdb);
-  if (i >= 0 && cat_item(i)) return cat_item(i)->tipo;
+  // Casa (2026-12-18): one read only; a swap between the check and a second cat_item() call gave NULL.
+  { const CatItem *ci = i >= 0 ? cat_item(i) : NULL; if (ci) return ci->tipo; }
   return (imdb && strchr(imdb, ':')) ? "series" : "movie";
 }
 
@@ -770,7 +774,9 @@ static const char *cacheMetadataLanguage(void) {
 // keeps sizeof(CatItem) unchanged. Old shared marks cannot identify a source.
 // Version 9 records metadata language: cached poster URLs are localized too.
 // Version 10 adds exact remote episode identity, even if padding keeps sizeof stable.
-#define CACHE_VERSAO 10
+// Casa (2026-12-19): version 11, genres are now JSON-decoded when parsed (js_cadeia_curta). A version 10 file
+// keeps the raw copies ("Variet\u00e0" on the Dinamica carousel) until the network rewrites it: rejected once.
+#define CACHE_VERSAO 11
 // Same header, ENCODED items (zeros are run-length compressed). A CatItem is ~16 KB and almost all of it is
 // zero (URL buffers sized for the worst case): 1600 titles were 25.6 MB written to the MEMFS inside the
 // filesystem lock and taken to IndexedDB by syncfs, SYNCHRONOUSLY, on the main thread, and re-read in full on
@@ -1223,7 +1229,9 @@ int cat_ler_cache(const char *dirArte) {
   fclose(f);
   // Reuses the block swap path, which is already the safe one for the drawing thread, and it is what cuts the row windows
   // by their real size.
+  publicandoCache = 1;   // Casa (2026-12-18): see cat_definir_tudo, no trend files on the main thread at start-up
   cat_definir_tudo(novo, c.nItens, lidas, nLidas);
+  publicandoCache = 0;
   veioDoCache = 1;
   free(novo);
   printf("[cat] cache lido: %d titulos, %d fileiras\n", c.nItens, nLidas);
@@ -2179,6 +2187,23 @@ int cat_completar_basico(int i, const CatItem *c) {
     if (!itens[i].meta[0] && c->meta[0]) {
       snprintf(itens[i].meta, sizeof itens[i].meta, "%s", c->meta); ok = 1;
     }
+    // Casa (2026-12-19): poster and genres for an item that arrived bare (an add-on-only id on Continue Watching):
+    // only where the item has no poster, or a genre line that is just the type ("Serie TV").
+    if (!itens[i].poster[0] && c->poster[0]) {
+      snprintf(itens[i].poster, sizeof itens[i].poster, "%s", c->poster); ok = 1;
+    }
+    if (!strstr(itens[i].genero, "\xc2\xb7") && strstr(c->genero, "\xc2\xb7")) {
+      snprintf(itens[i].genero, sizeof itens[i].genero, "%s", c->genero); ok = 1;
+    }
+    // Casa (2026-12-19): a name that is only the type label (the account sent "Serie TV" for an Italian show) is
+    // replaced; the item's genre line starts with that same label, so it is compared with that.
+    if (c->titulo[0] && strcmp(itens[i].titulo, c->titulo) && itens[i].genero[0]) {
+      size_t lt = strlen(itens[i].titulo);
+      if (lt && !strncmp(itens[i].genero, itens[i].titulo, lt) &&
+          (itens[i].genero[lt] == 0 || !strncmp(itens[i].genero + lt, "  \xc2\xb7", 4))) {
+        snprintf(itens[i].titulo, sizeof itens[i].titulo, "%s", c->titulo); ok = 1;
+      }
+    }
     if (!itens[i].nota && c->nota > 0) { itens[i].nota = c->nota; ok = 1; }
     if (!itens[i].nElenco && c->nElenco > 0 && c->nElenco <= CAT_ELENCO_MAX) {
       itens[i].nElenco = c->nElenco;
@@ -2411,7 +2436,7 @@ void cat_republicar_fileiras(const CatFileira *novasFils, int nNovas) {
 
 void cat_definir_tudo(const CatItem *lista, int qtd,
                       const CatFileira *novasFils, int nNovas) {
-  double tIni = cat_relogio_ms(), tFora = 0, tTrava = 0, tProg = 0;
+  double tIni = cat_relogio_ms(), tFora = 0, tTrava = 0, tProg = 0, tTend = 0;
   if (qtd < 0 || qtd > CAT_MAX || (qtd > 0 && !lista)) return;
   // BLOCK SWAP, with no realloc in place.
   //
@@ -2428,7 +2453,13 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
     { int k; for (k = 0; k < novoN; k++) {
         if (novo[k].poster[0])   arte_reserva_registrar(novo[k].poster,   novo[k].imdb, 1);
         if (novo[k].backdrop[0]) arte_reserva_registrar(novo[k].backdrop, novo[k].imdb, 0); } }
-    if (novasFils) {
+    // Casa (2026-12-18): not for the start-up cache. tend_registrar reads two files per row and, on the first start of a
+    // new day, writes two more: 31 rows = up to 124 file operations ON THE MAIN THREAD before the first frame. Measured on
+    // the Mi Box after a low-memory kill: this publication took 28 s, the start-up watchdog showed "Nuviofy didn't finish
+    // opening" over a profile picker that was ready. The cached rows are the last network ones, already registered; the
+    // network publication registers them again (with the day rotation) a few seconds later.
+    tTend = cat_relogio_ms();
+    if (novasFils && !publicandoCache) {
       int k;
       for (k = 0; k < nNovas && k < CAT_FIL_MAX; k++) {
         CatFileira f = novasFils[k];
@@ -2437,6 +2468,7 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
         if (f.n > 0) tend_registrar(&f, novo);
       }
     }
+    tTend = cat_relogio_ms() - tTend;
     // Progress is per imdb and lives in progresso.c, so it survives the swap, but it has to be reapplied, because the new items were born zeroed. This is where an account line that before matched nothing starts to match, when its title enters the catalog. On the NEW block, before publishing and outside the lock: see aplicarProgressoEm.
     tProg = cat_relogio_ms();
     { int k; ProgRegistro *regs = lerProgresso(&k);
@@ -2475,8 +2507,9 @@ void cat_definir_tudo(const CatItem *lista, int qtd,
     pthread_mutex_unlock(&pubTrava);
     tTrava = cat_relogio_ms() - tTrava;
   }
-  printf("[perf] cat_definir_tudo: %d itens, fora da trava %.1f ms, DENTRO da trava %.1f ms, progresso do disco %.1f ms (fora da trava), total %.1f ms\n",
-         qtd, tFora, tTrava, tProg, cat_relogio_ms() - tIni);
+  // Casa (2026-12-18): the trend files on their own, to tell disk from memory the next time start-up is slow.
+  printf("[perf] cat_definir_tudo: %d itens, fora da trava %.1f ms, DENTRO da trava %.1f ms, progresso do disco %.1f ms (fora da trava), tendencia %.1f ms%s, total %.1f ms\n",
+         qtd, tFora, tTrava, tProg, tTend, publicandoCache ? " (cache: pulada)" : "", cat_relogio_ms() - tIni);
   fflush(stdout);
 }
 

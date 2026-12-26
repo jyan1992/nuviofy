@@ -101,6 +101,11 @@ int home_foco_hero(void);
 int home_streaming_barra(const int **pastas);
 // The home keeps assembling but is NOT on screen (profile choice): the highlight neither rotates nor prefetches while it is hidden.
 void home_oculta(int oculta);
+// Casa (2026-12-18): draws Home into an invisible thumbnail behind the profile choice, so its art is decoded before it opens.
+void home_aquecer(Uint32 agora);
+int home_abertura_pronta(void);
+void home_aquecer_invalidar(void);
+void home_aquecer_soltar(void);
 void home_painel_aberto(int aberto);   // Saved/Social panel in front: the carousel does not rotate
 void home_encerrar(void);
 // Records the interrupted title for the contextual "Retomar agora" (Resume now) strip. The strip exists only while the progress makes sense

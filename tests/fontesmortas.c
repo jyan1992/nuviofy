@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <assert.h>
 int xtream_url_limitada(const char *url) { (void)url; return 0; }
+// Casa (2026-12-18): streams.c merges the partial addon tabs (addons.c, not linked here), as fontes_debridstream.sh stubs it.
+int addons_parcial_abas(AddonAba *out, int max) { (void)out; (void)max; return 0; }
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

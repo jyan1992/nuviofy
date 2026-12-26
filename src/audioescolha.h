@@ -25,14 +25,24 @@ typedef struct {
   int dts;              // DTS ou TrueHD/MLP (audioesc_dts_truehd)
   int pode;             // the target plays (or converts) this track
   int numero;           // audio memory identity; -1 = unknown (no exact track)
+  // Casa (17/12/2026): what the container says about the track, when the target knows it (0 = not
+  // known; targets memset the array). A commentary track never wins a language on its own (the label
+  // and `rotulo` are also checked by audioesc_eh_comentario); between tracks of the same language and
+  // the same DTS class, the one the file marks as default wins over the file's order.
+  int comentario;
+  int predefinita;
 } AudioCand;
 
 // Where the choice came from (for the log).
-enum { AUDIOESC_NADA = 0, AUDIOESC_LEMBRADA, AUDIOESC_PREF1, AUDIOESC_PREF2, AUDIOESC_ORIGINAL };
+enum { AUDIOESC_NADA = 0, AUDIOESC_LEMBRADA, AUDIOESC_PREF1, AUDIOESC_PREF2, AUDIOESC_ORIGINAL,
+       AUDIOESC_INGLES };   // Casa (2026-12-18): English when the original is known and missing
 const char *audioesc_origem_nome(int origem);
 
 // 1 when the codec/label is DTS (any variant) or TrueHD/MLP.
 int audioesc_dts_truehd(const char *codec, const char *rotulo);
+// Casa (17/12/2026): 1 when a track name/label says commentary ("Commentary", "Director's comments",
+// "Commento", "Kommentar"), case ignored.
+int audioesc_eh_comentario(const char *texto);
 
 // The remembered choice. `binge` is the bingeGroup of the source where the person made it ("" = the
 // source did not declare one: there is never an exact track) and `numero` the audio memory identity

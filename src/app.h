@@ -27,6 +27,7 @@ typedef enum {
 
 int  app_iniciar(const char *dirArte);
 void app_evento(const SDL_Event *e);
+void app_voltou_primeiro_plano(void);   // Casa (2026-12-18): restarts opening deadlines, see app.c
 void app_atualizar(float dt, Uint32 agora);
 void app_desenhar(Uint32 agora);
 int  app_quer_sair(void);

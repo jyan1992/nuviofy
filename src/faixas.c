@@ -174,6 +174,12 @@ static int ehPgs(const VideoFaixa *f) {
 #endif
 }
 static int vaiOverlay(const VideoFaixa *f) {
+#ifdef NV_ANDROID
+  // Casa (2026-12-18): on Android the player draws ASS/SSA itself (libass in AssLegenda.kt, pictures by the PGS
+  // road): the mkvass collector would switch the player's track off and fetch the file a second time. (The header
+  // pre-fetch of player.c still starts for MKV with a preferred language; it is never adopted for ASS here.)
+  if (ehAss(f)) return 0;
+#endif
   return f && (faixasmkv_overlay(f->codec, FX_TEXTO_OVERLAY) || ehPgs(f));
 }
 
@@ -204,6 +210,10 @@ static const char *motivoTV(int i) {
   const VideoFaixa *f = video_legenda(i);
   int sond = video_mkv_sondado();
   if (!f) return "faixa inexistente";
+#ifdef NV_ANDROID
+  // Casa (2026-12-18): see vaiOverlay; the reasons below are about the collector.
+  if (ehAss(f)) return "ASS/SSA: the player draws it with libass (AssLegenda.kt)";
+#endif
   if (!video_url_atual()[0]) return "sem URL da fonte";
   if (i == legOverlayNoGo) return "mkvass ja desistiu desta faixa nesta sessao";
   if (sond == 2) return "fonte nao e MKV (nao ha sonda)";
@@ -573,6 +583,9 @@ static void passoSinc(int dir, int segurado) {
     sincMs = v; video_android_audio_atraso(sincTotal());
     if (player_id_canal()[0]) sincCanalGuardar(player_id_canal(), sincMs);   // Casa (2026-12-15): kept for this channel
   }
+  // Casa (2026-12-17): every press in the log, to check on the TV what really plays.
+  printf("[audio] sync step: general %+d, correction %+d, total %+d ms\n", geral, sincMs, sincTotal());
+  fflush(stdout);
 }
 
 void faixas_abrir(void) { faixas_abrir_em(0); }
@@ -878,6 +891,11 @@ static const char *rotuloLegenda(int i, const char **marca) {
     // embutida nao passa pelo overlay proprio.
     if (i == legOverlayEsperando)
       *marca = i18n("Incorporada (lendo o \xc3\xadndice do arquivo\xe2\x80\xa6)");
+#ifdef NV_ANDROID
+    // Casa (2026-12-18): drawn by the player with libass (see vaiOverlay), never by the TV.
+    else if (ehAss(f))
+      *marca = i18n("Incorporada \xc2\xb7 ASS (desenhada pelo app)");
+#else
     else if (ehAss(f)) {
       if (i == legOverlay) {
         int e = mkvass_estado();
@@ -900,6 +918,7 @@ static const char *rotuloLegenda(int i, const char **marca) {
       } else
         *marca = i18n("Incorporada \xc2\xb7 ASS (a TV pode cortar falas)");
     }
+#endif
     return f ? f->rotulo : "";
   }
   { const Legenda *l = addons_legenda(i - emb);
@@ -1829,8 +1848,10 @@ static void linhaSinc(float x, float y, float w, float a) {
   TxtLinha lv;
   if (sel) plrui_linha_foco(lr, 22.0f, a);
   rostoIdioma((GfxRect){ x + 22.0f, y + (IL_LN_H - 52.0f) * 0.5f, 52.0f, 52.0f }, NULL, "pl_rotate-ccw", sel, a);
-  if (sincMs) snprintf(val, sizeof val, "%+d ms", sincMs); else snprintf(val, sizeof val, "0 ms");
-  if (sincMs) {
+  // Casa (2026-12-17): the number is the TOTAL that plays (Settings + this correction) without a sign, and the line
+  // below says in words which way it goes (owner: "if I put minus, does the audio come first? I don't understand").
+  { int t = sincTotal(); snprintf(val, sizeof val, "%d ms", t < 0 ? -t : t); }
+  if (sincTotal()) {
     float ar, ag, ab;
     ajustes_acento(&ar, &ag, &ab);
     lv = txt_linha(TXT_ILHA_FORTE, val, (int)(ar * 255.0f), (int)(ag * 255.0f), (int)(ab * 255.0f), 255);
@@ -1840,6 +1861,9 @@ static void linhaSinc(float x, float y, float w, float a) {
       GfxRect d = { dir - 34.0f, yc - 17.0f, 34.0f, 34.0f };
       gfx_cor(d, 0.5f, 1, 1, 1, 0.10f * a);
       gfx_icone((GfxRect){ d.x + 7.0f, d.y + 7.0f, 20.0f, 20.0f }, "pl_chevron-right", 1, 1, 1, a);
+      // Casa (2026-12-17): each arrow says what it does, right under it (fixed place, the number does not move it).
+      { TxtLinha c = txt_linha(TXT_G18R, "Atrasar", 243, 242, 239, 170);
+        txt_desenhar_alpha(c, d.x + 34.0f - (float)c.w, d.y + 34.0f + 3.0f, a); }   // grows inward, never past the row
       dir -= 34.0f + 10.0f;
     }
     txt_desenhar_alpha(lv, dir - slot + (slot - (float)lv.w) * 0.5f, yc - (float)lv.h * 0.5f, a);
@@ -1848,6 +1872,8 @@ static void linhaSinc(float x, float y, float w, float a) {
       GfxRect d = { dir - 34.0f, yc - 17.0f, 34.0f, 34.0f };
       gfx_cor(d, 0.5f, 1, 1, 1, 0.10f * a);
       gfx_icone((GfxRect){ d.x + 7.0f, d.y + 7.0f, 20.0f, 20.0f }, "pl_chevron-left", 1, 1, 1, a);
+      { TxtLinha c = txt_linha(TXT_G18R, "Adiantar", 243, 242, 239, 170);
+        txt_desenhar_alpha(c, d.x, d.y + 34.0f + 3.0f, a); }   // grows inward, under the number, not into the title
       dir -= 34.0f;
     }
     dir -= 18.0f; }
@@ -1855,10 +1881,9 @@ static void linhaSinc(float x, float y, float w, float a) {
   tw = dir - tx;
   { int c = sel ? 255 : 219, cs = 122;
     TxtLinha ln = txt_linha_corta(TXT_ILHA_FORTE, "Sincronia do áudio", c, c, c - 2, 255, tw);
-    char soma[96];
-    TxtLinha ls;
-    snprintf(soma, sizeof soma, i18n("Geral %+d, total %+d ms"), ajustes_audio_offset_ms(), sincTotal());
-    ls = txt_linha_corta(TXT_ILHA_GENERO, soma, cs, cs, cs - 2, 255, tw);
+    int t = sincTotal();
+    TxtLinha ls = txt_linha_corta(TXT_ILHA_GENERO, t < 0 ? "Áudio adiantado" : t > 0 ? "Áudio atrasado" : "Sem correção",
+                                  cs, cs, cs - 2, 255, tw);
     float th = (float)ln.h + 5.0f + (float)ls.h, ty = y + (IL_LN_H - th) * 0.5f;
     txt_desenhar_alpha(ln, tx, ty, a);
     txt_desenhar_alpha(ls, tx, ty + (float)ln.h + 5.0f, a); }
@@ -1947,7 +1972,7 @@ static void corpoLista(GfxRect c, float a) {
   y += (n ? (fim - r) * IL_LN_H + (fim - r - 1) * IL_LN_VAO : 60.0f) + 14.0f;
   // RODAPE: "2 de 4" e as dicas do codigo, sob um fio de 1 px.
   gfx_cor((GfxRect){ x0, y, w, 1.0f }, 0.0f, 1, 1, 1, 0.07f * a);
-  { char q[32];
+  { char q[128];   // Casa (2026-12-17): room for the sync hint in every language
     float yc = y + 16.0f + 15.0f;
     if (!modo && volFoco) {
       // The real gain in decibels: 200% is +6.0 dB, not "twice as loud".
@@ -1955,7 +1980,8 @@ static void corpoLista(GfxRect c, float a) {
       if (v > 0) { snprintf(q, sizeof q, "%+.1f dB", cacheboost_volume_db(v)); plrui_decimal(q); }
       else snprintf(q, sizeof q, "-\xe2\x88\x9e dB");
     } else if (!modo && velFoco) snprintf(q, sizeof q, i18n("%d de %d"), vel_indice(video_velocidade_atual()) + 1, VEL_N);
-    else if (!modo && sincFoco) snprintf(q, sizeof q, "%s", i18n("10 ms por toque, só neste vídeo"));
+    // Casa (2026-12-17): the hint that tells which way to go, instead of the step size.
+    else if (!modo && sincFoco) snprintf(q, sizeof q, "%s", i18n("Voz depois dos lábios: ←. Voz antes: →"));
     else snprintf(q, sizeof q, i18n("%d de %d"), n ? foco[col] + 1 : 0, n);
     { TxtLinha l = txt_linha(TXT_ILHA_APOIO, q, 243, 242, 239, 115);
       txt_desenhar_alpha(l, x0 + 10.0f, yc - (float)l.h * 0.5f, a); }

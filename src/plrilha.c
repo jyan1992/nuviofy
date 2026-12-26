@@ -47,6 +47,9 @@ static double falta = -1.0;
 // depois do "termina as", no acento.
 static int velCent = VEL_NORMAL;
 static float W, vW, H, vH, A, corpoA, textoA = 1.0f;
+// Casa (2026-12-18): the clock alone in Liquid Glass (soHoraVidro) and the cross-fade towards that material.
+static int soHoraVidro;
+static float liqA;
 static GfxRect ultRect;
 static int ultOk;
 static Uint32 ultQuadro;
@@ -264,6 +267,11 @@ static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float
 }
 
 static void plrilha_desenharCorpo_(Uint32 agora);
+// Casa (2026-12-18): the veil of PlrIlhaPedido.opaco, only with glass on (the solid material is already opaque).
+static void veuOpaco(GfxRect R, float raioPx, float opaco, float a) {
+  if (opaco <= 0.0f || !ajustes_vidro() || R.h <= 1.0f) return;
+  gfx_cor(R, raioPx / R.h, 0.082f, 0.086f, 0.102f, opaco * a);
+}
 // Camada ampliada (escala.h): o corpo desenha na tela virtual.
 static void cartaoCentro(Uint32 agora) {
   float dt = cenQuadro ? (float)(agora - cenQuadro) / 1000.0f : 1.0f / 60.0f;
@@ -303,7 +311,7 @@ static void cartaoCentro(Uint32 agora) {
     if (raio > h * 0.5f) raio = h * 0.5f;
     if (raio > w * 0.5f) raio = w * 0.5f;
     if (c->video) plrui_material_video(R, raio, cenA);
-    else plrui_material_s(R, raio, c->modal, cenA, c->semSombra);
+    else { plrui_material_s(R, raio, c->modal, cenA, c->semSombra); veuOpaco(R, raio, c->opaco, cenA); }
     gfx_recorte(R.x, R.y, R.w, R.h);
     // O corpo fica no tamanho final e o recorte da forma o corta (centrado, ou
     // preso ao topo da forma com `ancoraTopo`).
@@ -349,7 +357,10 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
   // O medidor entra so na hora sozinha: aviso, lista ou carregamento na ilha
   // o tiram (e ele volta quando ela fica so com a hora).
   dsP = p == &vazio && quer ? desempenho_forma() : DS_DESLIGADO;
-  pilH = p->aberta || corpo ? CAB_H : PIL_H;
+  // Casa (2026-12-18): the clock alone, with the Liquid Glass bar on, is a 60 px pill of the same glass as the
+  // capsule (version D). Any request, body or meter keeps the island material, which carries text and lists.
+  soHoraVidro = plrui_vidro_liquido_ok() && p == &vazio && !corpo && !temUlt && dsP == DS_DESLIGADO;
+  pilH = p->aberta || corpo ? CAB_H : (soHoraVidro ? 60.0f : PIL_H);
   pad = pilH > PIL_H + 0.5f ? 28.0f : 24.0f;
   conteudoW = montar(p, &L);
   alvoW = corpo ? ped.w : conteudoW + pad * 2.0f;
@@ -372,6 +383,8 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
            ? alvoC : anim_mola(corpoA, alvoC, dt, alvoC > corpoA ? 10.0f : 26.0f);
     if (!corpo && corpoA < 0.02f) { corpoA = 0.0f; temUlt = 0; } }
   textoA = anim_mola(textoA, 1.0f, dt, 12.0f);
+  liqA = (anim_politica_reduzida || ajustes_animacoes_reduzidas()) ? (soHoraVidro ? 1.0f : 0.0f)
+       : anim_mola(liqA, soHoraVidro ? 1.0f : 0.0f, dt, 12.0f);
 
   temPed = 0; relA = 0.0f; escondida = 0;
   if (A < 0.01f) { ultOk = 0; W = H = 0.0f; vW = vH = 0.0f; return; }
@@ -391,8 +404,14 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
     // ele mesmo, na camada da folha, quando a ilha o chama abaixo.
     if (p->ponteiroOk && !corpo && A > 0.99f && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
       ponteiro_alvo(R.x, R.y, R.w, R.h, p->ponteiroOk, NULL, 0, 0);
-    if (temUlt && ult.video) plrui_material_video(R, raioPx, A);
-    else plrui_material_s(R, raioPx, (temUlt ? ult.modal : 0), A, temUlt ? ult.semSombra : 0);
+    // Casa (2026-12-18): the two materials cross-fade, so a body that closes back into the clock does not pop.
+    if (liqA < 0.99f) {
+      float am = A * (1.0f - liqA);
+      if (temUlt && ult.video) plrui_material_video(R, raioPx, am);
+      else { plrui_material_s(R, raioPx, (temUlt ? ult.modal : 0), am, temUlt ? ult.semSombra : 0);
+             if (temUlt) veuOpaco(R, raioPx, ult.opaco, am); }
+    }
+    if (liqA > 0.01f) plrui_vidro_liquido(R, raioPx, A * liqA);
     central_segurar_desenhar(R, raioPx / (R.h > 1.0f ? R.h : 1.0f), A, agora);
     gfx_recorte(R.x, R.y, R.w, R.h);
     { float cabH = h < CAB_H ? h : CAB_H;

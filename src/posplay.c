@@ -438,11 +438,13 @@ void posplay_atualizar(float dt, Uint32 agora, double posSeg, double durSeg,
     // The countdown starts with the card if autoplay is on.
     deveAparecer = janelaSerie && durEstavel >= PP_DUR_ESTAVEL_S;
   } else {
+    // Casa (2026-12-18): one cat_item() read: a catalog swap between two calls gave NULL.
+    const CatItem *ciP = cat_item(idx);
     // MOVIE: the whole rule lives in posplay_regra_filme, just above, which the test calls without a player or network.
     // Only the STABLE DURATION enters here: see durEstavel.
     deveAparecer = durEstavel >= PP_DUR_ESTAVEL_S &&
                    (posplay_regra_filme(posSeg, durSeg, creditosSeg) ||
-                    (cat_item(idx) && cat_item(idx)->posCreditos && durSeg - posSeg <= PP_FIM_TOL_S));
+                    (ciP && ciP->posCreditos && durSeg - posSeg <= PP_FIM_TOL_S));
   }
 
   // Left the zone (the owner went back in the movie): the dismissal loses its validity and the panel can rise again when

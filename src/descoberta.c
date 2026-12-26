@@ -1499,11 +1499,13 @@ static int deMeta(const char *ini, const char *fim, const char *tipo, CatItem *d
       // elementos de texto: copiar direto do array
       { const char *p = g; int k = 0;
         while (p && k < 2) {
-          char tmp[48]; size_t n = 0;
+          char tmp[48];
           if (*p != '"') break;
+          // Casa (2026-12-19): decoded with the JSON escapes ("Variet\u00e0" showed raw on the Dinamica carousel),
+          // and the skip honours \" so an escaped quote does not end the element early.
+          js_cadeia_curta(p, tmp, sizeof tmp);
           p++;
-          while (*p && *p != '"' && n + 1 < sizeof tmp) tmp[n++] = *p++;
-          tmp[n] = 0;
+          while (*p && *p != '"') { if (*p == '\\' && p[1]) p++; p++; }
           // Translate HERE, at entry: the `genero` field of CatItem is used by several screens,
           // and all of them would show English if the translation stayed in the drawing.
           if (k == 0) snprintf(g1, sizeof g1, "%s", desc_genero_pt(tmp));
@@ -3338,6 +3340,20 @@ static void ajustarASeguir(CatItem *it) {
 // and its series is noted here: contaASeguir looks for the next episode, and only a real one enters.
 static char terminadosAqui[CONT_MAX][24];
 static int nTerminadosAqui;
+// Casa (2026-12-19): one logcat line per Continue watching source, with the active profile and its titles, so a card
+// from another profile can be traced to the account that sends it (Trakt, Simkl, Floppy or the Nuvio account).
+static void cwFonteLog(const char *fonte, const CatItem *v, int n) {
+  char linha[900];
+  size_t u = 0;
+  int i;
+  linha[0] = 0;
+  for (i = 0; v && i < n && u + 4 < sizeof linha; i++) {
+    int k = snprintf(linha + u, sizeof linha - u, "%s%.40s (%.16s)", i ? ", " : "", v[i].titulo, v[i].imdb);
+    if (k < 0) break;
+    u += (size_t)k < sizeof linha - u ? (size_t)k : sizeof linha - u - 1;
+  }
+  printf("[cw-fonte] perfil %d %s %d: %s\n", perfis_ativo(), fonte, n, linha);
+}
 static int filtrarRemoto(CatItem *v, int n, int (*aSeguir)(const char *),
                          int *fora) {
   int i, w, k = prog_ler(contRegs, PROG_MAX);
@@ -3792,6 +3808,9 @@ static int montarContinuarDe(CatItem *saida, int max, int soConta) {
     if (temFioFlp) pthread_join(fioFlp, NULL); else fioCwFloppy(&cwFlp);
     nF = filtrarRemoto(doFloppy, cwFlp.n, floppy_e_a_seguir, &fora);
   }
+  // Casa (2026-12-19): which source brings each card. The owner saw other profiles' titles (Digimon, Lupin) in his
+  // Continue watching and the code keeps every source per profile; this line in logcat names the source to fix.
+  cwFonteLog("trakt", doTrakt, nT); cwFonteLog("simkl", doSimkl, nS); cwFonteLog("floppy", doFloppy, nF);
   // Casa (2026-12-15): the Simkl watched history also comes in when the row does not read Simkl (see simkl.c).
   if (!querSimkl && !soConta && simkl_ativo()) simkl_vistos_sincronizar();
   if (fonte == AJ_CWF_SIMKL && !simkl_ativo())
@@ -3842,6 +3861,7 @@ static int montarContinuarDe(CatItem *saida, int max, int soConta) {
       descCwoDefinir(cwo_conta_definir, NULL, 0);
   }
 
+  cwFonteLog("conta", daConta, nL);   // Casa (2026-12-19): see cwFonteLog above
   // The "next up" items that the unmark moved (Trakt/Simkl above; the account, which was already
   // assembled in contaASeguir, enters through its own record and the new id).
   { const char *aj[CONT_MAX * 3];
@@ -7107,6 +7127,8 @@ int desc_localizar_catalogo_cache(void) {
 // state matters, as in the Continue Watching rebuild).
 #define LOC_LOTE 32
 static int locIdx[LOC_LOTE], locNIdx;
+// Casa (2026-12-18): 1 = queued by the hero (localizarJuntar): only title and plot change, the art only fills an empty field.
+static unsigned char locSoTexto[LOC_LOTE];
 // Casa (2026-12-15): titles asked by id from the drawing (desc_loc_arte), outside the index list.
 #define LOC_PED_N 48
 static struct { char id[24]; char tipo[8]; } locPed[LOC_PED_N];
@@ -7120,10 +7142,12 @@ static void *fioLocalizar(void *u) {
   (void)u;
   for (;;) {
     int lista[LOC_LOTE], n, k;
+    unsigned char soTexto[LOC_LOTE];
     pthread_mutex_lock(&locFilaTrava);
     n = locNIdx;
     NvPerfilSessao sessao = locSessao;
     memcpy(lista, locIdx, sizeof(int) * (size_t)n);
+    memcpy(soTexto, locSoTexto, (size_t)n);
     locDeNovo = 0;
     pthread_mutex_unlock(&locFilaTrava);
     if (!descSessaoVincular(sessao)) {
@@ -7167,8 +7191,14 @@ static void *fioLocalizar(void *u) {
       // The item may have moved or changed its text while the network was responding: only title, synopsis, logo and background go in, and only if
       // the index still points to this title. Nothing else of the item is rewritten.
       if (locValoresDoItem(e, tit, sizeof tit, sin, sizeof sin, logo, sizeof logo,
-                           fundo, sizeof fundo))
+                           fundo, sizeof fundo)) {
+        // Casa (2026-12-18): a hero title already on screen keeps its logo and background (review: the localized art
+        // would swap them a moment after they appeared); the localized art only fills a field that is still empty.
+        // After locValoresDoItem, which rewrites logo and fundo from the cache.
+        if (soTexto[k]) { if (e->logo[0]) logo[0] = 0;
+                          if (e->backdrop[0]) fundo[0] = 0; }
         descCatLocalizado(lista[k], imdb, tit, sin, logo, fundo);
+      }
       free(e);
     }
     pthread_mutex_lock(&locFilaTrava);
@@ -7191,7 +7221,46 @@ void desc_localizar_indices(const int *idx, int n) {
   if (n > LOC_LOTE) n = LOC_LOTE;
   pthread_mutex_lock(&locFilaTrava);
   memcpy(locIdx, idx, sizeof(int) * (size_t)n);
+  memset(locSoTexto, 0, sizeof locSoTexto);
   locNIdx = n;
+  locSessao = nv_perfil_sessao_ler();
+  if (locVivo) { locDeNovo = 1; pthread_mutex_unlock(&locFilaTrava); return; }
+  locVivo = 1;
+  pthread_mutex_unlock(&locFilaTrava);
+  if (pthread_create(&t, NULL, fioLocalizar, NULL) != 0) locVivo = 0;
+  else pthread_detach(t);
+}
+
+// Casa (2026-12-18): the hero's titles in the app language (Gomorra showed Cinemeta's English plot in the hero while
+// TMDB has the Italian one). Until now only the Continue Watching row asked fioLocalizar for its texts; the hero
+// candidates and the focused card only got a plot when theirs was EMPTY or in a third language, so an English one
+// stayed. Unlike desc_localizar_indices this ADDS to the pending list instead of replacing it, so it never drops the
+// Continue Watching cards the thread has not reached yet. Cheap to repeat: localizarTexto reads its cache first and
+// cat_aplicar_localizado changes nothing when the text is already the same.
+static void localizarJuntar(const int *idx, int n) {
+  pthread_t t;
+  int i, j;
+  if (!idx || n < 1 || !idiomaNaoIngles()) return;
+  pthread_mutex_lock(&locFilaTrava);
+  if (!locVivo) locNIdx = 0;   // an idle thread already went through the old list
+  for (i = 0; i < n; i++) {
+    if (idx[i] < 0) continue;
+    for (j = 0; j < locNIdx && locIdx[j] != idx[i]; j++) {}
+    if (j < locNIdx) continue;
+    // Full while the thread keeps running (the user keeps moving): the oldest HERO entry leaves (review: not the first
+    // Continue Watching cards, the most visible ones); with none, the oldest entry.
+    if (locNIdx == LOC_LOTE) {
+      int v = 0;
+      while (v < locNIdx && !locSoTexto[v]) v++;
+      if (v == locNIdx) v = 0;
+      memmove(locIdx + v, locIdx + v + 1, sizeof(int) * (size_t)(LOC_LOTE - 1 - v));
+      memmove(locSoTexto + v, locSoTexto + v + 1, (size_t)(LOC_LOTE - 1 - v));
+      locNIdx--;
+    }
+    locSoTexto[locNIdx] = 1;
+    locIdx[locNIdx++] = idx[i];
+  }
+  if (!locNIdx) { pthread_mutex_unlock(&locFilaTrava); return; }
   locSessao = nv_perfil_sessao_ler();
   if (locVivo) { locDeNovo = 1; pthread_mutex_unlock(&locFilaTrava); return; }
   locVivo = 1;
@@ -7341,12 +7410,57 @@ static int descSinopseInglesaImdb(const char *tipo, const char *id, char *sin, s
 // Completes the text and logo of ONE shallow item. -1 = nothing to do (already has both, channel, id that is not from IMDb); 1 = filled
 // in; 0 = tried and lacked text/logo.
 // `get` is the network provider (NULL = the usual one); the test passes its own.
+// Casa (2026-12-19): an item whose id only an add-on knows ("mediaset:SE...", an Italian show) came back
+// from the account with a bare name and no art, and Nuvio/Cinemeta cannot answer for it. The add-ons whose idPrefixes
+// claim the id are asked for /meta instead, so the card gets its poster, background, logo, text and genres.
+static int completarPorAddon(CatItem *c) {
+  char id[sizeof c->imdb], tit[160], sin[900];
+  const char *tipo;
+  int i, n = addons_n();
+  if (!c || ehCanal(c->tipo) || !c->imdb[0] || !strncmp(c->imdb, "tt", 2) || !strchr(c->imdb, ':')) return -1;
+  idbase_copiar(c->imdb, id, sizeof id);
+  if (!id[0]) return -1;
+  tipo = !strcmp(c->tipo, "movie") ? "movie" : "series";
+  for (i = 0; i < n; i++) {
+    char *corpo;
+    CatItem *cheio;
+    if (addons_aceita_id(i, tipo, id) != 1) continue;
+    corpo = metaDoAddonT(i, tipo, id, 8);
+    if (!corpo) continue;
+    if (!metaTextos(corpo, tit, sizeof tit, sin, sizeof sin)) { free(corpo); continue; }
+    if (!c->sinopse[0] && sin[0]) snprintf(c->sinopse, sizeof c->sinopse, "%s", sin);
+    completarRaso(c, corpo, tipo);
+    cheio = malloc(sizeof *cheio);
+    if (cheio) {
+      const char *m = strstr(corpo, "\"meta\"");
+      memset(cheio, 0, sizeof *cheio);
+      if (m && deMeta(m, NULL, tipo, cheio)) {
+        if (!c->poster[0] && cheio->poster[0]) snprintf(c->poster, sizeof c->poster, "%s", cheio->poster);
+        if (!strstr(c->genero, "\xc2\xb7") && strstr(cheio->genero, "\xc2\xb7"))
+          snprintf(c->genero, sizeof c->genero, "%s", cheio->genero);
+      }
+      free(cheio);
+    }
+    free(corpo);
+    // The account sent the type label as the name ("Serie TV" for an Italian show): the add-on's name replaces it.
+    if (tit[0] && (!c->titulo[0] || !strcmp(c->titulo, i18n(rotuloTipoSing(c->tipo)))))
+      snprintf(c->titulo, sizeof c->titulo, "%s", tit);
+    printf("[hero] arte do addon %s para %s\n", addons_nome(i), id);
+    fflush(stdout);
+    return 1;
+  }
+  printf("[hero] nenhum addon com meta para %s\n", id);
+  fflush(stdout);
+  return 0;
+}
+
 int desc_sinopse_completar_item(CatItem *c, MetaprovGet get, void *ctx) {
   char id[24], tit[160], sin[900];
   const char *tipo;
   char *corpo;
   int prov = -1;
-  if (!c || (c->sinopse[0] && c->logo[0] && hsTemFundo(c)) || !locChaveDoItem(c, id, sizeof id, &tipo)) return -1;   // Casa (2026-12-15): + backdrop
+  if (!c || (c->sinopse[0] && c->logo[0] && hsTemFundo(c))) return -1;   // Casa (2026-12-15): + backdrop
+  if (!locChaveDoItem(c, id, sizeof id, &tipo)) return get ? -1 : completarPorAddon(c);   // Casa (2026-12-19)
   int tinhaSinopse = c->sinopse[0] != 0;
   char chave[96];
   // Casa (2026-12-14): the language of the app first (the text cache, then TMDB, then the add-ons), then the catalog sheet,
@@ -7444,6 +7558,7 @@ void desc_sinopse_hero(const int *idx, int n) {
   int i, falta = 0;
   if (!idx || n < 1) return;
   if (n > HSIN_LOTE) n = HSIN_LOTE;
+  localizarJuntar(idx, n);   // Casa (2026-12-18): an English plot is replaced by the app language one (Gomorra)
   for (i = 0; i < n; i++) {
     const CatItem *o = idx[i] >= 0 && idx[i] < cat_n() ? cat_item(idx[i]) : NULL;
     // Review fix: titles already in the negative cache do not count, so a title without a backdrop does not start a
@@ -8055,6 +8170,19 @@ int desc_meta_tem_temporadas(const char *corpo) {
   return 0;
 }
 
+// Casa (2026-12-18): the set of regular seasons (1..63) a /meta response lists, one bit each; see buscarEps.
+static unsigned long long metaTemporadas(const char *corpo) {
+  unsigned long long vistas = 0;
+  const char *v = corpo ? js_array(corpo, NULL, "videos") : NULL;
+  while (v) {
+    const char *f = js_fim(v);
+    int t = videoTemporada(v, f);
+    if (t >= 1 && t <= 63) vistas |= 1ull << t;
+    v = js_prox(f);
+  }
+  return vistas;
+}
+
 // SET OF (season, episode) ALREADY SEEN in a videos[]. A SOURCES addon can answer /meta with one video per torrent FILE (report from an LG TV,
 // Breaking Bad: 18529 entries for 62 episodes), so counting and deduplicating has to be over DISTINCT episodes. Open addressing, doubles when past
 // half load: O(n) over the whole body. Memory by DISTINCT pairs, not by entries: 8 KiB (1024 slots) up to 511 pairs, the report's case (62);
@@ -8449,7 +8577,11 @@ static int publicarEpisodiosEscolhidos(const char *corpo, int alvoItem,
         memcpy(tp->t, atual.temporadas, sizeof tp->t);
       }
     }
-    if (cedo && tp) {
+    // Casa (2026-12-18): the provisional (Cinemeta-first) list writes its season tabs too. They were only written
+    // after every metadata addon answered (Tomato Metadata took 3.2 s on the Mi Box), so the page showed the episodes
+    // with no season row for ~4 s. The list stays flagged provisional (epsParciais) for CW and the player; the final
+    // publication rewrites the tabs, and detail.c keeps the chosen season by number when they change.
+    if (tp && (cedo || (pendente && tp->n > 0))) {
       CatItem edit;
       if (cat_copiar_item(alvoItem, &edit)) {
         edit.epsParciais = 1;
@@ -8584,9 +8716,10 @@ static void generosDe(const char *corpo, char *lista, size_t tam, const char *ti
   if (n3 >= tam) n3 = tam - 1;
   while (g && *g == '"' && n3 + 1 < tam) {
     const char *p2 = g + 1;
-    char nome[64]; size_t nn = 0;
-    while (*p2 && *p2 != '"' && nn + 1 < sizeof nome) nome[nn++] = *p2++;
-    nome[nn] = 0;
+    char nome[64];
+    // Casa (2026-12-19): decoded with the JSON escapes (a raw copy put "Variet\u00e0" on screen).
+    js_cadeia_curta(g, nome, sizeof nome);
+    while (*p2 && *p2 != '"') { if (*p2 == '\\' && p2[1]) p2++; p2++; }
     { const char *pt = desc_genero_pt(nome);
       int w = snprintf(lista + n3, tam - n3, "%s%s", n3 ? "  \xc2\xb7  " : "", pt);
       if (w < 0 || (size_t)w >= tam - n3) { lista[n3] = 0; break; }
@@ -9171,7 +9304,30 @@ static void *buscarEps(void *u) {
     corpo = metaCacheObter(chave);
     marco(corpo ? "episodios: meta do cache" : "episodios: baixando meta");
     if (!corpo) {
+      // Casa (2026-12-18): SEASONS FIRST FROM CINEMETA. metaprov_meta waits for catalog.nuvio.tv (up to
+      // METAPROV_NUVIO_S) before Cinemeta, and on the Mi Box it took 2-5 s: Report showed its season row after
+      // 5.3 s. When Nuvio would be asked, Cinemeta (~0.3 s) goes first and its list is published as provisional
+      // (the same path Tomato Metadata already uses); the Nuvio sheet then replaces it, and detail.c keeps the
+      // chosen season and fades new tabs in, so nothing jumps. Without Nuvio first, nothing changes.
+      char *cine = NULL;
+      if (!strcmp(tipos[ti], "series") && !strncmp(serie, "tt", 2) && metaprov_nuvio_primeiro(serie)) {   // Cinemeta knows only tt
+        MetaprovCineResult rc;
+        cine = metaprov_meta_cinemeta_com(tipos[ti], serie, 10, NULL, NULL, &rc);
+        if (cine && desc_meta_tem_temporadas(cine) && !preCede(meuId) && !epPedidoSaiu()) {
+          TempsPub tp0 = {0};
+          publicarEpisodiosPendentes(cine, alvoItem, it->titulo, &tp0);
+          marco("episodios: temporadas do Cinemeta antes do catalogo do Nuvio");
+        }
+      }
       corpo = metaprov_meta(tipos[ti], serie, 25, NULL);   // Nuvio, depois Cinemeta
+      // Casa (2026-12-18): a Nuvio sheet without seasons must not undo the provisional list Cinemeta already published.
+      // Casa (2026-12-18): nor one missing a season Cinemeta has. Nuvio's it-IT sheet of Gomorra lacked season 3: the
+      // pill vanished for ~8 s and the others slid left until a fuller sheet came back.
+      if (cine && desc_meta_tem_temporadas(cine) &&
+          (!corpo || !desc_meta_tem_temporadas(corpo) || (metaTemporadas(cine) & ~metaTemporadas(corpo)))) {
+        free(corpo); corpo = cine; cine = NULL;
+      }
+      free(cine);
       if (!corpo) { if (ultimo) break; continue; }
       metaCacheGuardar(chave, corpo);
     }

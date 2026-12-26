@@ -57,7 +57,7 @@ int dados_apagar(const char *n) {
 }
 
 // --- o episodio: ingles e japones, na mesma ordem em toda a temporada ----------
-#define A(i, cod, rot, num) { i, cod, rot, 2, 0, 1, num }
+#define A(i, cod, rot, num) { i, cod, rot, 2, 0, 1, num, 0, 0 }
 static AudioCand ep[] = {
   A("en", "audio/mp4a-latm", "English · AAC 2.0", 0),
   A("ja", "audio/mp4a-latm", "Japanese · AAC 2.0", 1),

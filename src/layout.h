@@ -281,10 +281,42 @@ int layout_modo_mobile(void);
 #define NV_NUV2_CARD_X       220.0f
 #define NV_NUV2_CARD_Y       112.0f
 #define NV_NUV2_CARD_W      1480.0f
-#define NV_NUV2_CARD_H       430.0f
+#define NV_NUV2_CARD_H       430.0f   // the fixed card height before 2026-12-18, kept for reference
+// Casa (2026-12-18): Debrid Stream style carousel. With the focus on the hero the card is 600 px tall and the
+// rows wait below; with the focus on the rows it shrinks to 300 px and the rows rise by the same 300 px. One
+// 150 ms ease-out (cubic) drives both, so card edge and rows never fall out of step. The gap card->rows is 48 px
+// (the old 430 card ended at 542 and the shelf sat at 590), so the shelf is 112 + 300 + 48 = 460.
+// Casa (2026-12-18): the tall card is 810 px (75% of the screen, as Opera's 813), so the hero reads as the
+// screen's subject; it ends at 922 and the first row's title still shows at 112 + 810 + 48 = 970.
+#define NV_NUV2_CARD_H_ALTA  810.0f
+#define NV_NUV2_CARD_H_BAIXA 300.0f
+#define NV_NUV2_CARD_FIL_GAP  48.0f
+#define NV_NUV2_ALTA_MS      150.0f
 #define NV_NUV2_CARD_RAIO     28.0f
 #define NV_NUV2_CARD_GAP      28.0f
 #define NV_NUV2_CARD_PAD      52.0f
+// Casa (2026-12-18): "Opera" (HOME_LAYOUT_OPERA), Debrid Stream's proportions on a 1080-line screen. The hero is one
+// card 65 px from the sides, 813 px tall with the focus on it (75% of the screen) and 296 px with the focus on the
+// rows. Corners 36, a 2 px white rim that lights with the focus, the copy 79 px inside. The neighbours are pushed
+// out of the screen (gap 72: with 48 a 17 px strip of each stayed on the screen edges). Rows: left margin 65, the ones without the focus at 70%. Same 150 ms ease-out.
+#define NV_OPERA_CARD_X        65.0f
+#define NV_OPERA_CARD_Y       120.0f
+#define NV_OPERA_CARD_W      1790.0f
+#define NV_OPERA_CARD_H_ALTA  813.0f
+#define NV_OPERA_CARD_H_BAIXA 296.0f
+#define NV_OPERA_CARD_FIL_GAP  32.0f
+#define NV_OPERA_CARD_RAIO     36.0f
+#define NV_OPERA_CARD_GAP      72.0f
+#define NV_OPERA_CARD_PAD      79.0f
+#define NV_OPERA_ARO           2.0f
+#define NV_OPERA_LOGO_H       150.0f
+#define NV_OPERA_SIN_W        720.0f
+#define NV_OPERA_X             65.0f
+#define NV_OPERA_FIL_ALFA      0.70f
+// Casa (2026-12-18): measured on Debrid Stream 4.6.0 (Mi Box screenshots, 1920x1080): card 65,120 1790x813, text at x 144,
+// one white "Details" pill 80 tall, synopsis about 720 wide, focused row card rim about 3 px.
+// Not used yet: the rows' fixed 865x505 focused card of Debrid Stream is still to be done.
+#define NV_OPERA_FOCO_ARO      3.0f
 // Casa (2026-12-14): the lineup keeps five titles under its buttons, so its text stands higher.
 #define NV_NUV2_GRADE_BASE   408.0f
 #define NV_NUV2_GRADE_Y      432.0f
@@ -310,6 +342,18 @@ int layout_modo_mobile(void);
 #define NV_NUV2_LOGO_MIN      64.0f
 #define NV_NUV2_INTERVALO_MS 15000
 #define NV_NUV2_TRAILER_MS    3000
+// Casa (2026-12-18): the compact hero's trailer waits for the TOTAL time with the focus on the hero (not per title);
+// a title must still have been on screen this long, and the carousel is held at most this long waiting for its start.
+#define NV_NUV2_TRAILER_TITULO_MS 1000
+#define NV_NUV2_SEGURA_MAX_MS    20000
+// Casa (2026-12-18): row prefetch while scrolling: the cards covered in this many seconds at the current speed, at most
+// NV_PRECARGA_MAX ahead of the one already entering the edge (home.c, tex_lookahead_pedir).
+#define NV_PRECARGA_S   0.6f
+#define NV_PRECARGA_MAX 6
+// Casa (2026-12-18): a focused row with at most this many cards is loaded whole, nearest first, as soon as the focus
+// enters it, and stays resident while focused (home.c homeResidencia, tex_precarga_fila): scrolling it fast then shows
+// no grey card. Longer rows keep the moving prefetch above.
+#define NV_PRECARGA_FILA_MAX 40
 // Casa (07/12/2026): with the focus on the rows (Netflix / Nuvio Arc behaviour) the hero
 // buttons go away and the rows rise by this much, so the focused row header sits at 470, right
 // under the synopsis: logo, data and synopsis of the focused title stay readable on top.
@@ -336,6 +380,9 @@ int layout_modo_mobile(void);
 #define NV_NUV_POSTER_W      200.0f
 #define NV_NUV_POSTER_H      300.0f
 #define NV_NUV_FILEIRA_GAP    32.0f
+// Casa (2026-12-17): the rows without the focus sit under a 30% black veil (they show at 70%), so the eye
+// finds the focused row at once; the veil fades with the row's focus spring. Learned from Debrid Stream.
+#define NV_NUV_FIL_VEU        0.30f
 #define NV_FT_NUV_ROW_TITULO  28
 // Height and breathing room of the hero button (the "Ver titulo"), the same measure as
 // NV_HERO_BOTAO_H that the hero layout already used for the action line.

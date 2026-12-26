@@ -192,6 +192,8 @@ int ajustes_fonte_manual(void);
 int ajustes_fonte_primeira(void);
 // #400: ordem visual do addon, local; nao altera autoplay.
 int ajustes_fonte_ordem_addon(void);
+// Casa (2026-12-18): 1 = Sources sheet grouped by language (ignored with the addon order).
+int ajustes_fonte_grupo_idioma(void);
 // 1 = a folha de Fontes mostra o nome e a descricao do addon como vieram.
 int ajustes_fonte_texto_addon(void);
 int ajustes_fonte_texto_logo(void);
@@ -382,13 +384,17 @@ int   ajustes_amoled(void);             // Casa (2026-12-16): pure black page ba
 // cartaz que se abre). ajustes_home_layout() devolve MODERNA para ela; so o que
 // e do Cinema pergunta ajustes_home_cinema().
 enum { HOME_LAYOUT_MODERNA = 0, HOME_LAYOUT_PADRAO = 1, HOME_LAYOUT_DINAMICA = 2,
-       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_N = 5 };
+       HOME_LAYOUT_CINEMA = 3, HOME_LAYOUT_NUVIOFY = 4, HOME_LAYOUT_OPERA = 5, HOME_LAYOUT_N = 6 };
+// Casa (2026-12-18): "Opera" (5) is the Nuviofy home (ajustes_home_nuviofy() is 1 for it too) drawn with
+// Debrid Stream's proportions: one big rounded card hero that closes when the rows get the focus, a glass pill
+// menu at the top right and the Details page with the art on the right. Its own code asks ajustes_home_opera().
 // Casa (07/12/2026): "Nuviofy" (4) is also the Moderna geometry, with a taller
 // hero, two buttons, Continue Watching always first and Home/Movies/Series/Search
 // tabs at the top left. Only its own code asks ajustes_home_nuviofy().
 int   ajustes_home_layout(void);
 int   ajustes_home_cinema(void);
 int   ajustes_home_nuviofy(void);
+int   ajustes_home_opera(void);         // Casa (2026-12-18): the Opera look (HOME_LAYOUT_OPERA)
 int   ajustes_hero_fonte(void);         // origem local da arte do hero (ARTEHERO_*)
 // 1 = destaque/detalhe com foto diferente da do card (regra em artehero.h).
 int   ajustes_hero_arte_diferente(void);
@@ -726,6 +732,11 @@ int   ajustes_dv7(void);
 int   ajustes_cw_retido_tambem(void);   // 1 = o titulo da ilha/Retomar tambem fica em Continuar assistindo
 int   ajustes_canal_alfa(void);         // Casa (2026-12-14): 1 = update channel Alpha (pre-releases too), 0 = Beta
 int   ajustes_live_setas_lista(void);   // Casa (2026-12-15): 1 = Up/Down on a live channel open the list instead of zapping
+int   ajustes_selo_idade(void);         // Casa (2026-12-17): 0 = no age badge on the Title page, home cards and highlight
+int   ajustes_hero_parado(void);        // Casa (2026-12-17): 1 = the highlight does not follow the focused card nor rotate while in the rows
+int   ajustes_cartaz_tamanho(void);     // Casa (2026-12-17): poster size of the Nuviofy home rows, 0 small, 1 medium, 2 large
+int   ajustes_titulos_cartaz(void);     // Casa (2026-12-18): names under the Nuviofy home posters, 0 never, 1 focused card only, 2 all
+int   ajustes_resumo_fontes(void);    // Casa (2026-12-18): 1 = Title page source summary pills (off by default)
 int   ajustes_selo_icones(void);        // Casa (2026-12-15): 1 = the Details badge line also shows the content icons (violence, sex, language...); the age badge itself is always shown
 int   ajustes_selo_oficial(void);       // Casa (2026-12-15): item 52, 1 = Details age badge shows the official Italian age (T/6+/14+/18+), 0 = old TV badges
 int   ajustes_retomar_agora(void);      // Casa (2026-12-14): 0 = no "Retomar agora" strip / mini window; the title stays in Continue watching

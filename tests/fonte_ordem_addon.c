@@ -28,9 +28,10 @@ void selospacote_colorido(int ligado) { (void)ligado; }
 int selospacote_embutidos_ok(void) { return 0; }
 const SeloFiltro *selospacote_filtro(unsigned short id) { (void)id; return NULL; }
 const char *i18n(const char *s) { return s; }
-int vazao_url_aviso(const char *url) { (void)url; return 0; }
+// Casa (2026-12-18): vazao_url_aviso now comes from the real src/vazao.c the script links.
 int ajustes_fonte_ordem_addon(void) { return modo; }
 int ajustes_fonte_texto_addon(void) { return 0; }
+int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 int debrid_ativo(void) { return 1; }
 int p2p_ativo(void) { return 0; }
 const char *ajustes_p2p_url(void) { return ""; }
@@ -50,10 +51,46 @@ int ondever_n(const char *id) { (void)id; return 0; }
 Uint32 SDL_GetTicks(void) { return 1000; }
 char *dados_ler(const char *nome) { (void)nome; return NULL; }
 int dados_gravar(const char *nome, const char *s) { (void)nome; (void)s; return 1; }
+// Casa (2026-12-18): streams.c grew new settings, rules and partial addon tabs since this fixture was written.
+// Neutral values (no rule, no filter, no quality or size limit, HDR allowed as in fontefalha_worker) keep the
+// test about the addon order alone; fonteauto/fontenota/vazao are linked for real by the script.
+int ajustes_dolby_atmos(void) { return 0; }
+int ajustes_dolby_vision(void) { return 0; }
+int ajustes_dv_mkv(void) { return 0; }
+int ajustes_fonte_escopo(void) { return 0; }
+int ajustes_fonte_hdr(void) { return 1; }
+int ajustes_fonte_idioma_audio(void) { return 0; }
+int ajustes_fonte_manual(void) { return 0; }
+int ajustes_fonte_ordem_uso(void) { return 0; }
+int ajustes_fonte_primeira(void) { return 0; }
+int ajustes_fonte_regex_modo(void) { return 0; }
+int ajustes_fonte_usar_outros(void) { return 0; }
+const char *ajustes_qualidade(void) { return ""; }
+int ajustes_tamanho_max_gb(void) { return 0; }
+int ajustes_tamanho_min_gb(void) { return 0; }
+int addons_parcial_abas(AddonAba *out, int max) { (void)out; (void)max; return 0; }
+unsigned addons_parcial_rev(void) { return 0; }
+const char *extras_idioma_original(void) { return ""; }
+void fontefalha_config(FonteFalhaConfig *saida) { memset(saida, 0, sizeof *saida); }
+unsigned fonteregra_versao(void) { return 0; }
+int fonteregra_grupo(const FonteRegraCfg *c, const char *nome, int plugin, const char *texto) {
+  (void)c; (void)nome; (void)plugin; (void)texto; return 0;
+}
+int fonteregra_ordem_rank(const char *nome) { (void)nome; return FR_ORDEM_SEM; }
 
-static void conferir(const int *esperada, int qtd) {
+static void conferir(const int *base, int qtd) {
   montar(-1);
   assert(nOrdem == qtd);
+  // Casa (2026-12-18): since d28ff9e77 montar() sets melhorFolha from the cached automatic pick (folhaAuto),
+  // so the fixture can no longer choose the promoted row. Expected = the quality/addon order given here,
+  // with the automatic pick moved to the top in quality mode when montarBase admits it (same conditions).
+  int esperada[16], a = folhaAuto, k = 0;   // not melhorFolha: the fixture may have overwritten it without a rebuild
+  assert(qtd <= 16);
+  int sobe = !modo && a >= 0 && a < n && !lista[a].foraCache && passaFiltro(a) && nFiltrados() > 1 &&
+             (a >= fitN || fitClasses[a] != SF_PESADA);
+  if (sobe) esperada[k++] = a;
+  for (int i = 0; i < qtd; i++) if (!sobe || base[i] != a) esperada[k++] = base[i];
+  assert(k == qtd);
   for (int i = 0; i < qtd; i++) {
     if (ordem[i] != esperada[i]) {
       fprintf(stderr, "FAIL modo=%d linha=%d: indice=%d esperado=%d\n", modo, i, ordem[i], esperada[i]);
@@ -79,8 +116,8 @@ int main(void) {
   filtro = 0; atualizarProvedores(); melhorFolha = -1;
   const int qualidade[] = {5,2,4,1,3,0}, addon[] = {3,4,5,0,1,2};
   modo = 0; conferir(qualidade, 6);
-  melhorFolha = 0; const int promovida[] = {0,5,2,4,1,3};
-  conferir(promovida, 6);
+  // Casa (2026-12-18): the promoted row is the automatic pick now (see conferir); check it is a 4K one.
+  assert(folhaAuto >= 0 && strstr(lista[folhaAuto].url, "4k"));
   modo = 1; conferir(addon, 6);
   // Neither the best source nor StreamFit can remove a source from the addon's order.
   melhorFolha = 2; fitAtualizar(); fitClasses[4] = SF_PESADA;

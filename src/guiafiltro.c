@@ -10,39 +10,49 @@ static void copiar(char *dst, size_t n, const char *s) {
   dst[i] = 0;
 }
 
+// Casa (2026-12-18): entries are stored through copiar (255 bytes, tabs and line breaks turned to spaces), but
+// lookups compared the raw string: a group or id longer than that, or with a tab in it, was hidden once and then
+// never matched again (each toggle added a new copy until the cap). Every lookup now compares the stored form.
+void guiafiltro_chave(char *dst, size_t n, const char *s) { if (dst && n) copiar(dst, n, s); }
+#define CHAVE(k_, n_, s_) char k_[n_]; copiar(k_, sizeof k_, (s_))
+
 int guiafiltro_cat_oculta(const GuiaFiltro *f, const char *cat) {
   if (!cat) return 0;
-  for (int i = 0; i < f->nCat; i++) if (!strcmp(f->cat[i], cat)) return 1;
+  CHAVE(k, GF_NOME, cat);
+  for (int i = 0; i < f->nCat; i++) if (!strcmp(f->cat[i], k)) return 1;
   return 0;
 }
 int guiafiltro_cat_alternar(GuiaFiltro *f, const char *cat) {
   if (!cat || !cat[0]) return 0;
+  CHAVE(k, GF_NOME, cat);
   for (int i = 0; i < f->nCat; i++)
-    if (!strcmp(f->cat[i], cat)) {
+    if (!strcmp(f->cat[i], k)) {
       memmove(f->cat[i], f->cat[i + 1], (size_t)(f->nCat - i - 1) * sizeof f->cat[0]);
       f->nCat--;
       return 0;
     }
   if (f->nCat >= GF_CATS_MAX) return 0;
-  copiar(f->cat[f->nCat++], sizeof f->cat[0], cat);
+  copiar(f->cat[f->nCat++], sizeof f->cat[0], k);
   return 1;
 }
 int guiafiltro_canal_oculto(const GuiaFiltro *f, const char *id) {
   if (!id) return 0;
-  for (int i = 0; i < f->nCan; i++) if (!strcmp(f->can[i].id, id) && !f->can[i].visivel) return 1;
+  CHAVE(k, GF_ID, id);
+  for (int i = 0; i < f->nCan; i++) if (!strcmp(f->can[i].id, k) && !f->can[i].visivel) return 1;
   return 0;
 }
 int guiafiltro_canal_alternar(GuiaFiltro *f, const char *id, const char *nome, const char *cat) {
   if (!id || !id[0]) return 0;
+  CHAVE(k, GF_ID, id);
   for (int i = 0; i < f->nCan; i++)
-    if (!strcmp(f->can[i].id, id)) {
+    if (!strcmp(f->can[i].id, k)) {
       memmove(&f->can[i], &f->can[i + 1], (size_t)(f->nCan - i - 1) * sizeof f->can[0]);
       f->nCan--;
       return 0;
     }
   if (f->nCan >= GF_CANAIS_MAX) return 0;
   memset(&f->can[f->nCan], 0, sizeof f->can[0]);
-  copiar(f->can[f->nCan].id, GF_ID, id);
+  copiar(f->can[f->nCan].id, GF_ID, k);
   copiar(f->can[f->nCan].nome, GF_NOME, nome);
   copiar(f->can[f->nCan].cat, GF_NOME, cat);
   f->nCan++;
@@ -51,13 +61,14 @@ int guiafiltro_canal_alternar(GuiaFiltro *f, const char *id, const char *nome, c
 int guiafiltro_canal_oculto_fonte(const GuiaFiltro *f, const char *fonte, const char *id) {
   int legado = 0, qualificada = 0;
   if (!id) return 0;
-  if (!fonte) fonte = "";
+  CHAVE(k, GF_ID, id);
+  CHAVE(kf, GF_FONTE, fonte ? fonte : "");
   for (int i = 0; i < f->nCan; i++) {
-    if (strcmp(f->can[i].id, id)) continue;
+    if (strcmp(f->can[i].id, k)) continue;
     if (!f->can[i].fonte[0]) legado = !f->can[i].visivel;
     else {
       qualificada = 1;
-      if (!strcmp(f->can[i].fonte, fonte)) return !f->can[i].visivel;
+      if (!strcmp(f->can[i].fonte, kf)) return !f->can[i].visivel;
     }
   }
   return qualificada ? 0 : legado;
@@ -66,15 +77,17 @@ int guiafiltro_canal_alternar_fonte(GuiaFiltro *f, const char *fonte, const char
                                    const char *nome, const char *cat) {
   int i, oculto = guiafiltro_canal_oculto_fonte(f, fonte, id);
   if (!fonte || !fonte[0] || !id || !id[0]) return oculto;
+  CHAVE(k, GF_ID, id);
+  CHAVE(kf, GF_FONTE, fonte);
   for (i = 0; i < f->nCan; i++)
-    if (!strcmp(f->can[i].fonte, fonte) && !strcmp(f->can[i].id, id)) break;
+    if (!strcmp(f->can[i].fonte, kf) && !strcmp(f->can[i].id, k)) break;
   if (oculto) {
     // Showing an ID also retires its legacy wildcard; other sources stay independent.
-    for (int k = 0; k < f->nCan; ) {
-      if (!strcmp(f->can[k].id, id) &&
-          (!f->can[k].fonte[0] || !strcmp(f->can[k].fonte, fonte))) {
-        memmove(&f->can[k], &f->can[k + 1], (size_t)(--f->nCan - k) * sizeof f->can[0]);
-      } else k++;
+    for (int j = 0; j < f->nCan; ) {
+      if (!strcmp(f->can[j].id, k) &&
+          (!f->can[j].fonte[0] || !strcmp(f->can[j].fonte, kf))) {
+        memmove(&f->can[j], &f->can[j + 1], (size_t)(--f->nCan - j) * sizeof f->can[0]);
+      } else j++;
     }
     return 0;
   }
@@ -113,10 +126,12 @@ void guiafiltro_ler(GuiaFiltro *f, const char *texto) {
           *tab = 0; v[k] = tab + 1;
         }
         if (k == 5 && v[0][0] && v[1][0] && (!strcmp(v[2], "0") || !strcmp(v[2], "1"))) {
-          const char *fonte = !strcmp(v[0], "*") ? "" : v[0];
+          CHAVE(kf, GF_FONTE, !strcmp(v[0], "*") ? "" : v[0]);
+          CHAVE(kid, GF_ID, v[1]);
+          const char *fonte = kf;
           int i;
           for (i = 0; i < f->nCan; i++)
-            if (!strcmp(f->can[i].fonte, fonte) && !strcmp(f->can[i].id, v[1])) break;
+            if (!strcmp(f->can[i].fonte, fonte) && !strcmp(f->can[i].id, kid)) break;
           if (i == f->nCan && i < GF_CANAIS_MAX) f->nCan++;
           if (i < GF_CANAIS_MAX) {
             copiar(f->can[i].fonte, GF_FONTE, fonte);
@@ -127,12 +142,14 @@ void guiafiltro_ler(GuiaFiltro *f, const char *texto) {
           }
         }
       }
-      else if (*p == 'H') {
+      // Casa (2026-12-18): a legacy line with an empty id ("H\tname") hid every channel without an id.
+      else if (*p == 'H' && l[0] != '\t') {
         char *nm = strchr(l, '\t'), *ct = NULL;
         if (nm) { *nm++ = 0; ct = strchr(nm, '\t'); if (ct) *ct++ = 0; }
+        CHAVE(kid, GF_ID, l);
         int i;
         for (i = 0; i < f->nCan; i++)
-          if (!f->can[i].fonte[0] && !strcmp(f->can[i].id, l)) break;
+          if (!f->can[i].fonte[0] && !strcmp(f->can[i].id, kid)) break;
         if (i == f->nCan && i < GF_CANAIS_MAX) {
           memset(&f->can[i], 0, sizeof f->can[i]);
           copiar(f->can[i].id, GF_ID, l);

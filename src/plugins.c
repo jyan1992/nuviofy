@@ -13,6 +13,7 @@
 #include "sessao.h"
 #include "perfisessao.h"
 #include "debrid.h"
+#include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,11 @@ typedef struct {
   char id[64], nome[96], arquivo[256], url[700];
   int filme, serie, ativo, repo, anime;
   time_t ultimoHit;        // Round-local ordering score; not configuration.
+  // Casa (2026-12-18): the manifest's contentLanguage when it names ONE language (EasyStreams
+  // declares ["it"] for every scraper). The Italian sites these scrapers read (StreamingCommunity,
+  // CB01, Guardoserie) rarely write ITA in their titles, so without this their sources looked
+  // "language unknown" and lost the automatic choice to any release tagged ITA.
+  char lingua[8];
 } Scraper;
 
 // Choice per scraper, per profile (local, as on web): key (manifest, id).
@@ -278,6 +284,14 @@ static int aplicarManifesto(Estado *s, int i, const char *json, const char *urlM
     sc->anime = strstr(tipos, "\"anime\"") && !sc->filme &&
                 !strstr(tipos, "\"tv\"") && !strstr(tipos, "\"series\"");
     sc->ativo = !(js_bruto(p, f, "enabled", en, sizeof en) && !strcmp(en, "false"));
+    { char cl[64] = ""; const char *q, *z; size_t n;
+      // Casa (2026-12-18): only a single, short code: ["it"] yes, ["it","en"] or "Italian" no.
+      if (js_bruto(p, f, "contentLanguage", cl, sizeof cl) && (q = strchr(cl, '"')) &&
+          (z = strchr(q + 1, '"')) && !strchr(z + 1, '"') && (n = (size_t)(z - q - 1)) >= 2 && n <= 3) {
+        size_t j; int ok = 1;
+        for (j = 0; j < n; j++) if (!isalpha((unsigned char)q[1 + j])) ok = 0;
+        if (ok) snprintf(sc->lingua, sizeof sc->lingua, "%.*s", (int)n, q + 1);
+      } }
     { const Escolha *e = escolhaDe(s, urlMan, sc->id); if (e) sc->ativo = e->ativo; }
     sc->repo = i;
     urlCodigo(urlMan, sc->arquivo, sc->url, sizeof sc->url);
@@ -887,6 +901,21 @@ static char *codigoDeCapturado(const Scraper *s, RedeJob *job, int prazoMs) {
   free(corpo); return t;
 }
 
+// Casa (2026-12-18): a subtitle release ("SUB ITA", "Subs", "Subbed", "SubITA", "Subtitled"), not a
+// title word like "The Substance" or "Subway". Hand-rolled: strcasestr needs _GNU_SOURCE on webOS.
+static int temSub(const char *t) {
+  static const char *const fins[] = { "", "s", "bed", "ita", "titl", NULL };
+  const char *q;
+  for (q = t; q && *q; q++) {
+    if (strncasecmp(q, "sub", 3) || (q > t && isalnum((unsigned char)q[-1]))) continue;
+    for (int i = 0; fins[i]; i++) {
+      size_t n = strlen(fins[i]);
+      if (!strncasecmp(q + 3, fins[i], n) && (!strcmp(fins[i], "titl") || !isalpha((unsigned char)q[3 + n])))
+        return 1;
+    }
+  }
+  return 0;
+}
 static void rodarScrapers(Rodada *r) {
   for (;;) {
     int i;
@@ -928,6 +957,12 @@ static void rodarScrapers(Rodada *r) {
     { Stream *l = NULL;
       int n = res.json && !res.cancelado ? stream_extrair(res.json, s->nome, &l) : 0;
       if (n < 0) { if (r->capturada) __atomic_store_n(&r->incompleta, 1, __ATOMIC_RELEASE); n = 0; }
+      // Casa (2026-12-18): a single-language scraper vouches for the audio of its sources that
+      // declare nothing. Not for a "SUB" release (original audio with subtitles in that language).
+      if (s->lingua[0])
+        for (int j = 0; j < n; j++)
+          if (!l[j].audioIdiomas[0] && !temSub(l[j].rotulo) && !temSub(l[j].descricao))
+            snprintf(l[j].audioIdiomas, sizeof l[j].audioIdiomas, "%s", s->lingua);
       r->res[i] = l; r->nRes[i] = n;
       if (r->aviso && __atomic_load_n(&r->cancel, __ATOMIC_ACQUIRE) != 1 && rede_job_estado(r->job) == REDE_OK)
         r->aviso(r->avisoU, i, s->nome, s->id, n > 0 || !res.erro[0] ? 2 : 3, l, n);

@@ -530,7 +530,7 @@ static void montar(void) {
     // Casa (2026-12-13): on the row the short label; the long one was cut with "..." in most
     // languages. The confirmation that follows names the row.
     // Casa (2026-12-14): "Hide" takes the card out of the row and KEEPS the progress, here and on the
-    // accounts (Gianluca: "remove makes me lose the progress too"). It is the hidden list that already
+    // accounts (the owner: "remove makes me lose the progress too"). It is the hidden list that already
     // exists (prog_ocultar_continuar): the title comes back by itself when it is watched again.
     if (retomadaOk) juntar("Ocultar da fileira", OP_OCULTAR_CONTINUAR);
     juntar(retomadaOk ? "Tirar da fileira" : "Tirar de Continuar assistindo", OP_TIRAR_CONTINUAR);

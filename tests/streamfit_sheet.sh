@@ -10,5 +10,5 @@ flags=(-O1 -g -Isrc -pthread -I/opt/homebrew/include -I/opt/homebrew/include/SDL
 if [ "$(uname -s)" = Darwin ]; then flags+=(-Wl,-dead_strip); else flags+=(-Wl,--gc-sections); fi
 if [ "${SANITIZE:-0}" = 1 ]; then flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
 cc "${flags[@]}" tests/streamfit_sheet.c src/streamfit.c src/vazao.c src/badges.c src/fonteauto.c src/fontenota.c \
-  src/fontefalha.c src/fontefiltro.c src/linguas.c src/limpa.c src/dobra.c -lm -o "$SF_DIR/test"
+  src/fontefalha.c src/fontefiltro.c src/fontetitulo.c src/linguas.c src/limpa.c src/dobra.c -lm -o "$SF_DIR/test"
 "$SF_DIR/test"

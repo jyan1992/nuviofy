@@ -262,6 +262,7 @@ static char soVer[32];
 // card warns and lets the person try again.
 static char apkUrl[512];
 static char apkHash[80];
+static long long apkTam;   // Casa (18/12/2026): bytes of the APK asset, 0 = unknown
 static char apkVer[32];
 static int  apkPerm;
 #endif
@@ -578,8 +579,24 @@ static int acharAnexo(const char *corpo, char *dst, size_t tam, char *hash, size
 #else
 #define AT_APK_SUFIXO "-android.apk"
 #endif
+// Casa (18/12/2026): the asset's "size" (the last one before its download url, same object as
+// the digest), so the APK download can show a real percentage. GitHub #13: on a slow Wi-Fi the
+// card stayed at 0% for minutes and looked stuck. 0 when the JSON has no size.
+static long long apkTamNovo;
+static long long tamanhoAntesDe(const char *corpo, const char *url) {
+  const char *ini = url ? strstr(corpo, url) : NULL, *q = corpo, *d = NULL;
+  if (!ini) return 0;
+  while (q < ini) {
+    const char *r = strstr(q, "\"size\":");
+    if (!r || r > ini) break;
+    d = r; q = r + 7;
+  }
+  return d ? strtoll(d + 7, NULL, 10) : 0;
+}
 static int acharApk(const char *corpo, char *dst, size_t tam, char *hash, size_t tamHash) {
-  return acharAnexo(corpo, dst, tam, hash, tamHash, AT_APK_SUFIXO);
+  int ok = acharAnexo(corpo, dst, tam, hash, tamHash, AT_APK_SUFIXO);
+  apkTamNovo = ok ? tamanhoAntesDe(corpo, dst) : 0;
+  return ok;
 }
 #endif
 
@@ -602,7 +619,7 @@ static int acharSo(const char *corpo, char *dst, size_t tam, char *hash, size_t 
 }
 #endif
 
-// Casa (2026-12-14): THE NOTES IN THE PERSON'S LANGUAGE (Gianluca asked for it). The body of the release is
+// Casa (2026-12-14): THE NOTES IN THE PERSON'S LANGUAGE (the owner asked for it). The body of the release is
 // in English. A release may also carry one small text asset per language, "notes-<iso>.md" ("notes-it.md",
 // "notes-de.md"...), with the same Markdown as the top of the body. The url of the one for `iso` goes to `dst`;
 // 0 when the release has none, and then the English body stays. The match is on "/notes-<iso>.md" at the END
@@ -807,6 +824,7 @@ static int fioConsulta(void *arg) {
       snprintf(apkUrl, sizeof apkUrl, "%s", lApk);
       snprintf(apkHash, sizeof apkHash, "%s", lApkH);
       snprintf(apkVer, sizeof apkVer, "%s", v);
+      apkTam = apkTamNovo;
 #endif
     }
     printf("[atualizacao] instalada %s, no GitHub %s%s (consulta %d)\n", AT_VERSAO, v,
@@ -1034,6 +1052,67 @@ static void apkFalhou(void) {
   SDL_LockMutex(mtx); estado = AT_FALHOU; SDL_UnlockMutex(mtx);
 }
 
+// Casa (18/12/2026): the APK comes in pieces and the card's bar follows the bytes (GitHub #13: "stuck
+// at 0%" on a slow Wi-Fi, where the whole-body download gave no number until the very end).
+typedef struct { char *p; long n, cap; long long total; } ApkBalde;
+static int apkPedaco(const char *dados, size_t n, void *u) {
+  ApkBalde *b = u;
+  if (b->n + (long)n + 1 > b->cap) {
+    long cap = b->cap ? b->cap : (b->total > 0 && b->total < (400LL << 20) ? (long)b->total + 1 : (8L << 20));
+    char *q;
+    while (cap < b->n + (long)n + 1) cap *= 2;
+    q = realloc(b->p, (size_t)cap);
+    if (!q) return 0;
+    b->p = q; b->cap = cap;
+  }
+  memcpy(b->p + b->n, dados, n);
+  b->n += (long)n;
+  if (b->total > 0) {
+    float pct = (float)((double)b->n * 100.0 / (double)b->total);
+    if (pct > 99.0f) pct = 99.0f;
+    SDL_LockMutex(mtx); instPct = pct; SDL_UnlockMutex(mtx);
+  }
+  return 1;
+}
+// Casa (2026-12-18): review. An attempt that breaks halfway keeps what arrived and the next one asks only for the rest
+// (Range), so a Wi-Fi that drops every few minutes (GitHub #13) still finishes. A server that ignores Range answers
+// 200 with the whole file: the new body then replaces the old part. An error answer (504 page) is thrown away.
+// 1 = the whole file is in `b`.
+static int baixarApkComProgresso(const char *url, ApkBalde *b) {
+  int st = 0, ok;
+  long long bytes = 0;
+  long ini = b->n;
+  char faixa[64];
+  const char *cab[2] = { NULL, NULL };
+  SDL_LockMutex(mtx); b->total = apkTam; SDL_UnlockMutex(mtx);
+  // Casa (18/12/2026): a previous attempt may already hold every byte (curl failed only on the close). Asking for
+  // "bytes=<total>-" gets a 416 and all three attempts would fail; the sha256 check downstream still applies.
+  if (b->total > 0 && ini >= b->total) return 1;
+  if (ini > 0) {
+    snprintf(faixa, sizeof faixa, "Range: bytes=%ld-", ini);
+    cab[0] = faixa;
+    printf("[atualizacao] continuando do byte %ld\n", ini); fflush(stdout);
+  }
+  ok = rede_baixar_fluxo(url, 900, ini > 0 ? cab : NULL, apkPedaco, b, 400LL << 20, &st, &bytes);
+  if (st == 200 && ini > 0) {   // Range ignored: the whole file came after the old part
+    memmove(b->p, b->p + ini, (size_t)(b->n - ini));
+    b->n -= ini;
+  } else if (st != 200 && st != 206) {
+    b->n = ini;                 // error page or no answer: keep only what was good before
+  }
+  // Casa (2026-12-18): review. No answer at all (libcurl not ready on this box): the old whole-body path, which also
+  // has the Android HTTP fallback.
+  if (!ok && st == 0 && bytes == 0 && b->n == 0) {
+    long n = 0;
+    char *p = rede_baixar_bin(url, 900, &n);
+    if (p && n > 0) { free(b->p); b->p = p; b->n = n; b->cap = n; return 1; }
+    free(p);
+    return 0;
+  }
+  if (!ok) return 0;
+  return b->total <= 0 || b->n >= b->total;
+}
+
 static int fioInstalarApk(void *arg) {
   char dir[600] = "", nome[96], rel[128], arq[600] = "", hex[65] = "", ver[32], hash[80];
   char *buf = NULL;
@@ -1075,18 +1154,20 @@ static int fioInstalarApk(void *arg) {
     // on 01/10/2026 with 1.6.5: the old .ipk downloaded, the freshly uploaded .apk gave 504, and
     // the same URL worked 30 s later).
     { int tent;
+      ApkBalde balde;
+      memset(&balde, 0, sizeof balde);
+      SDL_LockMutex(mtx); instPct = 0.0f; SDL_UnlockMutex(mtx);
       for (tent = 0; tent < 3; tent++) {
         if (tent) { printf("[atualizacao] tentando de novo em %d s\n", 10 * tent); fflush(stdout); SDL_Delay(10000u * (unsigned)tent); }
-        n = 0;
-        buf = rede_baixar_bin(apkUrl, 600, &n);
-        if (buf && n > 0) break;
-        free(buf); buf = NULL;
-      } }
+        if (baixarApkComProgresso(apkUrl, &balde) && balde.n > 0) break;
+      }
+      if (tent < 3) { buf = balde.p; n = balde.n; }
+      else { free(balde.p); buf = NULL; n = 0; } }
     if (!buf || n <= 0) {
       printf("[atualizacao] download do APK falhou\n"); fflush(stdout);
       free(buf); apkFalhou(); return 0;
     }
-    SDL_LockMutex(mtx); snprintf(instPasso, sizeof instPasso, "Verificando"); SDL_UnlockMutex(mtx);
+    SDL_LockMutex(mtx); instPct = 100.0f; snprintf(instPasso, sizeof instPasso, "Verificando"); SDL_UnlockMutex(mtx);
     at_sha256_hex((const unsigned char *)buf, (size_t)n, hex);
     if (strcasecmp(hex, hash) != 0) {
       printf("[atualizacao] sha256 do APK NAO confere: baixado %.12s... esperado %.12s...\n", hex, hash);

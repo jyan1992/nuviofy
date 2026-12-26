@@ -197,6 +197,13 @@ int    video_pronto(void);   // 1 after loadCompleted
 int    video_janela_pronta(void);   // latest native window request completed layout
 int    video_superficie_estavel(void);   // 1 after the last Surface recreation (HDR/DV)
 int    video_quadro_visto(void);   // 1 after the first drawn frame (before "pronto")
+#ifdef NV_ANDROID
+// Casa (2026-12-18): paused frame for the player's glass (pausavidro.c). pedir = ask for a copy (0 = not
+// available); pegar = the RGBA copy once it arrived (malloc, the caller frees; NULL = not yet); soltar = drop it.
+int  video_quadro_pausa_pedir(void);
+unsigned char *video_quadro_pausa_pegar(int *w, int *h);
+void video_quadro_pausa_soltar(void);
+#endif
 int    video_rede_lenta(void);   // !=0: download below the declared bitrate or repeated rebuffers (redefit.h)
 #endif
 int    video_ativo(void);    // 1 as soon as there is a mediaId: this is what opens the hole
@@ -364,6 +371,10 @@ typedef struct {
   // ORIGINAL name of the subtitle, when the container/player reports it. Kept apart from
   // the label so the sheet can show it below the language without changing the track's memory.
   char nome[128];
+  // Casa (17/12/2026): audio only, Android only for now (nativeFaixa): the container's default flag
+  // and a commentary track (role flag or name). Read by escolherAudioPreferido; 0 elsewhere.
+  int predefinita;
+  int comentario;
 } VideoFaixa;
 
 // Identity used by candidates and manual audio memory, separate from selectTrack.

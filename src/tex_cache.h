@@ -171,6 +171,11 @@ int tex_lookahead_parado(TexLookahead *s, float scroll);
 // per caller, to warm up the next card at the edge that comes in.
 int tex_lookahead_mover(TexLookahead *s);
 int tex_lookahead_pedir(const char *caminho, float largura);
+// Casa (2026-12-18): the row's prefetch ahead of the movement: while the row runs it may take cold art's slot (tex_cache.c).
+int tex_lookahead_pedir_mov(const char *caminho, float largura);
+// Casa (2026-12-18): whole-row prefetch of a short focused row. 1 = requested now, 0 = refused for now (ask again next
+// frame), -1 = already in the cache (go on to the next card).
+int tex_precarga_fila(const char *caminho, float largura);
 
 // REFUSAL AT THE POINT OF THE REQUEST (item 4 of the plx research). The grid declares once per frame
 // whether it is moving (`tex_grade_movendo`), its direction in

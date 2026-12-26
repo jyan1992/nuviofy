@@ -11,7 +11,7 @@
 static int falhas;
 static void ok(int c, const char *o) { printf("%s %s\n", c ? "ok  " : "FAIL", o); if (!c) falhas++; }
 
-#define A(i, cod, rot, ch, d, p) { i, cod, rot, ch, d, p, -1 }
+#define A(i, cod, rot, ch, d, p) { i, cod, rot, ch, d, p, -1, 0, 0 }
 int main(void) {
   // Ingles DTS-HD, Ingles AC3, Sueco TrueHD, Japones AAC (original), sem etiqueta.
   AudioCand f[] = {
@@ -111,6 +111,48 @@ int main(void) {
   ling_local_audio2("");
   ling_local_audio("");
   ok(!strcmp(ling_audio2(), ""), "account sentinel ORIGINAL: no second language");
+  // Casa (17/12/2026): commentary out, default flag first inside the same DTS class.
+  { AudioCand h[] = {
+      A("en", "eac3", "English · E-AC-3 5.1", 6, 0, 1),
+      A("en", "aac", "English · AAC 2.0", 2, 0, 1),
+      A("it", "aac", "Italiano · Commento del regista", 2, 0, 1),
+      A("it", "ac3", "Italiano · AC-3 5.1", 6, 0, 1),
+      A("ja", "aac", "Japanese · AAC 2.0", 2, 0, 1),
+    };
+    int nh = sizeof h / sizeof *h;
+    ok(audioesc_escolher_com(h, nh, NULL, "it", "", "", &o) == 3,
+       "Italian: the commentary (by its label) is skipped for the AC-3 track");
+    h[0].comentario = 1;
+    ok(audioesc_escolher_com(h, nh, NULL, "en", "", "", &o) == 1,
+       "English: the track flagged as commentary is skipped");
+    h[0].comentario = 0; h[1].predefinita = 1;
+    ok(audioesc_escolher_com(h, nh, NULL, "en", "", "", &o) == 1,
+       "English: the file's default track goes before the file's order");
+    h[1].predefinita = 0;
+    ok(audioesc_escolher_com(h, nh, NULL, "en", "", "", &o) == 0,
+       "English without flags: the file's order, as before");
+    h[4].comentario = 1;
+    ok(audioesc_escolher_com(h, nh, NULL, "ja", "en", "", &o) == 0 && o == AUDIOESC_PREF2,
+       "the only Japanese track is a commentary: the second language");
+    ok(audioesc_eh_comentario("Director's COMMENTARY") && audioesc_eh_comentario("Kommentar") &&
+       !audioesc_eh_comentario("English · AC-3 5.1") && !audioesc_eh_comentario(NULL),
+       "commentary detection by name");
+  }
+  { AudioCand d[] = {
+      A("en", "A_DTS", "English · DTS 5.1", 6, 1, 1),
+      A("en", "A_AC3", "English · AC-3 5.1", 6, 0, 1),
+    };
+    d[0].predefinita = 1;
+    ok(audioesc_escolher_com(d, 2, NULL, "en", "", "", &o) == 1,
+       "a default DTS track still loses to a non-DTS one (the DTS rule comes first)");
+    // Casa (2026-12-18): The Dog Stars: Ukrainian (default) twice, then English, no Italian.
+    { AudioCand u[] = { A("uk", "audio/ac3", "Ukrainian", 6, 0, 1), A("uk", "audio/eac3", "Ukrainian", 8, 0, 1),
+                        A("en", "audio/eac3", "English", 6, 0, 1) };
+      ok(audioesc_escolher_com(u, 3, NULL, "it", "", "", &o) == -1, "original unknown: nothing guessed");
+      ok(audioesc_escolher_com(u, 3, NULL, "it", "", "en", &o) == 2 && o == AUDIOESC_ORIGINAL, "original English");
+      ok(audioesc_escolher_com(u, 3, NULL, "it", "", "ko", &o) == 2 && o == AUDIOESC_INGLES,
+         "original known and missing: English before a language nobody asked for"); }
+  }
   printf(falhas ? "audioescolha: %d FAIL(S)\n" : "audioescolha: ok\n", falhas);
   return falhas != 0;
 }

@@ -30,6 +30,7 @@ const char *audioesc_origem_nome(int o) {
     case AUDIOESC_PREF1:    return "preferred language";
     case AUDIOESC_PREF2:    return "second language";
     case AUDIOESC_ORIGINAL: return "original language";
+    case AUDIOESC_INGLES:   return "English, original not in the file";
     default:                return "no rule";
   }
 }
@@ -41,6 +42,17 @@ int audioesc_dts_truehd(const char *codec, const char *rotulo) {
   for (i = 0; s[i]; i++) s[i] = (char)tolower((unsigned char)s[i]);
   return strstr(s, "dts") || strstr(s, " dca") || strstr(s, "truehd") || strstr(s, "true-hd") ||
          strstr(s, "a_mlp") || strstr(s, " mlp");
+}
+
+int audioesc_eh_comentario(const char *texto) {
+  static const char *const CHAVES[] = { "comment", "kommentar" };
+  size_t k;
+  const char *t;
+  if (!texto) return 0;
+  for (t = texto; *t; t++)
+    for (k = 0; k < sizeof CHAVES / sizeof *CHAVES; k++)
+      if (!strncasecmp(t, CHAVES[k], strlen(CHAVES[k]))) return 1;
+  return 0;
 }
 
 void audioesc_titulo(const char *chave) {
@@ -114,14 +126,24 @@ static int parecenca(const AudioCand *c, const AudioLembrada *m) {
 }
 
 // In a language: the first one that is not DTS/TrueHD; otherwise the first DTS/TrueHD.
+// Casa (17/12/2026): a commentary track is left out (a film with "English" and "English -
+// Director's commentary" started on the commentary when it came first in the file), and inside each
+// DTS class the track the file marks as default goes before the file's order. Tracks without a
+// language ("und" arrives empty, see nativeFaixa) were already out: they never match a preference.
+// Learned from Debrid Stream (studied with the author's permission), code our own.
+static int ehComentario(const AudioCand *c) {
+  return c->comentario || audioesc_eh_comentario(c->rotulo);
+}
 static int noIdioma(const AudioCand *c, int n, const char *pref) {
-  int i, dts = -1;
+  int i, melhor = -1, nota = 0;
   for (i = 0; i < n; i++) {
+    int p;
     if (!c[i].pode || !c[i].idioma || !c[i].idioma[0] || !ling_casa(c[i].idioma, pref)) continue;
-    if (!c[i].dts) return i;
-    if (dts < 0) dts = i;
+    if (ehComentario(&c[i])) continue;
+    p = (c[i].dts ? 1 : 3) + (c[i].predefinita ? 1 : 0);   // DTS/TrueHD class first, then default
+    if (p > nota) { nota = p; melhor = i; }
   }
-  return dts;
+  return melhor;
 }
 
 // THE SAME RELEASE: the bingeGroup is the addon's statement that these episodes come from the
@@ -172,6 +194,16 @@ int audioesc_escolher_binge(const AudioCand *c, int n, const AudioLembrada *m, c
     for (j = 0; j < k; j++) if (prefs[j] && prefs[j][0] && ling_casa(p, prefs[j]) && ling_casa(prefs[j], p)) repetida = 1;
     if (repetida) continue;
     if ((i = noIdioma(c, n, p)) >= 0) { if (origem) *origem = ORIG[k]; return i; }
+  }
+  // Casa (2026-12-18): with the original KNOWN and not in the file (a Korean film with only a
+  // Ukrainian and an English dub), English beats a language nobody asked for that only comes
+  // first in the file. With the original unknown nothing is guessed: the player runs the order
+  // again when the TMDB sheet lands (player.c, origTardiaVerificar).
+  // Only for someone who asked for a language (not "none", "All" or "Original" alone).
+  if (original && original[0] && strcmp(original, "none") && pref1 && pref1[0] && strcmp(pref1, "none") &&
+      pref1[0] != '~' && pref1[0] != '*' && (i = noIdioma(c, n, "en")) >= 0) {
+    if (origem) *origem = AUDIOESC_INGLES;
+    return i;
   }
   return -1;
 }

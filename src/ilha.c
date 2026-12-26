@@ -474,7 +474,7 @@ int ilha_atividade_expansivel(void) { return atvDetalhes[0] && atvVisto && SDL_G
 
 void ilha_relogio_visivel(int visivel) {
   // Casa (2026-12-15): the clock pill hides while a trailer really plays (hero, title page
-  // background, full screen) so the trailer plays clean, as Gianluca asked. Single
+  // background, full screen) so the trailer plays clean, as the owner asked. Single
   // choke point for every caller; notices and banners do not depend on relogioQuer, so they
   // keep coming out of the island, and the island's own show/hide animation is reused.
   relogioQuer = visivel && !trailer_medidor_esconde();
@@ -847,6 +847,20 @@ static void atualizarHora(void) {
 }
 
 #define PAD_E   22.0f
+#define NV_OPERA_ILHA_VAO 16.0f   // Casa (2026-12-18): Opera, gap between a wide island and the top pill (real px)
+// Casa (2026-12-18): Opera, room (island units) between the profile circle and the top pill, where a wide island
+// opens; 0 = no limit (other layouts, bar not on screen). Measured once per frame, before the widths.
+static float operaEspaco;
+static void operaEspacoMedir(void) {
+  float bx, av;
+  operaEspaco = 0.0f;
+  // Casa (2026-12-19): owner, Mi Box: the wide island next to the profile circle looked misplaced. The pill is centred
+  // again, so the room is now from the right end of the pill to the island's own corner, where the clock lives.
+  (void)bx; (void)av;
+  if (ajustes_home_opera() && menu_topo_direita(&bx))
+    operaEspaco = fmaxf(240.0f, (NV_TELA_W - NV_ILHA_MARGEM_D / gfx_escala_txt()) -
+                                (bx + NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala());
+}
 #define PAD_D   22.0f   // A27: island pad 22/22
 #define ICONE   28.0f
 #define VAO     12.0f
@@ -869,6 +883,14 @@ float ilha_relogio_largura(void) {
   desempenho_corpo_tam(ds, &bw, &bh);
   if (bw > w) w = bw;
   return w * gfx_escala_ui();
+}
+
+// Casa (2026-12-18): the clock's width with the poll dot always counted and without the performance
+// meter, so Opera's top pill, anchored just left of the clock, never jumps when the dot or the meter
+// comes and goes (the clock digits are fixed-width already).
+float ilha_relogio_largura_fixa(void) {
+  atualizarHora();
+  return (PAD_E + PAD_D + txt_largura_fixa(TXT_PG_RELOGIO, hora) + 12.0f + PONTO_ENQ) * gfx_escala_ui();
 }
 
 // --- the phrase with emphasis --------------------------------------------------------
@@ -1136,7 +1158,9 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
     return txt_largura_fixa(TXT_PG_RELOGIO, hora) + (pontoEnquete ? 12.0f + PONTO_ENQ : 0.0f);
   }
   if (m == M_SAUDA) {   // Casa (2026-12-14)
-    *t1 = txt_linha_corta(TXT_BODY, saudFrase, 236, 238, 244, 255, NV_ILHA_TEXTO_MAX);
+    // Casa (2026-12-18): in Opera, cut to the room left of the top pill (operaEspaco).
+    *t1 = txt_linha_corta(TXT_BODY, saudFrase, 236, 238, 244, 255, operaEspaco > 0.0f
+            ? fmaxf(80.0f, fminf(NV_ILHA_TEXTO_MAX, operaEspaco - PAD_E - PAD_D - SAUD_ROSTO - 14.0f)) : NV_ILHA_TEXTO_MAX);
     return SAUD_ROSTO + 14.0f + (float)t1->w;
   }
   if (atvV2) {
@@ -1167,7 +1191,7 @@ static float larguraConteudo(int m, TxtLinha *t1, TxtLinha *t2) {
   return w;
 }
 
-// Casa (2026-12-14): the Nuviofy clock at rest sits in a small glass bubble (Gianluca: "a discreet
+// Casa (2026-12-14): the Nuviofy clock at rest sits in a small glass bubble (the owner: "a discreet
 // bubble, iPhone glass style"). It is the island's own pill drawn a little smaller, so a notice still
 // grows out of the same shape: the inset follows a spring and nothing jumps.
 #define BOLHA_REC_Y 8.0f
@@ -1294,22 +1318,31 @@ static void metaCartao(const IlhaCartao *c, int qual, char *b, size_t n) {
 static float larguraCartao(const IlhaCartao *c, int qual, LinhasCartao *L) {
   char meta[96];
   float w;
+  float titMax = CT_TIT_MAX;
   L->hora = txt_linha(TXT_PG_RELOGIO, hora, 244, 245, 248, 255);
+  L->horaW = txt_largura_fixa(TXT_PG_RELOGIO, hora);
+  // Casa (2026-12-18): in Opera the card opens left of the top pill: title and meta share the room that is left
+  // there (operaEspaco) after the fixed parts.
+  if (operaEspaco > 0.0f) {
+    float fixo = PAD_E + PAD_D + L->horaW + CT_VAO * 2.0f + 1.5f +
+                 (qual == ILHA_VIVO ? CT_CAPA_W : qual == ILHA_AMIGO ? ROSTO + MINI_W - DUO_SOBRE : ICONE) + VAO + 10.0f +
+                 (qual != ILHA_VIVO ? 22.0f : 0.0f);
+    titMax = fmaxf(60.0f, fminf(CT_TIT_MAX, (operaEspaco - fixo) * 0.5f));
+  }
   // On the friend card the name is highlighted and the title becomes the meta line.
   L->tit = qual == ILHA_AMIGO
-         ? txt_linha_corta(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, CT_TIT_MAX)
-         : txt_linha_corta(TXT_BODY, c->titulo, 240, 242, 246, 255, CT_TIT_MAX);
+         ? txt_linha_corta(TXT_ILHA_FORTE, c->pessoa, 240, 242, 246, 255, titMax)
+         : txt_linha_corta(TXT_BODY, c->titulo, 240, 242, 246, 255, titMax);
   metaCartao(c, qual, meta, sizeof meta);
-  L->meta = txt_linha_corta(TXT_CAPTION2, meta, 176, 180, 190, 255, CT_TIT_MAX);
-  L->horaW = txt_largura_fixa(TXT_PG_RELOGIO, hora);
-  L->metaW = fminf(CT_TIT_MAX, fmaxf((float)L->meta.w, txt_largura_fixa(TXT_CAPTION2, meta)));
+  L->meta = txt_linha_corta(TXT_CAPTION2, meta, 176, 180, 190, 255, titMax);
+  L->metaW = fminf(titMax, fmaxf((float)L->meta.w, txt_largura_fixa(TXT_CAPTION2, meta)));
   w = L->horaW + CT_VAO * 2.0f + 1.5f +
       (qual == ILHA_VIVO ? CT_CAPA_W : qual == ILHA_AMIGO ? ROSTO + MINI_W - DUO_SOBRE : ICONE) + VAO +
       (float)L->tit.w + 10.0f + L->metaW;
   if (qual != ILHA_VIVO) w += 12.0f + 10.0f;   // o ponto de nao lido / de "agora"
   // The meter at Minimum after the card, only if the pill still fits.
   L->ds = dsCartao ? desempenho_linha_w(DS_MINIMO) : 0.0f;
-  if (L->ds > 0.0f && PAD_E + PAD_D + w + L->ds > DS_CARTAO_MAX) L->ds = 0.0f;
+  if (L->ds > 0.0f && PAD_E + PAD_D + w + L->ds > (operaEspaco > 0.0f ? operaEspaco : DS_CARTAO_MAX)) L->ds = 0.0f;   // Casa (2026-12-18): Opera's room
   return w + L->ds;
 }
 
@@ -2338,6 +2371,7 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   ultQuadro = agora;
   if (dt > 0.1f) dt = 0.1f;
   estCoberta = coberta; coberta = 0;
+  operaEspacoMedir();   // Casa (2026-12-18)
 
   // An expired warning leaves; its deadline only starts counting when it appears.
   if (estCoberta) coberta = 1;
@@ -2465,6 +2499,26 @@ static void ilha_desenharCorpo_(Uint32 agora) {
   { static float xSuave; static int xDir = -1;
     if (dir != xDir || A < 0.01f || fabsf(xSuave - x) < 0.5f) { xSuave = x; xDir = dir; }
     else { xSuave = anim_mola(xSuave, x, dt, NV_MOLA_TELA); x = xSuave; } }
+  // Casa (2026-12-18): OPERA. The clock sits right next to the top pill (Debrid Stream's layout), so a wide state
+  // (the loading greeting, a premiere or friend card) grown leftwards from the corner covered the end of the pill
+  // ("Looking for the remote…" on the TV). While one is the target or still on screen, the island opens to the left
+  // of the pill, from a fixed gap, and the pill never moves (operaEspaco cuts its text to the room up to the
+  // profile circle). It jumps there instead of sliding (it would cross the pill); the content swap already fades.
+  // It goes back to the corner only once the clock is the content again AND the shape has shrunk to the clock's
+  // width, so the wide pill never sits over the menu. The modal and the body grow from the corner as before: on
+  // opening, the island goes back there and they cover the bar anyway. If the bar hides meanwhile, the last
+  // anchor is kept.
+  { static int opLado; static float opX;
+    int largo = alvo != M_RELOGIO || mostra != M_RELOGIO;
+    float bx;
+    // Casa (2026-12-19): off. The island stays in its corner and operaEspaco keeps a wide state clear of the
+    // centred pill (owner: "why did the clock bubble end up on the left?"). Kept for a pill that goes back left.
+    if (0 && ajustes_home_opera() && dir && !modalAberto && modalT <= 0.01f && corpoT <= 0.0f) {
+      if (menu_topo_esquerda(&bx, NULL) && (largo || opLado)) { opX = bx; opLado = 1; }
+      if (opLado && !largo && W <= alvoW + 4.0f) opLado = 0;
+      if (opLado) x = (opX - NV_OPERA_ILHA_VAO * gfx_escala_ui_base()) / gfx_escala();
+    } else opLado = 0; }
+
   // The flight target is the SETTLED pill (the shape's spring is faster than the flight's: when the frame lands,
   // the pill is already there).
   { LinhasCartao Lv;

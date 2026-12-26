@@ -137,7 +137,7 @@ static float buTopoEsq(void) {
 // Casa (2026-12-15): room for TWO title lines under the poster (long titles were cut with "…" on one line).
 #define BU_NOME_ALT     (buTecladoNativo() ? 74.0f : 58.0f)
 #define BU_SECAO_GAP    34.0f
-// Casa (2026-12-14): the focus of a result (Gianluca: "zoom a bit more, more fluid, and a white outline"). The same
+// Casa (2026-12-14): the focus of a result (the owner: "zoom a bit more, more fluid, and a white outline"). The same
 // white ring on the best result, a person and a poster, so the three read as one gesture.
 #define BU_MOLA_RES     16.0f
 #define BU_ZOOM_FOCO    0.08f
@@ -1339,12 +1339,9 @@ static void busca_evento_(const SDL_Event *e) {
       else focus_mover(&focoRes, -1, 0);
       break;
     case SDLK_RIGHT:
-      // `fastHorizontalNavigationEnabled`: the web jumps 3 at a time within the row when the preference is on. In a row of 12 cards, 4 presses instead of 12 to reach the end.
+      // Casa (2026-12-17): one card per press, like Left and like the home rows. The 3-card jump only went
+      // right and read as a bug.
       focus_mover(&focoRes, 1, 0);
-      if (ajustes_navegacao_horizontal_rapida()) {
-        focus_mover(&focoRes, 1, 0);
-        focus_mover(&focoRes, 1, 0);
-      }
       break;
     case SDLK_UP: {
       int moveu = buVertical(-1);
@@ -1605,7 +1602,7 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   for (int r = 0; r < BU_MAX_FILEIRAS; r++)
     for (int c = 0; c < BU_MAX_POR_FIL; c++) {
       float alvo = (painel == 1 && focus_indice(&focoRes, r, c)) ? 1.0f : 0.0f;
-      // Casa (2026-12-14): Gianluca asked for a more fluid focus on the results. The poster now grows 8% and gets a
+      // Casa (2026-12-14): the owner asked for a more fluid focus on the results. The poster now grows 8% and gets a
       // white ring, and at the 120 ms of NV_MOLA_FOCO that read as a jump: BU_MOLA_RES settles in about 190 ms.
       animRes[r][c] = anim_mola(animRes[r][c], alvo, dt, BU_MOLA_RES);
     }

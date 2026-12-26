@@ -167,6 +167,22 @@ static void nota(void) {
     CHECA(reacao_nota("tt0111161") == 1, "undo restores previous rating");
     e = tecla(SDLK_ESCAPE); reacao_evento(&e, 1);
   }
+  // Casa (2026-12-18): the owner's case: a thumb at the end of the film, then the saved card's stars must move.
+  { CatItem f = item("tt0666666", "movie", "Thumb then stars");
+    SDL_Event e;
+    reacao_teste_abrir(f.imdb, f.titulo, f.tipo, 0, "", 0);
+    e = tecla(SDLK_RETURN); reacao_evento(&e, 0);   // "I liked it" (the middle pill): 7
+    CHECA(reacao_nota(f.imdb) == 7, "thumb saves 7");
+    e = tecla(SDLK_RIGHT); reacao_evento(&e, 0);
+    e = tecla(SDLK_RIGHT); reacao_evento(&e, 0);
+    CHECA(reacao_nota(f.imdb) == 7, "stars moved on the saved card wait for OK");
+    e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
+    CHECA(reacao_nota(f.imdb) == 9, "OK on the saved card saves the moved stars");
+    e = tecla(SDLK_LEFT); reacao_evento(&e, 0);
+    e = tecla(SDLK_ESCAPE); reacao_evento(&e, 0);
+    CHECA(reacao_nota(f.imdb) == 8, "Back keeps stars moved on the saved card");
+    reacao_fechar();
+  }
   { CatItem f = item("tt0777777", "movie", "Island rating");
     SDL_Event e;
     reacao_teste_abrir(f.imdb, f.titulo, f.tipo, 0, "", 0);
@@ -175,7 +191,7 @@ static void nota(void) {
     e = tecla(SDLK_RIGHT); reacao_evento(&e, 0);
     e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
     CHECA(reacao_nota(f.imdb) == 9, "island Up/Right saves 4.5 stars");
-    e = tecla(SDLK_LEFT); reacao_evento(&e, 0);
+    // Casa (2026-12-18): on the saved card OK is "Undo" (LEFT/RIGHT now move the stars, see the next block).
     e = tecla(SDLK_RETURN); reacao_evento(&e, 0);
     CHECA(reacao_nota(f.imdb) == 0 && reacao_estado(f.imdb) == REACAO_NENHUMA,
           "saved island undo restores unrated title");

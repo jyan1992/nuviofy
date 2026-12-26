@@ -903,9 +903,11 @@ typedef struct { SmkVisto *v; int n, cap, cheio; } SmkVistosLista;
 static void vistoGuardar(void *u, const char *imdb, int temporada, int episodio, long long ms) {
   SmkVistosLista *l = u;
   if (l->n == l->cap) {
+    // Casa (2026-12-18): the doubling stopped at 32768 (65536 > max); the last step now lands on the max itself.
     int cap = l->cap ? l->cap * 2 : 1024;
     void *novo;
-    if (cap > SMK_VISTOS_MAX || !(novo = realloc(l->v, sizeof *l->v * (size_t)cap))) { l->cheio = 1; return; }
+    if (cap > SMK_VISTOS_MAX) cap = SMK_VISTOS_MAX;
+    if (cap <= l->cap || !(novo = realloc(l->v, sizeof *l->v * (size_t)cap))) { l->cheio = 1; return; }
     l->v = novo; l->cap = cap;
   }
   snprintf(l->v[l->n].imdb, sizeof l->v[0].imdb, "%s", imdb);
@@ -1572,6 +1574,12 @@ static int scrFioVivo;
 // Janela de espera e espaco entre POSTs, sob travaScr. scrGer muda a cada zerar.
 static unsigned long long scrLivreMs, scrUltimoMs, scrGer, scrRetentarMs;
 static int scrFalhas;
+// Casa (2026-12-18): journal retries back off (30 s, doubling up to 30 min) and stop after SMK_RET_MAX tries per id
+// for this run. Before, a stop left in the journal was re-sent every 30 s forever, and each round posted the history
+// even inside the 429 window, so Simkl kept answering "too many requests". The id stays in the journal for the next start.
+#define SMK_RET_MAX 6
+#define SMK_RET_MAX_MS 1800000ULL
+static int scrRetTent;   // one count for the whole journal: a failed stop goes back to its tail, so the head id changes
 
 static unsigned long long agoraMs(void) {
   struct timespec t;
@@ -1601,7 +1609,8 @@ static int scrobbleJornal(const char *nome, const char *id, int adicionar) {
   char *b = dados_ler(nome), *p, *fim, *novo;
   size_t n = b ? strlen(b) : 0, u = 0;
   int ok;
-  novo = malloc(n + strlen(id) + 2);
+  // Casa (2026-12-18): +3, not +2: a last line without '\n' gains one, then the id's '\n' and the final NUL.
+  novo = malloc(n + strlen(id) + 3);
   if (!novo) { free(b); return 0; }
   for (p = b; p && *p; p = fim ? fim + 1 : NULL) {
     size_t k;
@@ -1651,6 +1660,7 @@ static void scrobbleZerar(void) {
   scrLivreMs = 0;
   scrFalhas = 0;
   scrRetentarMs = 0;
+  scrRetTent = 0;   // Casa (2026-12-18): a new link starts the retry count again
   scrGer++;
   pthread_mutex_unlock(&travaScr);
 }
@@ -1670,14 +1680,11 @@ static void scrobbleEnviar(const ScrPedido *p) {
   if (ger != p->ger || cred != p->cred) { memset(tk, 0, sizeof tk); return; }
   if (!tk[0]) return;   // unlinked in mid-flight: no call and no window
   if (agora < livre) {
-    // Window open after 429/5xx: nothing goes out, not even a retry. The stop still tries the history (what the app did before scrobble existed).
+    // Window open after 429/5xx: nothing goes out, not even a retry.
+    // Casa (2026-12-18): not the history either. That POST inside the window was the endless 429 loop; the stop
+    // stays in the journal and simkl_scrobble_retentar sends it once the backoff allows.
     printf("[simkl] scrobble %s %s: em espera, descartado\n", scrobble_nome(acao), id);
     fflush(stdout);
-    if (acao == SCR_STOP && scrobbleCairNoHistorico(id, p->token, p->cred)) {
-      pthread_mutex_lock(&travaScr);
-      scrobbleJornal(p->jornal, id, 0);
-      pthread_mutex_unlock(&travaScr);
-    }
     memset(tk, 0, sizeof tk);
     return;
   }
@@ -1735,7 +1742,9 @@ static void scrobbleEnviar(const ScrPedido *p) {
   }
   pthread_mutex_unlock(&travaScr);
   free(r);
-  if (acao == SCR_STOP && (ok || scrobbleCairNoHistorico(id, p->token, p->cred))) {
+  // Casa (2026-12-18): after a 429/5xx/network failure no history fallback right away (Simkl would refuse it too);
+  // the journal keeps the stop for the backed-off retry.
+  if (acao == SCR_STOP && (ok || (!espera && scrobbleCairNoHistorico(id, p->token, p->cred)))) {
     pthread_mutex_lock(&travaScr);
     scrobbleJornal(p->jornal, id, 0);
     pthread_mutex_unlock(&travaScr);
@@ -1846,10 +1855,33 @@ void simkl_scrobble_retentar(void) {
   pthread_mutex_lock(&travaScr);
   if (scrFioVivo || agora < scrRetentarMs) { pthread_mutex_unlock(&travaScr); return; }
   scrRetentarMs = agora + 30000;
+  // Casa (2026-12-18): inside the 429 window (scrobble or reads) a try would be dropped unsent: wait, do not count it.
+  if (agora < scrLivreMs) { scrRetentarMs = scrLivreMs; pthread_mutex_unlock(&travaScr); return; }
+  if (smkPausaAberta()) { pthread_mutex_unlock(&travaScr); return; }
   b = dados_ler(nome);
   id[0] = 0;
   if (b) sscanf(b, "%63s", id);
   free(b);
+  // Casa (2026-12-18): backoff and cap per id (see SMK_RET_MAX).
+  if (!id[0]) scrRetTent = 0;
+  else {
+    unsigned long long w = 30000ULL;
+    int k;
+    if (scrRetTent >= SMK_RET_MAX) {
+      if (scrRetTent == SMK_RET_MAX) {
+        printf("[simkl] scrobble %s: %d tentativas, fica para o proximo arranque\n", id, SMK_RET_MAX);
+        fflush(stdout);
+        scrRetTent++;
+      }
+      scrRetentarMs = agora + SMK_RET_MAX_MS;
+      pthread_mutex_unlock(&travaScr);
+      return;
+    }
+    for (k = 0; k < scrRetTent && w < SMK_RET_MAX_MS; k++) w *= 2;
+    if (w > SMK_RET_MAX_MS) w = SMK_RET_MAX_MS;
+    scrRetentarMs = agora + w;
+    scrRetTent++;
+  }
   pthread_mutex_unlock(&travaScr);
   if (id[0] && cred == simklauth_credencial_copiar(NULL, 0))
     simkl_scrobble(SCR_EV_SAIU, id, 1000, 1000, 1000, 1);

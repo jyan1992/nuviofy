@@ -452,6 +452,107 @@ static void urlenc(char *dst, unsigned n, const char *s) {
   dst[k] = 0;
 }
 
+// Casa (17/12/2026): HTTP 429 ("too many requests") IS A PAUSE, NOT A VERDICT. Before this, the
+// first 429 of TorBox or Real-Debrid counted as an account refusal (erroDeConta) and the service was
+// dropped for the rest of the search, even though the account was fine and one second later the same
+// call would have worked. Now every API call of a service goes through a brake shared by the threads:
+//   - at least FREIO_GAP_MS between two requests to the same service;
+//   - after a 429 it waits the Retry-After of the response (capped at FREIO_MAX_MS) or, without it,
+//     0.5 s, 1 s, 2 s, 4 s, then 8 s while the 429s keep coming (the count survives between calls,
+//     so a burst of candidates does not hammer a service that is already saying no);
+//   - up to FREIO_TENTATIVAS requests per call; only when all of them get 429 does the caller see the
+//     429, and then the service sits out THIS search only (recusado[] is cleared by debrid_nova_busca).
+// The waits run on the resolver threads (never the drawing thread: see app.c, debrid_resolver_escolhido
+// "NUM FIO PROPRIO", and the streams.c verification thread) and are cut in FREIO_FATIA_MS slices that
+// check contextoVale, so a new search or a profile change does not wait for an old brake.
+// Behaviour learned from Debrid Stream (studied with the author's permission, 17/12/2026), code our own.
+// AllDebrid's MAGNET_TOO_MANY_ACTIVE, translated to 429 by adStatusSintetico, is not touched here: it
+// arrives as HTTP 200 and is a real limit of active magnets, which waiting a few seconds does not lift.
+#define FREIO_GAP_MS 500
+#define FREIO_BASE_MS 500
+#define FREIO_MAX_MS 8000
+#define FREIO_FALHAS_MAX 5
+#define FREIO_TENTATIVAS 5
+#define FREIO_FATIA_MS 100
+
+typedef struct {
+  int falhas;            // consecutive 429s of this service, at most FREIO_FALHAS_MAX
+  long long proximaMs;   // first moment (monotonic clock) a new request may leave
+} FreioServ;
+static FreioServ freio[SN];
+static pthread_mutex_t freioTrava = PTHREAD_MUTEX_INITIALIZER;
+
+static long long freioAgoraMs(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// Waits for this service's turn and books the next one (FREIO_GAP_MS later).
+// 0 = the search was abandoned while waiting: the caller gives up without asking.
+static int freioEsperarVez(int q) {
+  for (;;) {
+    long long agora = freioAgoraMs(), falta;
+    pthread_mutex_lock(&freioTrava);
+    falta = freio[q].proximaMs - agora;
+    if (falta <= 0) {
+      freio[q].proximaMs = agora + FREIO_GAP_MS;
+      pthread_mutex_unlock(&freioTrava);
+      return 1;
+    }
+    pthread_mutex_unlock(&freioTrava);
+    // Only a call made for a search gives up: debrid_tb_adicionar and the other calls that do not
+    // depend on the search run without a context and simply wait their turn.
+    if (contextoDoFio() && !contextoVale()) return 0;
+    usleep((useconds_t)((falta < FREIO_FATIA_MS ? falta : FREIO_FATIA_MS) * 1000));
+  }
+}
+
+// Records the answer: a 429 pushes the next turn back, anything that came back from the service
+// (any status but 0, which is "no response") clears the count.
+static long long freioResposta(int q, int st, int retryAfterS) {
+  long long espera = 0;
+  pthread_mutex_lock(&freioTrava);
+  if (st == 429) {
+    if (freio[q].falhas < FREIO_FALHAS_MAX) freio[q].falhas++;
+    espera = retryAfterS > 0 ? (long long)retryAfterS * 1000
+                             : (long long)FREIO_BASE_MS << (freio[q].falhas - 1);
+    if (espera > FREIO_MAX_MS) espera = FREIO_MAX_MS;
+    freio[q].proximaMs = freioAgoraMs() + espera;
+  } else if (st > 0) {
+    freio[q].falhas = 0;
+  }
+  pthread_mutex_unlock(&freioTrava);
+  return espera;
+}
+
+// GET (corpo == NULL) or form POST to a debrid API, with the brake above. Same contract as
+// rede_baixar_st / rede_postar_st: NULL only without a response, the body of a 4xx comes back.
+static char *pedirComFreio(int q, const char *url, int segundos, const char *const *cab,
+                           const char *corpo, int *st) {
+  char *r = NULL;
+  int tent, s = 0;
+  for (tent = 1; tent <= FREIO_TENTATIVAS; tent++) {
+    int depois = 0;
+    long long espera;
+    if (!freioEsperarVez(q)) { s = 0; r = NULL; break; }
+    r = corpo ? rede_postar_st_retry(url, segundos, cab, corpo, &s, &depois)
+              : rede_baixar_st_retry(url, segundos, cab, &s, &depois);
+    espera = freioResposta(q, s, depois);
+    if (s != 429) break;
+    if (tent == FREIO_TENTATIVAS) {
+      printf("[debrid] %s: HTTP 429 em %d tentativas seguidas (muitas requisicoes), fora so desta "
+             "busca, volta na proxima\n", nomeServ[q], FREIO_TENTATIVAS);
+      break;
+    }
+    printf("[debrid] %s: HTTP 429, tentativa %d/%d em %lld ms%s\n", nomeServ[q], tent + 1,
+           FREIO_TENTATIVAS, espera, depois > 0 ? " (Retry-After)" : "");
+    free(r); r = NULL;
+  }
+  if (st) *st = s;
+  return r;
+}
+
 // All three services accept the key as "Authorization: Bearer", which is what each one's
 // documentation recommends, including Premiumize's, which still accepts ?apikey= for
 // compatibility and says in plain text that the header exists precisely so the key does NOT
@@ -463,7 +564,7 @@ static char *get_auth(const char *base, const char *rota, int qual, int *st) {
   snprintf(url, sizeof url, "%s/%s", base, rota);
   snprintf(auth, sizeof auth, "Authorization: Bearer %s", chaveDoFio(qual));
   cab[0] = auth; cab[1] = NULL;
-  return rede_baixar_st(url, 15, cab, st);
+  return pedirComFreio(qual, url, 15, cab, NULL, st);
 }
 static char *post_form(const char *base, const char *rota, int qual,
                        const char *corpo, int *st) {
@@ -473,7 +574,7 @@ static char *post_form(const char *base, const char *rota, int qual,
   snprintf(url, sizeof url, "%s/%s", base, rota);
   snprintf(auth, sizeof auth, "Authorization: Bearer %s", chaveDoFio(qual));
   cab[0] = auth; cab[1] = "Content-Type: application/x-www-form-urlencoded"; cab[2] = NULL;
-  return rede_postar_st(url, 15, cab, corpo, st);
+  return pedirComFreio(qual, url, 15, cab, corpo, st);
 }
 static int ok2xx(const char *r, int st) { return r && st >= 200 && st < 300; }
 
@@ -533,7 +634,8 @@ static int contem(const char *r, const char *s) {
 //   - the body says the item is not in cache -> of the TORRENT: the next torrent of the same
 //     search may be, keep trying the service;
 //   - 401, 403 or 429 -> of the ACCOUNT: key, plan or limit are the same for every torrent, and
-//     repeating only costs up to 15 s per attempt;
+//     repeating only costs up to 15 s per attempt; (Casa, 17/12/2026: a 429 only gets here after
+//     pedirComFreio has already waited and retried FREIO_TENTATIVAS times, and recusado[] lasts one search);
 //   - the TorBox account error codes in any status (ACTIVE_LIMIT, MONTHLY_LIMIT, COOLDOWN_LIMIT,
 //     PLAN_RESTRICTED_FEATURE, BAD_TOKEN, AUTH_ERROR, NO_AUTH: list from the TorBox documentation/SDK,
 //     NOT yet checked against a real response: the new log is what will show which of them the 403
@@ -789,7 +891,8 @@ static char *tbCriarCom(const char *chaveTB, const char *magnet, int soCache, in
            "--" BND "\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n%s\r\n"
            "--" BND "\r\nContent-Disposition: form-data; name=\"add_only_if_cached\"\r\n\r\n%s\r\n"
            "--" BND "--\r\n", magnet, soCache ? "true" : "false");
-  return rede_postar_st(url, 15, cab, corpo, st);
+  // Casa (17/12/2026): through the 429 brake too; createtorrent is the call TorBox rate-limits first.
+  return pedirComFreio(STB, url, 15, cab, corpo, st);
 }
 static char *tb_criar(const char *magnet, int soCache, int *st) {
   if (!contextoVale()) { if (st) *st = 0; return NULL; }

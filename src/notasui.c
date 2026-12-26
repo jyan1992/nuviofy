@@ -1010,3 +1010,18 @@ void notasui_mapa_card(const NotasSecao *s, GfxRect c, int selT, int selI, float
                     pw, 26.0f, aa, 2);
   }
 }
+
+// Casa (2026-12-18): the green thumb and percentage, the same mark as the title page and the home hero, sized for
+// the rating rows of the pause panel and of the long-press info (see notasui.h).
+float notasui_polegar(float x, float yc, int pct, float a) {
+  char v[8];
+  const float ic = 26.0f;
+  if (pct <= 0) return 0.0f;
+  snprintf(v, sizeof v, "%d%%", pct > 100 ? 100 : pct);
+  TxtLinha l = txt_linha(TXT_DET_META2, v, 46, 208, 122, 255);
+  if (a > 0.0f) {
+    gfx_icone((GfxRect){ x, yc - ic * 0.5f, ic, ic }, "pl_thumbs-up", 46 / 255.0f, 208 / 255.0f, 122 / 255.0f, a);
+    txt_desenhar_alpha(l, x + ic + 10.0f, yc - l.h * 0.5f, a);
+  }
+  return ic + 10.0f + l.w;
+}

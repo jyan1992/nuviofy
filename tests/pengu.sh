@@ -71,7 +71,7 @@ int main(void) {
   return hidden == 27 ? 1 : 0;
 }
 C
-cc "${flags[@]}" "$dir/pengu206.c" src/stream_parse.c src/fontesmortas.c src/js.c src/badges.c src/streamfit.c src/naovideo.c src/fontefiltro.c src/linguas.c -o "$dir/pengu206"
+cc "${flags[@]}" "$dir/pengu206.c" src/stream_parse.c src/fontesmortas.c src/js.c src/badges.c src/streamfit.c src/naovideo.c src/fontefiltro.c src/fontetitulo.c src/linguas.c -o "$dir/pengu206"
 if "$dir/pengu206"; then
   echo "FAIL: copied v2.0.6 predicate now passes" >&2
   exit 1

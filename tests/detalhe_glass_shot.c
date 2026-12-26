@@ -463,8 +463,15 @@ int main(int argc, char **argv) {
   saida = argc > 1 ? argv[1] : nvt("/nuvio-detglass");
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): on Linux the shaders are GLES2 (gl_compat.h), so the context must be too (as homelayouts_shot.c).
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: detalhe glass", SDL_WINDOWPOS_CENTERED,
                             SDL_WINDOWPOS_CENTERED, width, height,
                             SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
@@ -604,7 +611,8 @@ int main(int argc, char **argv) {
     cat_definir_tudo(itens, 2, &movieFil, 1);
     abrir(1, 0, 0, 0);
     assert(temLembrar());
-    maisAcoes = 1; botao = 1 + (temInicio() ? 1 : 0);
+    // Casa (2026-12-18): the action group (maisAcoes) is gone, every action is always in the row.
+    botao = 1 + (temInicio() ? 1 : 0);
     SDL_Delay(450); quadros(40); gravar("movie-alert-rest");
     int lemb = -1;
     for (int i = 0; i < nBotoes(); i++) if (acaoEm(i) == ACAO_LEMBRAR) lemb = i;
@@ -640,7 +648,7 @@ int main(int argc, char **argv) {
   // The LAST circle of the open line in focus: today the "..." (More options).
   if (quer(argc, argv, "filme-explorar")) {
     abrir(1, 0, 0, 0);
-    maisAcoes = 1; botao = nBotoesTodos() - 1;
+    botao = nBotoes() - 1;   // Casa (2026-12-18): nBotoesTodos/maisAcoes removed with the action group
     // The line opens with a spring in REAL time (SDL_GetTicks): frames spaced out.
     for (int k = 0; k < 50; k++) { quadros(1); SDL_Delay(16); }
     quadros(4);
@@ -654,7 +662,7 @@ int main(int argc, char **argv) {
       int d[DMAIS_N];
       if (!quer(argc, argv, serie ? "serie-mais" : "filme-mais")) continue;
       abrir(serie ? 0 : 1, 0, 0, 0);
-      maisAcoes = 1; botao = nBotoesTodos() - 1;
+      botao = nBotoes() - 1;   // Casa (2026-12-18): nBotoesTodos/maisAcoes removed with the action group
       for (k = 0; k < 30; k++) { quadros(1); SDL_Delay(16); }
       maisDisponiveis(d);
       detmais_abrir(d);

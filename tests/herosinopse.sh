@@ -12,6 +12,6 @@ if [ "${SANITIZE:-0}" = 1 ]; then flags+=(-fsanitize=address,undefined -fno-omit
 cc ${flags[@]+"${flags[@]}"} src/catalogo.c src/cwordem.c tests/herosinopse.c src/cotacat.c \
   src/js.c src/metaprov.c src/colecoes.c src/redeurl.c src/catordem.c src/artefontes.c \
   -Isrc -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
-  -o ${TMPDIR:-/tmp}/nuvio-herosinopse-tests -O1 -g \
+  -o ${TMPDIR:-/tmp}/nuvio-herosinopse-tests -O1 -g -lm \
   -Wall -Wno-deprecated-declarations -Wno-macro-redefined
 ${TMPDIR:-/tmp}/nuvio-herosinopse-tests

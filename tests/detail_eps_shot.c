@@ -668,8 +668,15 @@ int main(int argc, char **argv) {
   SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): on Linux the shaders are GLES2 (gl_compat.h), so the context must be too (as homelayouts_shot.c).
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: temporadas e episodios", 0, 0, 64, 64,
                             SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   assert(janela);
@@ -876,14 +883,16 @@ int main(int argc, char **argv) {
     replacement.titulo=itens[0].titulo;
     assert(aberto && !saindo);
     detail_abrir(&replacement); assert(t==1.0f && pg==1.0f);
-    carro=0; nivel=0; botao=0; maisAcoes=0;
-    assert(acoesAgrupadas() && nBotoes()==2+(temInicio()?1:0));
-    assert(acaoEm(1+(temInicio()?1:0))==ACAO_LISTA);
+    carro=0; nivel=0; botao=0;
+    // Casa (2026-12-18): the grouped action row is gone (697fd66d9), and with it the maisAcoes resets below; every action is a real
+    // button now, so check the exact count from linhaAcoes and the List position after the optional ones.
+    assert(nBotoes() == 3 + temInicio() + temLembrar() + temReacao() + !ehSerie() + temMais());
+    assert(acaoEm(1+(temInicio()?1:0)+(temLembrar()?1:0))==ACAO_LISTA);
     quadros(120);
     // TextGate fades by wallclock time, unlike the frame-stepped springs.
     for (int step=0;step<20;step++) {SDL_Delay(16);quadros(1);}
     snprintf(nome,sizeof nome,"%s-hero-actions.png",saida); gravar(nome);
-    carro=1; carCheia=0; nivel=0; botao=0; maisAcoes=0;
+    carro=1; carCheia=0; nivel=0; botao=0;
     carN=2; carIdx[0]=0; carIdx[1]=1; carPos=carAplicado=0; carOff=0;
     carEsperaRect=0; cartao=carTxt=1; cartaoVel=carTxtVel=0;
     assert(epTempY() == 1160 && epRowY() == 1286);
@@ -898,7 +907,7 @@ int main(int argc, char **argv) {
       }
     }
     SDL_Event down = {0}; down.type=SDL_KEYDOWN; down.key.keysym.sym=SDLK_DOWN;
-    botao=0; maisAcoes=0; detail_evento(&down); assert(carCheia);
+    botao=0; detail_evento(&down); assert(carCheia);
     // CAR_MOLA_PAG=9 settles below2% after0.8s;32frames still leave4.8%.
     for (int step=0;step<48;step++) {SDL_Delay(16);quadros(1);}
     assert(carTxt < .02f && cartao < .02f);
@@ -906,7 +915,7 @@ int main(int argc, char **argv) {
     snprintf(nome,sizeof nome,"%s-carousel-expanded-series.png",saida); gravar(nome);
     replacement.indice=1; replacement.titulo=itens[1].titulo;
     detail_abrir(&replacement);
-    carro=1; carCheia=1; nivel=0; botao=0; maisAcoes=0;
+    carro=1; carCheia=1; nivel=0; botao=0;
     carN=2; carIdx[0]=0; carIdx[1]=1; carPos=carAplicado=1; carOff=1;
     carEsperaRect=0; cartao=carTxt=0; cartaoVel=carTxtVel=0;
     quadros(120);
@@ -923,7 +932,7 @@ int main(int argc, char **argv) {
     snprintf(itens[1].direcao,sizeof itens[1].direcao,"Diretor de Ensaio");
     cat_definir_tudo(itens,2,&filEnsaio,1);
     detail_abrir(&replacement);
-    carro=1; carCheia=1; nivel=0; botao=0; maisAcoes=0;
+    carro=1; carCheia=1; nivel=0; botao=0;
     cartao=carTxt=0; cartaoVel=carTxtVel=0;
     for (int step=0;step<24;step++) {SDL_Delay(16);quadros(1);}
     snprintf(nome,sizeof nome,"%s-carousel-expanded-film-logo.png",saida); gravar(nome);
@@ -949,7 +958,7 @@ int main(int argc, char **argv) {
     cat_definir_tudo(itens,2,&filEnsaio,1);
     fxRecomendacaoLigada=1;
     detail_abrir(&replacement);
-    carro=1; carCheia=1; nivel=0; botao=0; maisAcoes=0;
+    carro=1; carCheia=1; nivel=0; botao=0;
     cartao=carTxt=0; cartaoVel=carTxtVel=0;
     quadros(120);
     for (int step=0;step<20;step++) {SDL_Delay(16);quadros(1);}

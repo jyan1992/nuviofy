@@ -19,11 +19,22 @@ import java.nio.ByteOrder
 @androidx.annotation.OptIn(UnstableApi::class)
 class GanhoAudioProcessor : BaseAudioProcessor() {
     @Volatile var ganho = 1f
+    // Casa (2026-12-18): R8 night mode (NoiteCompressor), prepared and off: nothing sets it yet.
+    @Volatile var noite = false
+    private val compressor = NoiteCompressor()
+    private var noiteAntes = false
+    private var quadroNoite = FloatArray(8)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
-        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT)
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) {
+            compressor.configurar(inputAudioFormat.sampleRate)
+            if (quadroNoite.size < inputAudioFormat.channelCount) quadroNoite = FloatArray(inputAudioFormat.channelCount)
             inputAudioFormat
-        else AudioProcessor.AudioFormat.NOT_SET
+        } else AudioProcessor.AudioFormat.NOT_SET
+
+    // A seek or a new stream must not inherit the envelope of the old position.
+    override fun onFlush() { compressor.zerar() }
+    override fun onReset() { compressor.zerar() }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val n = inputBuffer.remaining()
@@ -31,7 +42,23 @@ class GanhoAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(n)
         val g = ganho
         val src = inputBuffer.duplicate().order(ByteOrder.nativeOrder())
-        if (g <= 1f) {
+        val n16 = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT
+        val ch = inputAudioFormat.channelCount
+        val liga = noite
+        if (liga != noiteAntes) { noiteAntes = liga; compressor.zerar() }
+        if (liga && ch > 0) {
+            // Night mode: compress first, then the 100-200% boost (both soft-limited, never a hard clip).
+            val q = quadroNoite
+            val tam = if (n16) 2 else 4
+            while (src.remaining() >= tam * ch) {
+                for (c in 0 until ch) q[c] = if (n16) src.short / 32768f else src.float
+                compressor.quadro(q, ch)
+                for (c in 0 until ch) {
+                    val y = GanhoMath.amostra(q[c], g)
+                    if (n16) out.putShort(Math.round(y * 32768f).coerceIn(-32768, 32767).toShort()) else out.putFloat(y)
+                }
+            }
+        } else if (g <= 1f) {
             out.put(src)
         } else if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
             while (src.remaining() >= 2) out.putShort(GanhoMath.pcm16(src.short, g))

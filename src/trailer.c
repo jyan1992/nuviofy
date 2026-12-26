@@ -427,6 +427,25 @@ static void nativoAplicar(void) {
 #endif
     trailer_recorte(video_largura(), video_altura(), z,
                     rect.w, rect.h, &sx, &sy, &sw, &sh);
+#ifdef NV_ANDROID
+    // Casa (2026-12-18): a window wider than 16:9 (Opera's hero card, 2.2:1) is a cover crop: its height falls inside
+    // the frame, so the bars embedded in the video can be left out at no cost. The capped zoom kept part of them (Mi Box,
+    // a 2.39 film in a 16:9 file, bars 23/180: crop 0,104 1920x872 showed ~34 px of black above and below the card).
+    // With the bar measured, the crop stays inside the picture: full picture height, width from the window's shape.
+    if (!cheia && faixaBase == 0.0f && ar > 1.85f && ajustes_trailer_zoom_auto()) {
+      const float tb = trailerytb_tarja(fonteAtual);
+      const int vw = video_largura(), vh = video_altura(), y0 = (int)((float)vh * tb + 0.5f), ch = vh - 2 * y0;
+      if (tb > 0.0f && tb < 0.25f && ch > 16 && (sy < y0 || sy + sh > vh - y0)) {
+        if (sh > ch) {
+          sh = ch & ~1;
+          sw = (int)((float)sh * ar) & ~1;
+          if (sw > vw) sw = vw & ~1;
+          sx = ((vw - sw) / 2) & ~1;
+          sy = y0;
+        } else sy = (y0 + (ch - sh) / 2) & ~1;
+      }
+    }
+#endif
     if (video_recorte_fonte_trailer())
 #endif
       video_janela_fonte(sx, sy, sw, sh,

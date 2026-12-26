@@ -130,6 +130,23 @@ int main(void) {
   memset(&g, 0, sizeof g);
   for (int i = 0; i < GF_CATS_MAX + 5; i++) { char c[32]; snprintf(c, sizeof c, "C%d", i); guiafiltro_cat_alternar(&g, c); }
   CHECA(g.nCat == GF_CATS_MAX);
+  // Casa (2026-12-18): a group longer than the stored field, or with a tab, must still match after hiding it,
+  // and showing it again must remove it instead of adding a second copy.
+  {
+    static GuiaFiltro h;
+    char longo[400];
+    memset(longo, 'x', sizeof longo - 1); longo[sizeof longo - 1] = 0;
+    CHECA(guiafiltro_cat_alternar(&h, longo) == 1);
+    CHECA(guiafiltro_cat_oculta(&h, longo));
+    CHECA(guiafiltro_cat_alternar(&h, longo) == 0 && h.nCat == 0);
+    CHECA(guiafiltro_cat_alternar(&h, "A\tB") == 1 && guiafiltro_cat_oculta(&h, "A\tB"));
+    CHECA(guiafiltro_canal_alternar_fonte(&h, "f", longo, "n", "c") == 1);
+    CHECA(guiafiltro_canal_oculto_fonte(&h, "f", longo));
+    CHECA(guiafiltro_canal_alternar_fonte(&h, "f", longo, "n", "c") == 0 && h.nCan == 0);
+    // A legacy line with an empty id is ignored.
+    guiafiltro_ler(&h, "H\tSem id\tCat\n");
+    CHECA(h.nCan == 0 && !guiafiltro_canal_oculto_fonte(&h, "f", ""));
+  }
   if (falhas) { printf("%d falha(s)\n", falhas); return 1; }
   printf("guiafiltro: tudo ok\n");
   return 0;

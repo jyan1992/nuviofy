@@ -39,6 +39,11 @@ int main(void) {
   b[0] = 'q';
   assert(!js_cadeia("123", b, sizeof b));
   assert(!js_cadeia(NULL, b, sizeof b));
+  // Casa (2026-12-19): js_cadeia_curta, the bounded variant used for genres ("Variet\u00e0" from an Italian addon)
+  g = js_array("{\"genres\":[\"Variet\\u00e0\",\"Talk\"]}", NULL, "genres");
+  assert(g && js_cadeia_curta(g, b, sizeof b) && !strcmp(b, "Variet\xc3\xa0"));
+  assert(js_cadeia_curta("\"Variet\\\\u00e0\"", b, sizeof b) && !strcmp(b, "Variet\xc3\xa0"));
+  assert(!js_cadeia_curta("123", b, sizeof b) && b[0] == 0);
   puts("jscadeia: ok");
   return 0;
 }

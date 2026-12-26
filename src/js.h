@@ -30,6 +30,10 @@ int js_texto_linhas(const char *ini, const char *fim, const char *chave,
 // The same decoder for a JSON string already in hand: `p` points to the opening quote (an array
 // element, with no key for js_texto to find).
 int js_cadeia(const char *p, char *dst, size_t tam);
+// Casa (2026-12-19): js_cadeia for a short array element (a genre): same decoder, but the scan is
+// bounded to 1 KB instead of a strlen of the whole document, so a catalogue of hundreds of items
+// does not walk its body once per genre. Writes "" when the element is not a string.
+int js_cadeia_curta(const char *p, char *dst, size_t tam);
 
 // Number of "chave". It requires the character after the key to be a digit or sign, which avoids
 // matching an OBJECT with the same name: the real case is {"currentTime":{"currentTime":8580}},

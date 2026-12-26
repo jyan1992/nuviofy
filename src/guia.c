@@ -77,6 +77,7 @@
 #include "perfisessao.h"
 #include "marco.h"
 #include "js.h"
+#include "menu.h"
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
@@ -464,12 +465,25 @@ static int sFonte(int tipo, const char *ref, const char *nome, const char *base)
 }
 
 // Group (with the count of what the source offered) in the full list of the source.
+#define G_GRUPOS_MAX 4096
 static int sGrupoInfo(int f, const char *nome, int somar) {
   GFonteLtv *F = &sLtvF[f];
   int i;
   for (i = F->ngi - 1; i >= 0; i--) if (!strcmp(F->gi[i].nome, nome)) break;
   if (i < 0) {
     GGrupoInfo *no;
+    // Casa (2026-12-18): groups had no cap, and this lookup is linear: a VOD-style M3U with a different
+    // group-title on every entry made tens of thousands of groups, quadratic here and again on the draw thread
+    // (cache read at startup, filter panel). Past G_GRUPOS_MAX a new group is not listed (-1, as on a failed
+    // realloc: every caller handles it); its channels still load and only the group panel misses it.
+    if (F->ngi >= G_GRUPOS_MAX) {
+      static char avisada[LTV_CHAVE];
+      if (strcmp(avisada, F->chave)) {
+        snprintf(avisada, sizeof avisada, "%s", F->chave);
+        printf("[guia] fonte %s: mais de %d grupos, os outros ficam fora do painel\n", F->chave, G_GRUPOS_MAX);
+      }
+      return -1;
+    }
     if (F->ngi % 64 == 0) {
       no = realloc(F->gi, sizeof *no * (size_t)(F->ngi + 64));
       if (!no) return -1;
@@ -666,7 +680,11 @@ static int sCanalAdd(int f, const GCru *c) {
   }
   memset(g, 0, sizeof *g);
   g->id = ltv_dup(&sArena, c->id);
-  g->nome = ltv_dup(&sArena, c->nome);
+  // Casa (2026-12-18): a malformed M3U can carry a 16 KB #EXTINF name, copied whole for each of 30000 candidates
+  // (and twice during compaction). 255 bytes like GF_NOME, cut on a UTF-8 character boundary.
+  { size_t k = c->nome ? strnlen(c->nome, 255) : 0;
+    if (k == 255) while (k > 0 && ((unsigned char)c->nome[k] & 0xC0) == 0x80) k--;
+    g->nome = ltv_dupn(&sArena, c->nome, k); }
   g->logo = ltv_dup(&sArena, c->logo);
   // Full descriptions belong to display slots, not the 30000-candidate scan.
   // Overflow winners retain playback metadata and may publish without a description.
@@ -1467,7 +1485,10 @@ static int sCotaCompleta(int f) {
 }
 static int carregarCatalogo(const GFonte *f, int fl) {
   int ok = 0;
-  for (int skip = 0; cargaAtual() && !sCotaCompleta(fl); skip += G_PAGINA) {
+  // Casa (2026-12-18): page cap. An addon that ignores skip and alternates pages (A, B, A, B) passed the
+  // "same page as before" check and kept the load thread on the network for good; 500 pages is well above
+  // G_CANDIDATOS_MAX.
+  for (int skip = 0; cargaAtual() && !sCotaCompleta(fl) && skip < 500 * G_PAGINA; skip += G_PAGINA) {
     int novos = 0, n = lerPagina(f, fl, skip, &novos);
     if (n <= 0) break;
     ok = 1;
@@ -1516,6 +1537,8 @@ static void xtCat(const char *nome, int ordem, int n, void *u) {
   if (ordem >= x->nOrd) {
     int *no = realloc(x->giDe, sizeof(int) * (size_t)(ordem + 64));
     if (!no) return;
+    // Casa (2026-12-18): new places start at -1 (no group); after a failed realloc they were read uninitialized.
+    for (int k = x->nOrd; k < ordem + 64; k++) no[k] = -1;
     x->giDe = no; x->nOrd = ordem + 64;
   }
   x->giDe[ordem] = sGrupoInfo(x->fl, nome, n);
@@ -1526,6 +1549,8 @@ static int xtCanal(const XtreamItem *it, void *u) {
   GFonteLtv *F = &sLtvF[x->fl];
   int gi;
   GCru c;
+  // Casa (2026-12-18): stop on cancel like stCanal and the M3U feed; the parser went on over the whole list.
+  if (!cargaAtual()) return 0;
   gi = it->catOrdem >= 0 && it->catOrdem < x->nOrd ? x->giDe[it->catOrdem] : -1;
 
   memset(&c, 0, sizeof c);
@@ -2473,13 +2498,39 @@ static void selecionarSecoes(void) {
 
 // Copy only admitted channels, their fallbacks and source/group controls.
 // Keep staging intact on allocation failure so the previous list can survive.
+// Casa (2026-12-18): the alternatives were matched to their owner channel by two nested scans (up to 8192 alts x
+// 30000 channels, twice), on the draw thread when the list is adopted: a long freeze with a big Xtream panel and
+// "Prefer 4K". Now an index of the alternatives sorted by owner pointer (ties by position, so each channel keeps its
+// alternatives in the old order) and a binary search per channel. Staging is owned by one thread at a time.
+static int cmpAltDono(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  uintptr_t dx = (uintptr_t)sAlts[x].dono, dy = (uintptr_t)sAlts[y].dono;
+  if (dx != dy) return dx < dy ? -1 : 1;
+  return x < y ? -1 : x > y;
+}
+// First position in ord (sorted by cmpAltDono) whose owner is dono, or n.
+static int altPrimeiro(const int *ord, int n, const char *dono) {
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    int m = lo + (hi - lo) / 2;
+    if ((uintptr_t)sAlts[ord[m]].dono < (uintptr_t)dono) lo = m + 1; else hi = m;
+  }
+  return lo;
+}
 static int compactarStaging(void) {
   LtvArena texto = {0};
   GFonteLtv fontesNovas[G_MAX_LTV];
   int nc = 0, na = 0, keptAlts = 0;
-  for (int k = 0; k < sNAlts; k++)
+  int *ord = NULL;
+  if (sNAlts > 0) {
+    if (!(ord = malloc(sizeof *ord * (size_t)sNAlts))) return 0;
+    for (int k = 0; k < sNAlts; k++) ord[k] = k;
+    qsort(ord, (size_t)sNAlts, sizeof *ord, cmpAltDono);
+    // Counted per channel, exactly as the copy below takes them.
     for (int i = 0; i < sNCanais; i++)
-      if (sAlts[k].dono == sCanais[i].id) { keptAlts++; break; }
+      for (int k = altPrimeiro(ord, sNAlts, sCanais[i].id); k < sNAlts && sAlts[ord[k]].dono == sCanais[i].id; k++)
+        keptAlts++;
+  }
   int *mapa = malloc(sizeof *mapa * (size_t)(sNCats + 1));
   GCanal *cs = malloc(sizeof *cs * (size_t)(sNCanais ? sNCanais : 1));
   GCat *ct = malloc(sizeof *ct * (size_t)(sNCanais + 1));
@@ -2518,16 +2569,17 @@ static int compactarStaging(void) {
     CHANNEL_TEXT(epgId); CHANNEL_TEXT(tvgNome); CHANNEL_TEXT(url);
     CHANNEL_TEXT(ua); CHANNEL_TEXT(ref); CHANNEL_TEXT(tipo); CHANNEL_TEXT(grupoOriginal);
 #undef CHANNEL_TEXT
-    for (int k = 0; k < sNAlts; k++) {
-      if (sAlts[k].dono != g->id) continue;
-      as[na].dono = cs[i].id;
-      COPY_TEXT(as[na].id, sAlts[k].id);
-      COPY_TEXT(as[na].nome, sAlts[k].nome);
-      na++;
-    }
+    if (ord)
+      for (int j = altPrimeiro(ord, sNAlts, g->id); j < sNAlts && sAlts[ord[j]].dono == g->id; j++) {
+        int k = ord[j];
+        as[na].dono = cs[i].id;
+        COPY_TEXT(as[na].id, sAlts[k].id);
+        COPY_TEXT(as[na].nome, sAlts[k].nome);
+        na++;
+      }
   }
 #undef COPY_TEXT
-  free(mapa);
+  free(mapa); free(ord);
   free(sCanais); sCanais = cs; sCapCanais = sNCanais;
   free(sCats); sCats = ct; sNCats = nc; sCapCats = sNCanais + 1;
   free(sAlts); sAlts = as; sNAlts = na;
@@ -2536,7 +2588,7 @@ static int compactarStaging(void) {
   ltv_arena_soltar(&sArena); sArena = texto;
   return 1;
 falhou:
-  free(mapa); free(cs); free(ct); free(as);
+  free(mapa); free(cs); free(ct); free(as); free(ord);
   fontesLtvSoltar(fontesNovas, sNLtvF);
   ltv_arena_soltar(&texto);
   return 0;
@@ -3974,8 +4026,11 @@ static void fMontarCanaisPagina(const char *cat, int inicio) {
       fCanalAdd(ltvF[canais[i].fonte].chave, canais[i].id, canais[i].nome);
   for (i = 0; i < nLtvF && fN < G_PF_CANAIS_MAX; i++) fCanaisCache(ltvF[i].chave, cat);
   }
+  // Casa (2026-12-18): stored categories are in the filter's normalized form; compare against the same form.
+  char catK[GF_NOME];
+  guiafiltro_chave(catK, sizeof catK, cat);
   for (i = 0; i < fltLive.nCan; i++) {
-    if (strcmp(fltLive.can[i].cat, cat)) continue;
+    if (strcmp(fltLive.can[i].cat, catK)) continue;
     if (!fltLive.can[i].fonte[0]) {
       for (k = 0; k < nLtvF; k++)
         fCanalAdd(ltvF[k].chave, fltLive.can[i].id, fltLive.can[i].nome);
@@ -5680,8 +5735,10 @@ static void desenharHero(float a, time_t agoraT, time_t tFoco) {
              NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
     gfx_rect((GfxRect){pv.x, pv.y + pv.h - 200.0f, pv.w, 200.0f}, 0, GFX_VEU_CSS, 0, 0, 1, 0,
              NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
-    gfx_rect((GfxRect){pv.x, pv.y, pv.w, 130.0f}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
-             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, 0.85f * a);
+    // Casa (2026-12-18): 130 px at 85% -> 190 px opaque at the top. A caption burned into the broadcast (a show title at the
+    // top of the frame) read through the top bar, over "Cerca" and the gear, as if it were a leftover of the full screen.
+    gfx_rect((GfxRect){pv.x, pv.y, pv.w, 190.0f}, 0, GFX_VEU_CSS, 0, 1, 1, 0,
+             NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B, a);
   }
 
   // Channel identity belongs with LIVE, below the header summary.
@@ -7725,7 +7782,11 @@ void guia_desenhar(Uint32 agora) {
                            overlay ? i18n("Guia de canais") : i18n("Guia TV"),
                            243, 242, 239, 255);
     float sx = G_AREA_X + (float)t.w + 20.0f;
-    txt_desenhar_alpha(t, G_AREA_X, G_TOPO_Y + (G_TOPO_H - (float)t.h) * 0.5f, a);
+    // Casa (2026-12-19): under the top menu bar (Opera, Nuviofy) the profile avatar sits where this title starts
+    // and covered "Guida TV" (seen on the Mi Box: "ida TV"); the bar already names the screen (TV), as the other
+    // screens that skip their title under it (explorar.c, perfil.c, agendaui.c).
+    if (overlay || !menu_pilula_titulo())
+      txt_desenhar_alpha(t, G_AREA_X, G_TOPO_Y + (G_TOPO_H - (float)t.h) * 0.5f, a);
     if (estado == G_BAIXANDO && nCanais > 0)   // cache list on screen, network behind
       snprintf(sub, sizeof sub, i18n("%d canais · %d categorias · atualizando…"), nCanais, nCats);
     else if (estado == G_BAIXANDO)

@@ -51,6 +51,10 @@ void mkvass_folga(double segundosAFrente);
 
 // New attempt for the SAME url and track as the last request, after a transient no-go (see mkvass_recuo_ms). The document already on the overlay stays on screen: the first delivery of the new thread is an update, not a load from scratch, as long as the subtitle is still of the same generation.
 void mkvass_retomar(void);
+// Casa (2026-12-17): the player's own download got HTTP 429 from the video host (GitHub #11, TorBox).
+// For `ms` milliseconds the subtitle reader keeps ONE extra connection, so both together stay under
+// the host's per-user connection limit.
+void mkvass_freio_externo(long ms);
 // Same, for when the TV is drawing FOR NOW (faixas.c): the thread does NOT deliver what it already had (partial sidecar), only from the first NEW block, or from the end of the track. Without this the overlay reconnected with the old text on top of the TV's subtitle until the network really came back.
 void mkvass_retomar_segurando(void);
 

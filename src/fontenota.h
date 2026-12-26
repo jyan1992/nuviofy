@@ -125,6 +125,7 @@ void fontenota_explicar(const FonteNota *n, char *dst, size_t tam);
 // Parts used above, exposed for the test and for anyone who wants just one of them.
 int fontenota_bitrate_declarado(const char *texto);          // kbps; 0 = nenhum
 int fontenota_idioma(const char *texto, const char *pref);   // FN_IDIOMA_*
+int fontenota_it_itunes(const char *texto);   // Casa (2026-12-18): "iT" = iTunes, not Italian
 // Casa (2026-12-16): 1 when the text names, as audio, a language other than pref and other
 // than the title's original (NULL or "" = unknown).
 int fontenota_idioma_outro(const char *texto, const char *pref, const char *original);

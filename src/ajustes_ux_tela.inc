@@ -44,9 +44,9 @@ static const Item TELA[] = {
     // moved after MAIS() under the same headings, so each row keeps its scene
     // family and sample art.
     ROTA("Estilo", AJS_HOME, 12),
-      OPC(AJ_HOME_LAYOUT), OPC(AJ_HERO_ESTILO), OPC(AJ_FUNDO_NUV), OPC(AJ_LANDSCAPE), OPC(AJ_HERO), OPC(AJ_HERO_SINOPSE),
+      OPC(AJ_HOME_LAYOUT), OPC(AJ_HERO_ESTILO), OPC(AJ_FUNDO_NUV), OPC(AJ_LANDSCAPE), OPC(AJ_HERO), OPC(AJ_HERO_PARADO), OPC(AJ_HERO_SINOPSE),   // Casa (2026-12-17): + static highlight
     ROTA("Tamanhos", AJS_HOME, 12),
-      OPC(AJ_HERO_TAMANHO), OPC(AJ_HERO_SINOPSE_TAM), OPC(AJ_ITENS_FILEIRA), OPC(AJ_TAMANHO_UI),
+      OPC(AJ_HERO_TAMANHO), OPC(AJ_CARTAZ_TAM), OPC(AJ_TITULOS_CARTAZ), OPC(AJ_HERO_SINOPSE_TAM), OPC(AJ_ITENS_FILEIRA), OPC(AJ_TAMANHO_UI),   // Casa (2026-12-17): + poster size; Casa (2026-12-18): + titles under the posters
     ROTA("Cartaz em foco", AJS_HOME, 13),
       OPC(AJ_EXPANDIR), OPC(AJ_BORDA_FOCO),
     ROTA("Fileiras", AJS_HOME, 0),
@@ -71,7 +71,7 @@ static const Item TELA[] = {
     ROTA("Movimento e relógio", AJS_APARENCIA, 6), OPC(AJ_ANIM), OPC(AJ_RELOGIO),
     ROTA("Tela de descanso", AJS_APARENCIA, 11), OPC(AJ_ESMAECER), OPC(AJ_DESCANSO_ESTILO),
     ROTA("Página do título", AJS_TITULO, 3), OPC(AJ_DET_BLUR_NAO_VISTOS), OPC(AJ_EP_TAMANHO),
-      OPC(AJ_SELO_ESTILO), OPC(AJ_SELO_ICONES),   // Casa (2026-12-15): item 52, a taste choice, so in the basic list
+      OPC(AJ_SELO_IDADE), OPC(AJ_SELO_ESTILO), OPC(AJ_SELO_ICONES), OPC(AJ_RESUMO_FONTES),   // Casa (2026-12-15): item 52, a taste choice, so in the basic list; 2026-12-17: + age badge on/off
     // NOTAS (owner's decision, 07/10): only the eleven "Notas no titulo". The
     // eight AJ_MDB_* (which rating MDBList fetches) left the screen and stay in
     // the enum and the account: turning a rating on turns its pair and MDBList
@@ -283,7 +283,7 @@ static const Item TELA[] = {
 #ifdef NV_ANDROID
       OPC(AJ_FONTE_PRECARREGAR),   // only Android has the player preload
 #endif
-      OPC(AJ_TAM_MIN), OPC(AJ_FONTE_TEXTO), OPC(AJ_FONTE_ORDEM_ADDON), OPC(AJ_SELOS_CORES),
+      OPC(AJ_TAM_MIN), OPC(AJ_FONTE_TEXTO), OPC(AJ_FONTE_ORDEM_ADDON), OPC(AJ_FONTE_GRUPO_IDIOMA), OPC(AJ_SELOS_CORES),   // Casa (2026-12-18): + language groups
       OPC(AJ_SELOS_PACOTE), OPC(AJ_SELOS_PACOTE_ADD), OPC(AJ_SELOS_PACOTE_REM),
     ROTA("De onde vem a arte", AJS_FONTES, 27),
       OPC(AJ_ADDON_POSTER), OPC(AJ_ADDON_FUNDO), OPC(AJ_ADDON_LOGO),

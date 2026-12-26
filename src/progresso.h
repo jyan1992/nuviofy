@@ -25,7 +25,9 @@
 #ifndef NV_PROGRESSO_H
 #define NV_PROGRESSO_H
 
-#define PROG_MAX 480   // todas as linhas, todos os perfis
+// Casa (18/12/2026): 480 was full on the owner's Mi Box (4 profiles, 240 account rows for one of them), so every
+// startup the account's rows evicted 51 others that came back on the next one. 1200 leaves room for all of them.
+#define PROG_MAX 1200   // todas as linhas, todos os perfis
 
 typedef struct {
   int  perfil;
@@ -133,5 +135,8 @@ void prog_invalidar(void);
 // Relogio, em ms desde a epoca. Substituivel para teste.
 long long prog_agora_ms(void);
 void prog_definir_relogio(long long (*relogio)(void));
+
+void prog_lote_comecar(void);
+void prog_lote_terminar(void);
 
 #endif

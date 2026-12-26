@@ -22,6 +22,10 @@ internal class LegendaImagem(val px: ByteArray, val w: Int, val h: Int, val x: I
             c == null -> ""
             c.contains("pgs", true) -> "S_HDMV/PGS"
             c.contains("vobsub", true) -> "S_VOBSUB"
+            // Casa (2026-12-18): ASS/SSA of an MKV is drawn by libass in AssLegenda and arrives here as pictures;
+            // the name only gives the "ASS" label (src/faixas.c keeps it away from the mkvass collector on Android).
+            // Plain SSA text (libass could not start) keeps the empty name, like the other text formats.
+            c.equals(AssLegenda.CODEC, true) -> "S_TEXT/ASS"
             else -> ""
         }
 

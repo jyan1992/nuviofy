@@ -13,6 +13,7 @@
 // shapes follow Plex's public API documentation and community-documented
 // behaviour, and are pinned by fixture tests (tests/plex.c).
 #include "plex.h"
+#include "resvideo.h"   // Casa (17/12/2026)
 #include "dados.h"
 #include "js.h"
 #include "jsraiz.h"
@@ -600,6 +601,7 @@ static void descreverMidia(const char *mi, const char *mf, Stream *s, int metodo
   int altura = 0, canais = 0, dovi = 0;
   const char *pi, *pf, *q;
   double h = numRaiz(mi, mf, "height", 0);
+  int largura = (int)numRaiz(mi, mf, "width", 0);   // Casa (17/12/2026): for resvideo_altura
   txtRaiz(mi, mf, "videoCodec", vcod, sizeof vcod);
   txtRaiz(mi, mf, "audioCodec", acod, sizeof acod);
   txtRaiz(mi, mf, "container", cont, sizeof cont);
@@ -627,10 +629,8 @@ static void descreverMidia(const char *mi, const char *mf, Stream *s, int metodo
       }
     }
   }
-  if (altura >= 2000) s->altura = 2160;
-  else if (altura >= 1000) s->altura = 1080;
-  else if (altura >= 700) s->altura = 720;
-  else s->altura = altura;
+  // Casa (17/12/2026): width OR height (resvideo.h): a scope 1080p (1920x800) was filed as 720p.
+  s->altura = resvideo_altura(largura, altura);
   s->dolbyVision = dovi;
   {
     char *u;

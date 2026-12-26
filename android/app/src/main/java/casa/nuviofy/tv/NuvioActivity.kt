@@ -326,8 +326,20 @@ class NuvioActivity : SDLActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    // Casa (18/12/2026): GitHub #13 (Fire TV, Mali-G52). After some minutes in the background the
+    // system can drop the EGL context; SDL then makes a new, empty one (SDL_RENDER_DEVICE_RESET)
+    // and every texture, shader and buffer of the C core is gone: a black screen that ignores
+    // the remote. Rebuilding all GL state is not possible from here, so the app reopens in a new
+    // process (profile choice), as if launched again. Called from the SDL thread.
+    fun reabrirContextoPerdido(): Boolean {
+        Log.w("Nuvio", "contexto GL perdido ao voltar do segundo plano: reabrindo em processo novo")
+        try { despedida().writeText("fim\n") } catch (_: Exception) {}
+        runOnUiThread { reabrirEmProcessoNovo() }
+        return true
+    }
+
     private fun reabrirEmProcessoNovo() {
-        Log.w("Nuvio", "segundo onCreate no mesmo processo: reabrindo em processo novo")
+        Log.w("Nuvio", "reabrindo em processo novo")
         try {
             packageManager.getLaunchIntentForPackage(packageName)?.let {
                 it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -736,6 +748,7 @@ class NuvioActivity : SDLActivity() {
     }
 
     override fun onStop() {
+        NvPlayer.esquecerRetomadaSistema()   // Casa (2026-12-17): really left, the film stays paused
         checkpoint()
         val ini = SystemClock.elapsedRealtime()
         try {
@@ -756,6 +769,7 @@ class NuvioActivity : SDLActivity() {
         aplicarOrientacaoTouch()
         telaCheiaTouch()
         vigia?.frente(true)
+        NvPlayer.retomarPeloSistema()   // Casa (2026-12-17): only after an overlay, see NvPlayer
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

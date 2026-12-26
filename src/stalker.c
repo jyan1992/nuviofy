@@ -13,6 +13,8 @@
 
 #define ST_ARQ_FMT     "stalker-p%d.txt"
 #define ST_MAX_CANAL   1200
+#define ST_MAX_GENERO  512
+#define ST_MAX_PAGINA  3000
 #define ST_PRAZO_S     15
 // Token renewal floor. The 401 is the real signal and it is the one that decides; this only
 // covers the case where the portal accepts the old token for the LIST and refuses it for
@@ -426,7 +428,11 @@ static int renovarToken(NvPerfilSessao sessao, const char *usado, int renovarAnt
     corpo = pedir(base, c.macCopia, rota, "", "type=stb&action=handshake&token=&prehash=0", sessao);
     if (temJs(corpo)) {
       char t[128];
-      if (textoResposta(corpo, "token", t, sizeof t) && t[0]) {
+      // Casa (2026-12-18): the token goes into an Authorization header line; one with a control character
+      // (CR/LF) would split it into headers the portal wrote. Such a token is treated as no token.
+      int tokOk = textoResposta(corpo, "token", t, sizeof t) && t[0];
+      for (const unsigned char *q = (const unsigned char *)t; tokOk && *q; q++) if (*q < 0x20 || *q == 0x7f) tokOk = 0;
+      if (tokOk) {
         free(corpo);
         // get_profile confirms the MAC. A portal that refuses the subscription answers here, and not at the
         // handshake: without this call the app would only find out at create_link, with the person already
@@ -518,6 +524,9 @@ static int lerGeneros(StGen **saida, NvPerfilSessao sessao) {
     const char *fim = js_fim(p);
     StGen gen;
     if (!fim) break;
+    // Casa (2026-12-18): a real portal has dozens of genres; a broken one could send a huge list and grow this
+    // without limit on a 32-bit box. Past ST_MAX_GENERO the rest is ignored (their channels fall in "Outros").
+    if (n >= ST_MAX_GENERO) break;
     if (js_texto(p, fim, "id", gen.id, sizeof gen.id) &&
         js_texto(p, fim, "title", gen.titulo, sizeof gen.titulo)) {
       if (!(n % 64)) {
@@ -544,13 +553,17 @@ static const char *tituloDoGenero(const StGen *gen, int nGen, const char *id) {
 int stalker_canais_cb_sessao(StalkerCb cb, void *u, uint64_t sessao) {
   StGen *gen = NULL;
   int nGen, pagina, n = 0, parar = 0;
-  unsigned long anterior = 0;
+  unsigned long anterior = 0, antesDele = 0;
   if (!nv_perfil_sessao_atual(sessao) || !stalker_configurado() || !cb) return 0;
   nGen = lerGeneros(&gen, sessao);
 
   // genre=* brings ALL the channels in one paginated scan, with each one's genre in its own item. Asking genre
   // by genre would be one request per category: on a portal with 40 genres, 40 trips just to build the same list.
-  for (pagina = 1; nv_perfil_sessao_atual(sessao) && !parar; pagina++) {
+  // Casa (2026-12-18): a portal that ignores p but changes a byte on every answer (a timestamp, a request id)
+  // passed the same-page check forever, and the guide load or a zap that rescans the list never ended. Pages
+  // are capped at ST_MAX_PAGINA (more than any real portal at 14 per page) and the page before the last is
+  // remembered too, for portals that alternate two answers.
+  for (pagina = 1; pagina <= ST_MAX_PAGINA && nv_perfil_sessao_atual(sessao) && !parar; pagina++) {
     char consulta[128];
     char *corpo;
     const char *p;
@@ -563,7 +576,8 @@ int stalker_canais_cb_sessao(StalkerCb cb, void *u, uint64_t sessao) {
     // Stop portals ignoring p without truncating valid later pages.
     unsigned long hash = 5381;
     for (const unsigned char *s = (const unsigned char *)corpo; *s; s++) hash = hash * 33 + *s;
-    if (pagina > 1 && hash == anterior) { free(corpo); break; }
+    if (pagina > 1 && (hash == anterior || (pagina > 2 && hash == antesDele))) { free(corpo); break; }
+    antesDele = anterior;
     anterior = hash;
     p = strstr(corpo, "\"data\"");
     p = p ? strchr(p, '[') : NULL;

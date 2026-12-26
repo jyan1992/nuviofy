@@ -2,6 +2,7 @@
 #include "ctxinfo.h"
 #include "extras.h"
 #include "notasui.h"
+#include "polegar.h"   // Casa (2026-12-18): the green thumb
 #include "imdbnota.h"
 #include "amigostitulo.h"
 #include "agenda.h"
@@ -118,6 +119,7 @@ void ctxinfo_abrir(const CatItem *ci) {
 typedef struct {
   char meta[200], genero[200], classif[16];
   int  cru[EX_NFONTES], notasCarregando, temNotas;
+  int  polegar;   // Casa (2026-12-18): the green thumb's frozen average (polegar.h), 0 = none yet
   const char *sinopse;
   char prog[200]; float progFrac;
   char amigos[220], agenda[200];
@@ -183,6 +185,11 @@ static void montar(const CatItem *ci, const CtxInfoEstado *st, Modelo *m) {
   for (f = 0; f < EX_NFONTES; f++) m->cru[f] = resumo.cru[f];
   if (!m->cru[EX_IMDB] && ajustes_mdblist_fonte(EX_IMDB) && ci->imdb[0])
     m->cru[EX_IMDB] = imdbnota_obter(ci->imdb, ci->nota, serie);
+  // Casa (2026-12-18): the green thumb opens the line, as on the title page and the home hero (owner: only the thumb by
+  // default, everywhere); the sources turned on in Settings follow it. Same frozen value as the other screens.
+  m->polegar = polegar_fixo(ci->imdb);
+  if (!m->polegar) m->polegar = polegar_valor(ci->imdb, polegar_media(m->cru), resumo.pronto, SDL_GetTicks());
+  if (m->polegar > 0) m->temNotas = 1;
   for (f = 0; f < EX_NFONTES; f++) if (m->cru[f] > 0 && ajustes_nota_titulo(f)) m->temNotas = 1;
   m->notasCarregando = resumo.carregando && !resumo.pronto;
 
@@ -354,9 +361,14 @@ static float fazer(const CatItem *ci, const CtxInfoEstado *st, float x, float y,
   // is no rating at all, three skeleton pills mark the place.
   if (m.temNotas) {
     NotasPlano p;
+    float px = cx;
+    // Casa (2026-12-18): fixed slot (width of "100%") while the thumb may still land, so the ratings never slide.
+    const float wp = (m.polegar > 0 || m.notasCarregando) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
     y += 12.0f;
-    notasui_planejar(&p, m.cru, cw, 0.0f, NULL);
-    if (desenhar) notasui_desenhar_linha(&p, cx, y + NOTAS_H * 0.5f, ca);
+    if (wp > 0.0f) { if (desenhar) notasui_polegar(px, y + NOTAS_H * 0.5f, m.polegar, ca);   // Casa (2026-12-18)
+                     px += wp + 20.0f; }
+    notasui_planejar(&p, m.cru, cw - (px - cx), 0.0f, NULL);
+    if (desenhar && p.n > 0) notasui_desenhar_linha(&p, px, y + NOTAS_H * 0.5f, ca);
     y += NOTAS_H;
   } else if (m.notasCarregando) {
     int i;
@@ -476,8 +488,13 @@ static float compactoN(const CatItem *ci, const CtxInfoEstado *st, float x, floa
     } }
   if (m.temNotas) {
     NotasPlano p;
-    notasui_planejar(&p, m.cru, w, 0.0f, NULL);
-    if (desenhar) notasui_desenhar_linha(&p, x, y + NOTAS_H * 0.5f, ca);
+    float px = x;
+    // Casa (2026-12-18): fixed slot (width of "100%") while the thumb may still land, so the ratings never slide.
+    const float wp = (m.polegar > 0 || m.notasCarregando) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
+    if (wp > 0.0f) { if (desenhar) notasui_polegar(px, y + NOTAS_H * 0.5f, m.polegar, ca);   // Casa (2026-12-18)
+                     px += wp + 20.0f; }
+    notasui_planejar(&p, m.cru, w - (px - x), 0.0f, NULL);
+    if (desenhar && p.n > 0) notasui_desenhar_linha(&p, px, y + NOTAS_H * 0.5f, ca);
     y += NOTAS_H + gap;
   }
   if (m.sinopse && m.sinopse[0]) {

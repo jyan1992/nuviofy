@@ -195,6 +195,9 @@ typedef struct {
   // otherwise, after a few screens, half the queue would be urgent and the
   // preference would go back to FIFO among them.
   int urgente;
+  // Casa (2026-12-18): 1 once the path was asked for as a title logo (pedidoLogo). Sticky, unlike `urgente`: the
+  // decode crops the logo's transparent margin (apararMargemLogo) whenever it runs.
+  int logo;
   // Package path or absolute local path: it does not go through the network thread.
   // When the decode queue is full, the request stays PENDING and the next frame
   // tries again; the draw thread never waits on condLivre.
@@ -204,6 +207,7 @@ typedef struct {
   // tex_obter_passageira and the note in despejar().
   int passageiro;
   int lookahead; // speculative request limited; does not expire before decode
+  unsigned long adianteQuadro;   // Casa (2026-12-18): frame of a moving prefetch (tex_lookahead_pedir_mov), see despejar()
   int fileiraDistancia;
   unsigned long fileiraQuadro;
   // THE DOWNLOADED BYTES, in place of the cache file (20/09/2026, #72). On
@@ -414,7 +418,10 @@ static float gradeRolDir;
 static int pedidoFora;
 int tex_n_recusa = 0;
 
-void tex_grade_movendo(int movendo) { gradeMovendo = movendo ? 1 : 0; }
+// Casa (2026-12-18): gradeMovendo is rewritten by every row drawn, so at upload time (start of the next frame) it only
+// says whether the LAST row ran. movQuadro remembers the last frame in which ANY row ran, for tex_bombear.
+static unsigned long movQuadro;
+void tex_grade_movendo(int movendo) { gradeMovendo = movendo ? 1 : 0; if (movendo) movQuadro = quadroAtual; }
 // RolDir in PEOPLE PER FRAME (card or row), with a sign: which side of the window
 // receives the new art. The caller decides who enters; the cache only uses the
 // sign to mark the art that enters as passing when it is evicted.
@@ -804,7 +811,16 @@ static int residente(const Item *it) {
 static int despejar(int forcar);
 static int slotLivre(void) {
   if (emVoo() >= (ptv_plataforma() == PTV_ANDROID && nMax / 3 > 8 ? 8 : nMax / 3)) return -1;   // pede de novo no proximo quadro
-  for (int i = 0; i < nMax; i++) if (itens[i].estado == VAZIO) return i;
+  // Casa (2026-12-18): a slot emptied by desistir() kept falhas, tentarEm, lookahead, the GIF magic and the
+  // ceilings of the old URL, and the new art inherited them (wrong backoff, never judged obsolete). It is cleared like
+  // the reused FALHOU slot below; desistir() only empties slots without a texture, so there is nothing to release.
+  for (int i = 0; i < nMax; i++)
+    if (itens[i].estado == VAZIO) {
+      soltarBruto(&itens[i]);
+      memset(&itens[i], 0, sizeof(Item));
+      itens[i].lum = -1; itens[i].corR = -1;
+      return i;
+    }
   // A slot that has already given up is worth more as a free place than a READY one
   // in use: reuse it before evicting art that is on screen.
   for (int i = 0; i < nMax; i++)
@@ -885,6 +901,8 @@ static int dePassagem(const Item *it) { return it->passageiro || ehHero(it); }
 // a NEW request waits a few frames for a slot instead (slotLivre returns -1 and the draw asks again),
 // which shows as a card loading, never as a card on screen vanishing.
 #define NV_TEX_MORNO 20
+// Casa (2026-12-18): how long a moving prefetch is kept from eviction before its card shows (~1.5 s at 60 fps).
+#define NV_TEX_ADIANTE_Q 90
 // semPressao is computed once per despejar() call: pressaoAtiva() reads the clock and may update state.
 static int morno(const Item *it, int semPressao) {
   return semPressao && it->ultimoQuadro && quadroAtual - it->ultimoQuadro <= NV_TEX_MORNO;
@@ -910,6 +928,9 @@ static int despejar(int forcar) {
   for (int i = 0; i < nMax; i++) {
     if (itens[i].estado != PRONTO || residente(&itens[i])) continue;
     if (!dePassagem(&itens[i]) && morno(&itens[i], semPressao)) continue;   // Casa (2026-12-15): see morno()
+    // Casa (2026-12-18): a moving prefetch not yet on screen is about to be: the next prefetch must not evict it.
+    if (semPressao && itens[i].lookahead && itens[i].adianteQuadro &&
+        quadroAtual - itens[i].adianteQuadro <= NV_TEX_ADIANTE_Q) continue;
     if (quente(&itens[i])) { if (frio) continue; }
     else if (!frio) { frio = 1; melhor = -1; menor = ~0UL; }
     if (melhor < 0 || distancia(&itens[i]) > distancia(&itens[melhor]) ||
@@ -1829,6 +1850,9 @@ static void negCarregar(void) {
 }
 static void negGravar(void) {
 #ifndef __EMSCRIPTEN__
+  // Casa (2026-12-18): two network threads hitting a 404 at once both wrote the same ".parcial" file and renamed
+  // it, mixing or losing records. Writes are serialized by their own lock (negMtx stays short, for the lookups).
+  static pthread_mutex_t negGravMtx = PTHREAD_MUTEX_INITIALIZER;
   char cam[600], tmp[620];
   FILE *f;
   long agora = (long)time(NULL);
@@ -1836,8 +1860,9 @@ static void negGravar(void) {
   if (!dirCache[0]) return;
   negCaminho(cam, sizeof cam);
   snprintf(tmp, sizeof tmp, "%s.parcial", cam);
+  pthread_mutex_lock(&negGravMtx);
   f = fopen(tmp, "wb");
-  if (!f) return;
+  if (!f) { pthread_mutex_unlock(&negGravMtx); return; }
   pthread_mutex_lock(&negMtx);
   for (i = 0; i < NV_NEG_N; i++)
     if (negArte[i].fixa && negArte[i].ate > agora) {
@@ -1846,6 +1871,7 @@ static void negGravar(void) {
     }
   pthread_mutex_unlock(&negMtx);
   if (fclose(f) == 0) rename(tmp, cam); else remove(tmp);
+  pthread_mutex_unlock(&negGravMtx);
 #endif
 }
 static int negTem(const char *url) {
@@ -2354,7 +2380,9 @@ static int baixarParaItem(int idx, const char *url, char *dst, size_t tam, int *
     while (rodando && mesmoPedido(idx, pedido)) {
       long pending = n;
       for (int i = 0; i < nMax; i++) pending += itens[i].nBruto;
-      if (pending <= orcamento / 4) break;
+      // Casa (2026-12-18): one body larger than a quarter of a small budget alone never got below it, so the
+      // worker spun here every 20 ms for good; with nothing else queued it goes on.
+      if (pending <= orcamento / 4 || pending == n) break;
       SDL_CondWaitTimeout(condLivre, mtx, 20);
     }
     if (!rodando) { SDL_UnlockMutex(mtx); free(corpo); return 0; }
@@ -2801,6 +2829,40 @@ static int linhaPreta(const SDL_Surface *s, int y) {
   }
   return 1;
 }
+// Casa (2026-12-18): a TITLE LOGO WITH A TRANSPARENT CANVAS. Some logo sources (fanart.tv style clearlogos) put
+// the lettering in the middle of a fixed 800x310 transparent canvas; every place sizes a logo by its aspect, so
+// The Diplomat came out 7 px tall in Opera's compact hero after a cold start (that logo), and 47 px after the
+// details had swapped in the tight TMDB one. Cropping the margin at decode makes every logo measure its lettering.
+// Two transparent pixels are kept on each side, so the border stays transparent for tex_cor_fundo (-2) and for
+// linear filtering. Untouched when the lettering already fills ~all of it or nothing is opaque.
+static SDL_Surface *apararMargemLogo(SDL_Surface *s) {
+  int x0, y0, x1 = -1, y1 = -1, x, y, nw, nh;
+  SDL_Surface *n;
+  if (!s || !s->format || s->format->format != SDL_PIXELFORMAT_ABGR8888 || !s->pixels || s->w < 8 || s->h < 8) return s;
+  x0 = s->w; y0 = s->h;
+  for (y = 0; y < s->h; y++) {
+    const Uint8 *p = (const Uint8 *)s->pixels + (size_t)y * (size_t)s->pitch;
+    for (x = 0; x < s->w; x++)
+      if (p[(size_t)x * 4u + 3u] > 8) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        y1 = y;
+      }
+  }
+  if (x1 < 0) return s;
+  x0 = x0 > 2 ? x0 - 2 : 0; y0 = y0 > 2 ? y0 - 2 : 0;
+  x1 = x1 + 2 < s->w ? x1 + 2 : s->w - 1; y1 = y1 + 2 < s->h ? y1 + 2 : s->h - 1;
+  nw = x1 - x0 + 1; nh = y1 - y0 + 1;
+  if (nw * 100 >= s->w * 97 && nh * 100 >= s->h * 97) return s;
+  n = SDL_CreateRGBSurfaceWithFormat(0, nw, nh, 32, SDL_PIXELFORMAT_ABGR8888);
+  if (!n) return s;
+  for (y = 0; y < nh; y++)
+    memcpy((Uint8 *)n->pixels + (size_t)y * (size_t)n->pitch,
+           (const Uint8 *)s->pixels + (size_t)(y + y0) * (size_t)s->pitch + (size_t)x0 * 4u, (size_t)nw * 4u);
+  SDL_FreeSurface(s);
+  return n;
+}
 static SDL_Surface *apararTarjas(SDL_Surface *s) {
   int topo = 0, base = 0, teto, folga, y, nh;
   SDL_Surface *n;
@@ -2920,6 +2982,7 @@ static int threadDecode(void *arg) {
     // out of the 256-entry ring.
     int heroiPedido = ehHero(&itens[idx]);
     int logoPedido = itens[idx].urgente == 2;
+    const int logoAparar = itens[idx].logo;   // Casa (2026-12-18): see apararMargemLogo
     filaEm = itens[idx].filaDecEm;
     itens[idx].filaDecEm = 0;
     localDireto = itens[idx].localDireto;
@@ -3017,6 +3080,7 @@ static int threadDecode(void *arg) {
       if (!conv && bruta) conv = SDL_ConvertSurfaceFormat(bruta, SDL_PIXELFORMAT_ABGR8888, 0);
       if (bruta) SDL_FreeSurface(bruta);
       conv = apararTarjas(conv);   // Casa (2026-12-14): see apararTarjas
+      if (logoAparar) conv = apararMargemLogo(conv);   // Casa (2026-12-18)
     }
 #ifdef __EMSCRIPTEN__
     // THE DISK CACHE FILE DIES HERE, on the Tizen target and only there.
@@ -3964,6 +4028,7 @@ static GLuint tex_obter_limite(const char *caminho, int limite, int urgente,
     tex_n_recusa++; SDL_UnlockMutex(mtx); return 0;
   }
   if (i >= 0 && pedidoFora == 3) itens[i].passageiro = 1;
+  if (i >= 0 && pedidoLogo) itens[i].logo = 1;   // Casa (2026-12-18): see apararMargemLogo
   if (i >= 0 && itens[i].estado == FALHOU) {
     itens[i].ultimoQuadro = quadroAtual;
     itens[i].ultimoPedido = SDL_GetTicks();
@@ -4134,6 +4199,7 @@ static GLuint tex_obter_limite(const char *caminho, int limite, int urgente,
       itens[novo].ultimoQuadro = quadroAtual;
       itens[novo].ultimoPedido = SDL_GetTicks();
       itens[novo].urgente = urgente;
+      itens[novo].logo = pedidoLogo;   // Casa (2026-12-18): see apararMargemLogo
       itens[novo].passageiro = passageiro || pedidoFora == 3 ? 1 : 0;
       itens[novo].localDireto = caminhoLocal(caminho);
       if (itens[novo].localDireto) {
@@ -4235,8 +4301,12 @@ int tex_lookahead_mover(TexLookahead *s) {
   return gradeRolDir > 0.0f ? 1 : gradeRolDir < 0.0f ? -1 : 0;
 }
 
+// Casa (2026-12-18): set only for the duration of tex_lookahead_pedir_mov: the moving gate below applies to the row's
+// prefetch ahead of the movement, not to the other speculative callers (neighbours, rows above and below, the library).
+static int pedidoMov;
 int tex_lookahead_pedir(const char *caminho, float largura) {
   static unsigned long pedidoQuadro;
+  const int mov = pedidoMov && gradeMovendo;
   // While moving, one request every TWO frames: whoever enters the window is demand, not
   // speculation, and waiting for rest is the defect to correct.
   if (!mtx || !caminho || !*caminho ||
@@ -4255,9 +4325,15 @@ int tex_lookahead_pedir(const char *caminho, float largura) {
   // demand always exists (the queues never empty), so the criterion is just not to
   // saturate the slots or the memory. The art requested will be demand right after, and
   // it enters already at the right width.
-  int pode = i < 0 && livre > 0 && adiante < 30 &&
-             !pressaoAtiva() && bytesUsados < orcamento * 3 / 4 &&
-             (gradeMovendo ? emVoo() < nMax / 3 - 2
+  // Casa (2026-12-18): MOVING, the cache usually lives full (Mi Box, Opera: every slot taken, budget past 3/4), so
+  // the prefetch never ran and fast scrolling showed grey cards for ~3 s. While the row runs, the card about to enter
+  // is near-certain demand: it may take the slot of COLD art (slotLivre -> despejar: never resident, hot or warm art)
+  // even with the budget at its ceiling (podar() after the upload trims cold art back under it; at most 1/16 over while
+  // nothing cold is left). The ceiling stays the memory limit. It keeps room in flight for the demand.
+  int pode = i < 0 && (livre > 0 || mov) && adiante < 30 &&
+             !pressaoAtiva() && bytesUsados < (mov ? orcamento + orcamento / 16 : orcamento * 3 / 4) &&
+             (mov ? emVoo() < (nMax / 3 - 2 < 4 ? nMax / 3 - 2 : 4)   // Android's slotLivre stops at 8: 4 stay for demand
+                 : gradeMovendo ? emVoo() < nMax / 3 - 2
                            // Casa (2026-12-12): empty queues, but up to two in flight: waiting for
                            // zero let only one landscape in five arrive before its card opened.
                            : (emVoo() < 3 && filaIni == filaFim && decIni == decFim));
@@ -4274,7 +4350,47 @@ int tex_lookahead_pedir(const char *caminho, float largura) {
   if (i >= 0) {
     itens[i].lookahead = 1;
     itens[i].ultimoQuadro = 0; // does not count as a visible/hot card
+    itens[i].adianteQuadro = mov ? quadroAtual : 0;
   }
+  SDL_UnlockMutex(mtx);
+  return 1;
+}
+int tex_lookahead_pedir_mov(const char *caminho, float largura) {
+  int r;
+  pedidoMov = 1;
+  r = tex_lookahead_pedir(caminho, largura);
+  pedidoMov = 0;
+  return r;
+}
+
+// Casa (2026-12-18): WHOLE SHORT ROW. Scrolling Continue watching fast on the Mi Box still showed grey cards: the
+// moving prefetch only reaches a few cards ahead and the decode/upload cannot keep up at full speed. A row of a few
+// dozen cards costs little enough to load whole at the card's width while the person reads it: one request per frame,
+// at most two decodes in flight (demand keeps the rest of the slots), never past the budget, and no promotion
+// or eviction of art in use (slotLivre only takes empty or cold slots). The cards stay resident through
+// homeResidencia while the row has the focus; when it loses it they are ordinary art again.
+int tex_precarga_fila(const char *caminho, float largura) {
+  static unsigned long pedidoQuadro;
+  int i, pode;
+  if (!mtx) return 0;
+  if (!caminho || !*caminho) return -1;   // a card without art must not stop the cards beyond it
+  SDL_LockMutex(mtx);
+  i = acharIndice(caminho, hashCaminho(caminho));
+  if (i >= 0 && itens[i].estado != FALHOU) { SDL_UnlockMutex(mtx); return -1; }
+  // Up to the budget, not 3/4 of it: on the Mi Box the cache usually lives past 3/4 with cold art, and slotLivre
+  // replaces that cold art (never resident, hot or warm art); podar() trims back under the ceiling after the upload.
+  pode = i < 0 && pedidoQuadro != quadroAtual && !pressaoAtiva() && pressaoPlay == 100 &&
+         bytesUsados < orcamento && emVoo() < 2;
+  SDL_UnlockMutex(mtx);
+  if (i >= 0) return -1;   // failed art: its own backoff retries it, the row goes on
+  if (!pode) return 0;
+  pedidoQuadro = quadroAtual;
+  { int foraAntes = pedidoFora; pedidoFora = 0;
+    (void)tex_obter_larg(caminho, largura);
+    pedidoFora = foraAntes; }
+  SDL_LockMutex(mtx);
+  i = acharIndice(caminho, hashCaminho(caminho));
+  if (i >= 0) itens[i].ultimoQuadro = 0;   // not a visible/hot card yet
   SDL_UnlockMutex(mtx);
   return 1;
 }
@@ -4748,10 +4864,16 @@ int tex_bombear(int max_por_quadro) {
     } }
   Uint64 inicio = SDL_GetPerformanceCounter();
   double freq = (double)SDL_GetPerformanceFrequency();
+  // Casa (2026-12-18): scrolling a row fast on the Mi Box held 56-57 fps: frames that took up to three uploads (5 ms
+  // budget, plus the mip and the driver's copy that lands in the next glClear) went past 16.7 ms. While a row runs,
+  // ONE upload per frame, a 3 ms budget and half-size bands: 60 uploads a second still outrun the cards that enter,
+  // and the short focused row is loaded before the scroll anyway (tex_precarga_fila).
+  const int rolando = movQuadro && quadroAtual - movQuadro <= 2;
+  const double orcMs = rolando && NV_TEX_UPLOAD_BUDGET_MS > 3 ? 3.0 : (double)NV_TEX_UPLOAD_BUDGET_MS;
+  if (rolando && max_por_quadro > 1) max_por_quadro = 1;
   for (int passo = 0; passo < max_por_quadro + nMax + 16; passo++) {
     if (trabalhou &&
-        (double)(SDL_GetPerformanceCounter() - inicio) * 1000.0 / freq >=
-            NV_TEX_UPLOAD_BUDGET_MS)
+        (double)(SDL_GetPerformanceCounter() - inicio) * 1000.0 / freq >= orcMs)
       break;
     if (subiu >= max_por_quadro) break;
 
@@ -4766,7 +4888,7 @@ int tex_bombear(int max_por_quadro) {
       SDL_UnlockMutex(mtx);
       if (!ok) { uplAbortar(); continue; }
       { SDL_Surface *sup = uplSup;
-        int linhas = (int)(NV_TEX_FAIXA_BYTES / ((long)sup->w * 4));
+        int linhas = (int)(NV_TEX_FAIXA_BYTES / ((long)sup->w * (rolando ? 8 : 4)));   // Casa (2026-12-18): half bands while scrolling
         Uint32 em = SDL_GetTicks();
         if (linhas < 16) linhas = 16;
         // Attribute errors to this upload, not the preceding render frame.
@@ -4822,7 +4944,7 @@ int tex_bombear(int max_por_quadro) {
       // An expensive step may exceed the SOLO ceiling (8 ms), but it never blocks the queue.
       // After the first step, it only admits the next one if its worst case fits.
       if (porClasse[classe] >= 3 ||
-          (trabalhou && (classe == 2 || gasto + uplPiorMs[classe] > NV_TEX_UPLOAD_BUDGET_MS))) {
+          (trabalhou && (classe == 2 || gasto + uplPiorMs[classe] > orcMs))) {
         SDL_UnlockMutex(mtx);
         break;
       }

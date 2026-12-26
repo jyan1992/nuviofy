@@ -147,6 +147,17 @@ static int gravar(void) {
   return dados_gravar(arquivo(), txt);
 }
 
+// Casa (2026-12-18): the file is "key<TAB>value" lines, and the one-field setters took the keyboard text as is: a
+// pasted value with a newline (phone keyboard, remote app) wrote extra lines into it. Tabs and line breaks are dropped
+// here, as xtream_conta_definir already refuses them.
+static void semControle(char *dst, size_t n, const char *src) {
+  size_t k = 0;
+  if (!n) return;
+  for (; src && *src && k + 1 < n; src++)
+    if (*src != '\r' && *src != '\n' && *src != '\t') dst[k++] = *src;
+  dst[k] = 0;
+}
+
 // Three setters, not one: the screen edits one field at a time, and a single setter
 // would force it to read the password in clear just to rewrite it when the server
 // changes.
@@ -154,7 +165,7 @@ int xtream_definir_servidor(const char *s) {
   pthread_mutex_lock(&trava);
   carregarTravado();
   char anterior[sizeof servidor];memcpy(anterior,servidor,sizeof anterior);
-  normalizarServidor(s, servidor, sizeof servidor);
+  { char limpo[sizeof servidor]; semControle(limpo, sizeof limpo, s); normalizarServidor(limpo, servidor, sizeof servidor); }
   int ok=gravar();
   if(!ok)memcpy(servidor,anterior,sizeof anterior);
   else { autoLimitada = 0; memset(&conta, 0, sizeof conta); }
@@ -179,7 +190,7 @@ void xtream_definir_usuario(const char *u) {
   pthread_mutex_lock(&trava);
   carregarTravado();
   autoLimitada = 0; memset(&conta, 0, sizeof conta);
-  snprintf(usuario, sizeof usuario, "%s", u ? u : "");
+  semControle(usuario, sizeof usuario, u);
   gravar();
   pthread_mutex_unlock(&trava);
 }
@@ -187,7 +198,7 @@ void xtream_definir_senha(const char *s) {
   pthread_mutex_lock(&trava);
   carregarTravado();
   autoLimitada = 0; memset(&conta, 0, sizeof conta);
-  snprintf(senha, sizeof senha, "%s", s ? s : "");
+  semControle(senha, sizeof senha, s);
   gravar();
   pthread_mutex_unlock(&trava);
 }

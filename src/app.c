@@ -449,6 +449,10 @@ static int stalkerRenovando;
 // Sem isto, sair da folha com Voltar deixaria a tela em "carregando" para
 // sempre — o pedido de fonte ja tinha sido consumido e ninguem mais viria.
 static int    folhaParaTocar;
+// Casa (2026-12-18): the sheet was opened from the source error card (Android, #409: Back on the error opens
+// Sources). Dismissing it without a pick left the idle "just a moment" screen until a third Back; it now
+// leaves the player, so error -> Back -> sheet -> Back is out.
+static int    folhaDoErro;
 // Quantas renovacoes de link seguidas um canal de portal ganha antes de virar
 // erro. Tres: um link que expirou renova na primeira; um portal fora do ar
 // falha nas tres e para de tentar em ~36 s em vez de nunca.
@@ -987,6 +991,8 @@ static Uint32 trocaPerfilDesde;
 // Teto da espera pela home do perfil novo. A rede lenta nunca prende a pessoa
 // na tela de escolha mais do que isto; passado ele, a home abre como estiver.
 #define TROCA_PERFIL_TETO_MS 6000
+// Casa (2026-12-18): how long Home may wait for its first art after it could open (see home_abertura_pronta).
+#define ABRE_ARTE_TETO_MS 400
 
 // O detalhe precisa do retangulo REAL de onde o card saiu para o voo comecar
 // dali. Cada tela que abre um titulo entrega o seu; quando nenhuma entrega
@@ -1221,6 +1227,9 @@ static void fitPassivaPermitir(void) {
 
 static void origemFontes(const CatItem *c) {
   char base[NV_ADDON_URL_MAX] = "";
+  // Casa (2026-12-18): every source request passes here with its title: the catalog's name feeds the
+  // exact-word title check of the list (TMDB adds the original title and aliases, extras.c).
+  if (c) stream_titulos_acrescentar(c->imdb, c->titulo);
   if (c && !idbase_e_imdb(c->imdb))
     addons_base_por_id_copiar(c->origem, base, sizeof base);
   addons_definir_origem(base);
@@ -1444,7 +1453,8 @@ void app_teste_cw_tocar(int t, int e) { cwTocarT = t; cwTocarE = e; }
 void app_teste_gravar_folha(int t, int e, int tem) { gravarFolhaTocar(t, e, tem); }
 int app_teste_consumir_folha(int *t, int *e) { return consumirFolhaTocar(t, e); }
 static void vigiarFonteGuardada(void) {
-  FontevoltaSinais g;
+  // Casa (2026-12-18): zeroed, g.quadro is only filled on Android; elsewhere the deadline read garbage.
+  FontevoltaSinais g = {0};
   const char *motivo = NULL;
   Uint32 desde;
   if (!voltaAtiva) return;
@@ -2571,7 +2581,7 @@ static void prepararAoAbrir(void) {
            (unsigned)(stream_idade_ms() / 1000u));
     return;
   }
-  stream_preferir(lembrada); preparoLembradaRod = lembrada;
+  stream_preferir_auto(lembrada); preparoLembradaRod = lembrada;   // Casa (2026-12-18): language first
   int tipo = fontefalha_ativa() ? FJOB_PREPARO_FALHA : FJOB_PREPARO;
   if (iniciarFonteJob(tipo, g, alvo, 0) != 0) return;
   preparoUltimo.tem = 1; preparoUltimo.lista = g; preparoUltimo.quando = SDL_GetTicks();
@@ -2671,7 +2681,8 @@ static void abrirProximoEpisodio(int t, int e, int apontar) {
   if (pronta) {
     unsigned listaAntes = stream_lista_geracao();
     stream_definir_alvo(alvo);
-    stream_definir_lista_idade(preparada.fontes, preparada.n, preparada.idadeMs);
+    // Casa (2026-12-18): exact, so duplicate removal never shifts the prepared indices.
+    stream_definir_lista_idade_exata(preparada.fontes, preparada.n, preparada.idadeMs);
     // O setter conserva a lista anterior se faltar memoria. Nunca transferir
     // indices/politica do Next para aquela lista ou adotar seu buffer depois.
     if (stream_lista_geracao() == listaAntes || stream_n() != preparada.n ||
@@ -3274,6 +3285,20 @@ static void vigiarPartes(void) {
       parteAviso(prox); }
   }
 }
+// Casa (2026-12-18): the opening deadlines count from when the source was asked for. Time spent outside the app
+// (Home pressed while a source was opening, the screen off) says nothing about the source, and the native player
+// may have dropped a queued open during the pause and asked for it again on return (NvPlayer.retomarPeloSistema):
+// coming back to a source still opening restarts its deadline instead of marking it dead on the first frame.
+void app_voltou_primeiro_plano(void) {
+  Uint32 agora = SDL_GetTicks() | 1u;
+  if (!player_aberto() || !player_carregando() || video_fonte_tocou()) return;
+  if (fonteVODDesde) fonteVODDesde = agora;
+  if (fonteManualDesde) fonteManualDesde = agora;
+  if (player_id_canal()[0] && canalFonteDesde) canalFonteDesde = agora;
+  printf("[fonte] voltou ao app com a fonte abrindo: o prazo de abertura recomeca\n");
+  fflush(stdout);
+}
+
 // ESCOLHA MANUAL QUE NAO ABRE: prazo ate o primeiro quadro (fontevolta.h).
 // Vence -> o erro de fonte do player, com "A fonte nao respondeu" e as saidas
 // de sempre. O automatico ja tem o proprio prazo (tentarProximaFonteVOD).
@@ -4474,6 +4499,13 @@ static int relogioCabe(void);
 static int relogioCamadaAberta(void);
 
 void app_evento(const SDL_Event *e) {
+  // Casa (2026-12-19): the Liquid Glass press swell follows OK down and up before anything consumes the key (the
+  // music panel too, or its key up would be lost); outside glass it only moves a number nobody draws.
+  if ((e->type == SDL_KEYDOWN && !e->key.repeat) || e->type == SDL_KEYUP) {
+    SDL_Keycode k = e->key.keysym.sym;
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT || k == SDLK_SPACE)
+      gfx_vidro_premir(e->type == SDL_KEYDOWN);
+  }
   if (musicaui_aberta()) {
     if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_TERMINATING || e->type == SDL_QUIT)
       musicaui_fechar();
@@ -5279,6 +5311,12 @@ void app_atualizar(float dt, Uint32 agora) {
     home_atualizar(dt, agora);
     home_oculta(0);
     perfilsel_atualizar(dt, agora);
+    // Casa (2026-12-18): review, a profile was just chosen: the warm-up measured the rows shown before it, so Home
+    // waits for a warm-up of its own rows (home_aquecer, at most ABRE_ARTE_TETO_MS).
+    { static int concluidoAntes;
+      const int concluido = perfilsel_concluido();
+      if (concluido && !concluidoAntes) home_aquecer_invalidar();
+      concluidoAntes = concluido; }
     if (perfilsel_pediu_repetir()) { sync_iniciar(); return; }
     if (perfilsel_quer_sair()) {
       // Voltar = "segue com quem ja estava". So vale quando ha uma escolha
@@ -5304,9 +5342,19 @@ void app_atualizar(float dt, Uint32 agora) {
       // Continuar). O teto existe para uma rede lenta nunca prender a pessoa
       // na tela de escolha: passado ele, a home abre como estiver e termina de
       // se montar ali, como antes.
-      if ((cat_do_cache() && home_tem_fileiras()) ||
-          (sync_perfil_pronto() && !desc_montando()) ||
-          agora - trocaPerfilDesde >= TROCA_PERFIL_TETO_MS) {
+      // Casa (2026-12-18): once Home could open, it also waits for its art (home_abertura_pronta: hero art and logo,
+      // no card waiting), at most ABRE_ARTE_TETO_MS, so it never appears with grey cards and the hero arriving late.
+      static Uint32 podeAbrirDesde;
+      const int podeAbrir = (cat_do_cache() && home_tem_fileiras()) ||
+                            (sync_perfil_pronto() && !desc_montando()) ||
+                            agora - trocaPerfilDesde >= TROCA_PERFIL_TETO_MS;
+      if (!podeAbrir) podeAbrirDesde = 0;
+      else if (!podeAbrirDesde) podeAbrirDesde = agora ? agora : 1u;
+      if (podeAbrir && (home_abertura_pronta() || !home_tem_fileiras() ||
+                        agora - podeAbrirDesde >= ABRE_ARTE_TETO_MS)) {
+        if (!home_abertura_pronta())
+          printf("[perfis] home aberta sem toda a arte (espera de %u ms esgotada)\n", (unsigned)(agora - podeAbrirDesde));
+        podeAbrirDesde = 0;
         printf("[perfis] home do perfil %d %s em %u ms\n", perfis_ativo(),
                (sync_perfil_pronto() && !desc_montando()) ? "pronta" : "aberta pelo teto",
                (unsigned)(agora - trocaPerfilDesde));
@@ -5330,6 +5378,7 @@ void app_atualizar(float dt, Uint32 agora) {
   // O fundo das listras (login e escolha de perfil) sai da memoria quando a
   // pessoa passa das duas telas. Sem textura carregada, e um teste e nada mais.
   login_soltar();
+  home_aquecer_soltar();   // Casa (2026-12-18): the warm-up target is only for the profile choice
 
   // Um ciclo por vez, e so quando a conta existe. O passo e barato: sem fio
   // terminado ele nao faz nada.
@@ -6378,7 +6427,8 @@ void app_atualizar(float dt, Uint32 agora) {
       if (lembrada < 0)
         lembrada = base[0] ? (ajustes_fonte_manual() ? fontepref_escolher_manual(base)
                                                      : fontepref_escolher(base)) : -1;
-      stream_preferir(lembrada);
+      // Casa (2026-12-18): the automatic memory goes through the language check; the sheet's focus does not.
+      if (ajustes_fonte_manual()) stream_preferir(lembrada); else stream_preferir_auto(lembrada);
       // QUEM ESCOLHE E A PESSOA, quando ela pediu isso em Ajustes.
       //
       // A folha abre AQUI e nao no botao pelo mesmo motivo que a fonte
@@ -6886,7 +6936,7 @@ void app_atualizar(float dt, Uint32 agora) {
 
   // UM ARQUIVO escolhido em "Arquivos desta fonte" (segurar OK na folha).
   { int pf, pk; static PartesLista pl;
-    if (aguardandoFonte != 2 && stream_partes_escolheu(&pf, &pl, &pk)) abrirParte(pf, &pl, pk); }
+    if (aguardandoFonte != 2 && stream_partes_escolheu(&pf, &pl, &pk)) { folhaDoErro = 0; abrirParte(pf, &pl, pk); } }
   int fonte;
   if (aguardandoFonte != 2 && stream_folha_escolheu(&fonte)) {
     const Stream *s = stream_item(fonte);
@@ -6899,6 +6949,7 @@ void app_atualizar(float dt, Uint32 agora) {
       parteZerar();
     }
     folhaParaTocar = 0;
+    folhaDoErro = 0;   // Casa (2026-12-18): a pick, the player stays
     printf("fonte escolhida: %s\n", s ? s->rotulo : "?");
     // GUARDAR A ESCOLHA, e SO a manual. O que o automatico escolhe nao vira
     // preferencia: quem nunca abriu esta folha continua com a regra da
@@ -6961,13 +7012,16 @@ void app_atualizar(float dt, Uint32 agora) {
       if (player_id_canal()[0]) { canalFonteIdx = fonte; canalFonteDesde = SDL_GetTicks(); canalViaProxy = canalDiretoTentado = 0; }
     }
   }
-  if (aguardandoFonte != 2 && player_pediu_fontes()) {
+  { int pf;
+  if (aguardandoFonte != 2 && (pf = player_pediu_fontes()) != 0) {
     char base[24];
+    folhaDoErro = pf == 2;   // Casa (2026-12-18)
+    if (folhaDoErro) folhaParaTocar = 0;
     stream_folha_contexto(player_linha_episodio());
     idBaseDoTitulo(base, sizeof base);
     stream_preferir(base[0] ? fontepref_escolher_manual(base) : -1);
     nomeParaFolha(); stream_folha_abrir();
-  }
+  } }
 
   // CANAL ESCOLHIDO NO GUIA — tela cheia ou faixa, mesma acao: toca direto.
   { CatItem it;
@@ -7133,7 +7187,21 @@ void app_atualizar(float dt, Uint32 agora) {
   // ja tem saida pela mesma tecla.
   if (folhaParaTocar && !stream_folha_aberta()) {
     folhaParaTocar = 0;
-    if (player_aberto()) player_erro_fonte();
+    // Casa (2026-12-18): Back on this sheet with nothing playing means "I give up": leave the
+    // player for the title page. The error card it used to show looked like a failure, and its
+    // own Back reopened the sheet (#409), so Back alone never got out. Other closes keep the card.
+    if (player_aberto()) {
+      if (stream_folha_fechou_voltar() && !player_com_video())
+        player_pedir_sair("sources sheet closed with Back before playing");
+      else player_erro_fonte();
+    }
+  }
+  // Casa (2026-12-18): see folhaDoErro. Only after Back and while nothing is on its way (no request, no video).
+  if (folhaDoErro && !stream_folha_aberta()) {
+    folhaDoErro = 0;
+    // Back only: a pick, "where to watch" or another action that closes the sheet keeps the player.
+    if (stream_folha_fechou_voltar() && player_aberto() && aguardandoFonte == 0 && !player_com_video())
+      player_pedir_sair("sources sheet from the error closed without a pick");
   }
 
   // SAIR DO PLAYER COLOCA O TITULO NA FRENTE DE "CONTINUAR ASSISTINDO".
@@ -7517,7 +7585,23 @@ static void desenharAtrasDoPainel(void *ctx) {
 
 static void desenharTelas(Uint32 agora) {
   if (tela == TELA_LOGIN)          { login_desenhar(agora);     return; }
-  if (tela == TELA_ESCOLHA_PERFIL) { perfilsel_desenhar(agora); return; }
+  if (tela == TELA_ESCOLHA_PERFIL) {
+    // Casa (2026-12-18): Home is drawn into an invisible thumbnail behind the choice (home_aquecer), so its hero and
+    // first rows are decoded before it opens. Every frame while something is missing or a profile was just chosen
+    // (its Home may differ), otherwise every 15th to keep it warm.
+    static unsigned quadroAquece;
+    static int topoFeito;
+    if (home_tem_fileiras()) {
+      if (!topoFeito) { home_ir_topo(); topoFeito = 1; }   // the place Home opens at, so the warm-up asks for the same art
+      // Review: before a choice, every other frame while something is missing, so a logo that never arrives on a slow
+      // network does not double the Mi Box's work for as long as the choice stays open.
+      const int concluido = perfilsel_concluido();
+      ++quadroAquece;
+      if (concluido || (!home_abertura_pronta() ? (quadroAquece & 1u) : (quadroAquece % 15u) == 0u)) home_aquecer(agora);
+    }
+    perfilsel_desenhar(agora);
+    return;
+  }
 
   // A HOME PODE FICAR PRONTA DEPOIS DO ARRANQUE, e ate agora ninguem reparava.
   //

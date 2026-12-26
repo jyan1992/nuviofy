@@ -30,6 +30,10 @@ static pthread_mutex_t tranca = PTHREAD_MUTEX_INITIALIZER;
 static ProgRegistro regs[PROG_MAX];
 static int nRegs;
 static int carregado;
+// Casa (18/12/2026): batch mode for the account's progress. Applying 51 remote rows used to rewrite the whole
+// file 51 times on the main thread (~450 ms frozen right after the Home opened); in a batch the rows only mark
+// the file dirty and prog_lote_terminar writes it once.
+static int loteAtivo, loteSujo;
 static long long (*relogio)(void);
 
 static long long relogioPadrao(void) {
@@ -336,9 +340,18 @@ int prog_aplicar_remoto(const ProgRegistro *rem) {
     if (i == nRegs) nRegs++;
   }
   regs[i] = r;
-  gravar();
+  if (loteAtivo) loteSujo = 1; else gravar();
   DESTRANCAR();
   return 1;
+}
+
+void prog_lote_comecar(void) { TRANCAR(); loteAtivo = 1; DESTRANCAR(); }
+void prog_lote_terminar(void) {
+  TRANCAR();
+  loteAtivo = 0;
+  if (loteSujo && carregado) gravar();
+  loteSujo = 0;
+  DESTRANCAR();
 }
 
 int prog_tocou(const char *imdb) {

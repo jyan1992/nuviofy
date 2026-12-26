@@ -11,6 +11,9 @@
 // Settings: "turn on P2P" would be an impossible hint to follow.
 #include <assert.h>
 int fontefalha_addon_ao_vivo(const char *key) { (void)key; return 0; }
+#include <stdio.h>
+// Casa (2026-12-18): streams.c now keys addons through fontefalha (not linked here); any stable key will do.
+void fontefalha_addon_chave(const char *base, char *dst, unsigned n) { if (dst && n) snprintf(dst, n, "%s", base ? base : ""); }
 #include "../src/streams.c"
 #include "stub_player_source_actions.h"
 
@@ -35,6 +38,7 @@ const char *i18n(const char *s) { return s; }
 int vazao_url_aviso(const char *url) { (void)url; return 0; }
 int ajustes_fonte_ordem_addon(void) { return 0; }
 int ajustes_fonte_texto_addon(void) { return 0; }
+int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 int debrid_ativo(void) { return debrid; }
 int p2p_ativo(void) { return p2pLig; }
 // Counts each question: in the .tpk that is a dlopen next to the thread that asks.

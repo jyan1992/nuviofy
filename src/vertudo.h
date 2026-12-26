@@ -20,6 +20,7 @@ typedef enum {
   VT_LAY_AUTO = 0, VT_LAY_GRADE, VT_LAY_LINHA, VT_LAY_RANKING,
   VT_LAY_SAGA, VT_LAY_DECADAS, VT_LAY_MURAL, VT_LAY_VITRINE,
   VT_LAY_FLUXO,                   // at the end: the stored number of the others does not change
+  VT_LAY_FILEIRAS,                // Casa (2026-12-18): Home-like rows, one per group of the catalog
   VT_LAY_N
 } VtLayout;
 void vertudo_colecao(const ColFolder *folder);

@@ -210,7 +210,7 @@ static int mais_checks(void) {
   for (int serie = 0; serie < 2; serie++) {
     int capt = 0, pass = 0, src_off = 0, src_on = 0, up = 0, d[DMAIS_N];
     abrir(serie ? 0 : 1, 0, 0, 0);
-    maisAcoes = 1; botao = nBotoesTodos() - 1;
+    botao = nBotoes() - 1;   // Casa (2026-12-18): nBotoesTodos/maisAcoes removed with the action group
     for (int k = 0; k < 30; k++) { rows_frame(&capt, &pass, &src_off, &up); SDL_Delay(16); }
     src_off = 0;
     for (int k = 0; k < 10; k++) rows_frame(&capt, &pass, &src_off, &up);

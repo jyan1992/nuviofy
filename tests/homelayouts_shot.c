@@ -723,8 +723,8 @@ int main(int argc, char **argv) {
         int r;
         ajusta(layout, vidro);
         // Home: Cinema (3) draws with the Modern geometry.
-        assert(ajustes_home_layout() == (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : layout));
-        assert(ajustes_home_nuviofy() == (layout == HOME_LAYOUT_NUVIOFY));
+        assert(ajustes_home_layout() == (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY || layout == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : layout));
+        assert(ajustes_home_nuviofy() == (layout == HOME_LAYOUT_NUVIOFY || layout == HOME_LAYOUT_OPERA));   // Casa (2026-12-18): Opera is a Nuviofy home
         assert(ajustes_home_cinema() == (layout == HOME_LAYOUT_CINEMA));
         for (r = 0; r < 14; r++) tecla(SDLK_UP);
         quadros(120, NULL);

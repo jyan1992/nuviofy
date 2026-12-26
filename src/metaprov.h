@@ -18,7 +18,10 @@ enum { METAPROV_NUVIO = 0, METAPROV_CINEMETA = 1 };
 
 #define METAPROV_NUVIO_HOST   "https://catalog.nuvio.tv"
 #define METAPROV_CINEMETA_URL "https://v3-cinemeta.strem.io"
-#define METAPROV_NUVIO_S      5     // Nuvio catalogue deadline, in seconds
+// Casa (2026-12-18): 3, not 5. catalog.nuvio.tv answered in 1.9 to 5+ s on the Mi Box (four tries, two timed out), and
+// the season tabs wait for this answer before asking Cinemeta (~0.3 s): Report showed its seasons after 5.3 s. A
+// timeout still pauses Nuvio for METAPROV_PAUSA_S, so the next titles go straight to Cinemeta.
+#define METAPROV_NUVIO_S      3     // Nuvio catalogue deadline, in seconds
 #define METAPROV_PAUSA_S      60    // apos falha de REDE, o Nuvio descansa
 
 // Downloads `url` within `seg` seconds. Returns the body (malloc) ONLY for 2xx, otherwise NULL;
@@ -53,6 +56,9 @@ int metaprov_busca_valida(const char *corpo);
 char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
                         MetaprovGet get, void *ctx, int *prov);
 char *metaprov_meta(const char *tipo, const char *id, int seg_cine, int *prov);
+// Casa (2026-12-18): 1 when metaprov_meta would ask the Nuvio catalogue first for `id` (not paused). The season
+// tabs then ask Cinemeta on their own first, so a slow Nuvio does not hold them back (descoberta.c).
+int metaprov_nuvio_primeiro(const char *id);
 // Cinemeta only (without going through the Nuvio catalogue); NULL if it fails or comes without a
 // valid record. For whoever needs to check what Nuvio did not list.
 typedef enum {

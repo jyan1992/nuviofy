@@ -56,6 +56,8 @@ float badges_desenhar_escura(uint64_t mask,float x,float y,float maxW,float heig
 // the ART, as in badges_desenhar; the piece extends 3 px up and down. The same over a dark line, a focused line
 // and glass.
 float badges_desenhar_selos(uint64_t mask,float x,float y,float maxW,float height,float alpha);
+// Casa (2026-12-18): chips hChip tall (top at yTopo) with the mark art hArte tall inside, for the title page badge line.
+float badges_desenhar_selos_chip(uint64_t mask,float x,float yTopo,float maxW,float hChip,float hArte,float alpha);
 // Group colour of the badge `id` ("r-4k", "p-netflix"...), 0..1. 0 = unknown id.
 int badges_cor_selo(const char *id,float *r,float *g,float *b);
 

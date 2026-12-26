@@ -324,6 +324,11 @@ int syncprog_aplicar(int *casaram) {
   if (!nv_perfil_sessao_travar(sessao)) return 0;
   pthread_mutex_lock(&caixaTrava);
   if (caixaSessao != sessao) nCaixa = 0;
+  // Casa (18/12/2026): one file write for the whole answer (see prog_lote_comecar) and the cost in the log,
+  // because this runs on the main thread right after the Home opens.
+  struct timespec t0, t1;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  if (nCaixa) prog_lote_comecar();
   for (i = 0; i < nCaixa; i++) {
     // The answer belongs to the profile that made the request. The choice on the TV can
     // change while the RPC is in flight, or before this consumption on the main thread.
@@ -337,8 +342,12 @@ int syncprog_aplicar(int *casaram) {
         noCatalogo++;
       } }
   }
-  if (nCaixa)
-    printf("[sync] progresso: %d linhas, %d aceitas, %d no catalogo\n", nCaixa, aceitos, noCatalogo);
+  if (nCaixa) {
+    prog_lote_terminar();
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    printf("[sync] progresso: %d linhas, %d aceitas, %d no catalogo, %.1f ms no fio principal\n", nCaixa, aceitos, noCatalogo,
+           (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+  }
   nCaixa = 0;
   if (casaram) *casaram = noCatalogo;
   pthread_mutex_unlock(&caixaTrava);

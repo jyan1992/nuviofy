@@ -544,7 +544,9 @@ static int gravarInterno(const char *nome, const char *conteudo, int leve) {
   if (n && fwrite(conteudo, 1, n, f) != n) { fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0; }
   // Progress must survive power loss, including the directory entry rename.
 #ifndef __EMSCRIPTEN__
-  int durable = !strcmp(nome, "progresso.txt");
+  // Casa (2026-12-18): the session too: a refresh rotates the refresh token and the old one stops working on the
+  // server, so a sessao.txt lost to a power cut right after a renewal logged the person out at the next start.
+  int durable = !strcmp(nome, "progresso.txt") || !strcmp(nome, "sessao.txt");
   if (durable && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {
     fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0;
   }

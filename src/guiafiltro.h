@@ -33,6 +33,8 @@ typedef struct {
 // Legacy H<id>\t<name>\t<category> migrates to wildcard source "*" on save.
 // Linha vazia, repetida, desconhecida ou alem do teto e ignorada.
 void   guiafiltro_ler(GuiaFiltro *f, const char *texto);
+// Casa (2026-12-18): the form a name or id takes once stored in the filter (for raw comparisons outside it).
+void   guiafiltro_chave(char *dst, size_t n, const char *s);
 size_t guiafiltro_texto(const GuiaFiltro *f, char *dst, size_t n);
 void   guiafiltro_modo_definir(GuiaFiltro *f, int modo);
 int    guiafiltro_cat_oculta(const GuiaFiltro *f, const char *cat);

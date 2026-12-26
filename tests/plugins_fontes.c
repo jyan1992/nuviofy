@@ -131,6 +131,8 @@ int main(int argc, char **argv) {
     fioConsulta(&c);
     CONFERE(c.n == 1 && c.l && strstr(c.l[0].provedor, "Bom"), "serie: 1 fonte do scraper Bom");
     CONFERE(c.n == 1 && strstr(c.l[0].descricao, "42 603 tv"), "argumentos e fetch do scraper");
+    // Casa (2026-12-18): contentLanguage ["it"] of the manifest becomes the declared audio
+    CONFERE(c.n == 1 && !strcmp(c.l[0].audioIdiomas, "it"), "contentLanguage vira audio declarado");
     CONFERE(agoraMs() - t0 < 10000, "consulta termina");
     free(c.l); }
 

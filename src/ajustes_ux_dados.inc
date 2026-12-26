@@ -236,6 +236,11 @@ static const char *uxSinonimos(int op) {
     case AJ_ABERTURA_ESTILO: return "estilo tela abertura carregando logo centro canto esquerda anel opening style center corner";
     case AJ_ABERTURA_FUNDO: return "fundo arte backdrop imagem titulo abertura cinema tela carregando desligado nitida borrada desfocada preto opening backdrop blurred sharp off";
     case AJ_TELA_ABERTURA: return "tela abertura abrindo carregando loading cinema detalhada fonte play transicao opening source screen";
+    case AJ_SELO_IDADE: return "selo idade classificacao indicativa esconder ocultar tirar bollino eta vm18 vm14 age badge rating hide parental";   // Casa (2026-12-17)
+    case AJ_HERO_PARADO: return "destaque hero parado fixo estatico seguir foco movimento still static fixed follow focus fermo";   // Casa (2026-12-17)
+    case AJ_TITULOS_CARTAZ: return "titulos titulo nome nomes rotulo rotulos legenda cartaz cartazes poster embaixo foco titles names labels under posters titoli nomi sotto schede locandine";   // Casa (2026-12-18)
+    case AJ_CARTAZ_TAM: return "tamanho cartaz cartazes poster posteres grande pequeno medio maior size big large small locandine schede misura grandi piccole";   // Casa (2026-12-17)
+    case AJ_RESUMO_FONTES: return "resumo fontes encontradas prontas cache riassunto fonti trovate pronte sources found summary pills pillole bolle";   // Casa (2026-12-18)
     case AJ_SELO_ICONES: return "icone icones icons ícones conteudo contenuti content violencia sexo linguagem drogas medo violence sex language drugs fear violenza linguaggio droghe paura bollino selo badge";   // Casa (2026-12-15)
     case AJ_SELO_ESTILO: return "selo bolinha idade classificacao indicativa verde amarelo vermelho tv antiga oficial italiana T 6+ 14+ 18+ avisos conteudo age badge rating official old tv bollino eta bollini verde giallo rosso vietato minori";   // Casa (2026-12-15): item 52
     case AJ_PLR_CLASSIF: return "classificacao indicativa idade faixa etaria 16 12 18 livre guia parental avisos violencia nudez player content rating age parental guide";
@@ -281,6 +286,7 @@ static const char *uxSinonimos(int op) {
       return "falha erro provedor debrid trocar ordem prioridade limite links timeout failover fallback retry real-debrid torbox premiumize alldebrid";
     case AJ_FALHA_ADDONS: case AJ_FALHA_ADDON_ORDEM: case AJ_FALHA_ADDON_LIMITE:
       return "falha erro provedor debrid addon add-on trocar ordem prioridade limite links timeout failover fallback retry";
+    case AJ_FONTE_GRUPO_IDIOMA: return "agrupar fontes idioma lingua audio dublado multi raggruppa lingua fonti group sources language";   // Casa (2026-12-18)
     case AJ_FONTE_ORDEM_ADDON: return "ordem fontes qualidade addon aiostreams resolucao tamanho instalacao source order quality";
     case AJ_P2P_LIMITE: return "limite espaco p2p torrent armazenamento disco cheio memoria buffer cache tamanho maximo gb space limit storage full";
     case AJ_P2P_DESTINO: return "cache p2p pendrive usb armazenamento interno disco externo flash drive storage location";
@@ -352,6 +358,7 @@ static const char *uxCaminhoAntigo(int op) {
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_PRIORIDADE: case AJ_FONTE_TOCAR_CONFERINDO: case AJ_FONTE_AQUECER: case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR:
     case AJ_FONTE_GRUPO: case AJ_FONTE_GRUPO_SESSOES:
     case AJ_LINK_REUSAR: case AJ_LINK_PRAZO:
+    case AJ_FONTE_GRUPO_IDIOMA:   // Casa (2026-12-18)
     case AJ_FONTE_HDR: case AJ_FONTE_PRAZO: case AJ_FONTE_TEXTO: case AJ_FONTE_ORDEM_ADDON: case AJ_TAM_MAX: case AJ_TAM_MIN:
     case AJ_FONTE_ESCOPO: case AJ_FONTE_ADDONS_PERM: case AJ_FONTE_PLUGINS_PERM: case AJ_FONTE_OUTROS:
     case AJ_FONTE_REGEX: case AJ_FONTE_REGEX_PADRAO: case AJ_FONTE_REGEX_MODELO:
@@ -476,7 +483,7 @@ int ajustes_buscar(const char *consulta, AjusteBuscaResultado *resultados, int c
         int n = op == AJ_AUD_LINGUA || op == AJ_AUD_LINGUA2 || op == AJ_LEG_LINGUA || op == AJ_LEG_LINGUA2 ? ling_opcao_n() : nValores(op);
         for (j = 0; j < n; j++) {
           char texto[160];
-          uxValorTexto(op, j, texto, sizeof texto);
+          uxValorTexto(op, ajOrdemValor(op, j), texto, sizeof texto);   // Casa (2026-12-18): positions, see ajOrdemValor
           uxIndiceAcrescentar(indice, sizeof indice, texto);
         }
       }

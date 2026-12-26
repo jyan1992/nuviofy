@@ -79,6 +79,7 @@ static TituloTempo detalheTempo;
 #include "seriefrases.h"
 #include "fundo.h"
 #include "notasui.h"
+#include "polegar.h"   // Casa (2026-12-18): the green thumb is the average of the ratings
 #include "musica.h"
 #include "seloidade.h"   // Casa (2026-12-15): item 52, graphic age badge and descriptor icons
 #include "musicaui.h"
@@ -112,6 +113,24 @@ static float larguraTextoHero(void) {
 }
 static float larguraLogoHero(void) {
   return detalheRetrato() ? fminf(NV_DETW_LOGO_MAXW, larguraTextoHero()) : NV_DETW_LOGO_MAXW;
+}
+// Casa (2026-12-18): a title with no logo (Report) had its name in the small meta font at the top of the empty
+// logo slot, against the "never small text" rule. Now it stands big on the logo's base, like the home hero: one
+// TXT_TITULO1 line when it fits, otherwise up to two TXT_TITULO2 lines as wide as the synopsis. Returns the
+// block height; alpha 0 only measures. The format depends only on the name and the widths, never on the space
+// left above (it slides when the schedule or resume line appears): the text must not change size mid-motion.
+static float nomeGrandeDesenhar(const char *nome, float x, float base, float alpha) {
+  const float w1 = larguraLogoHero();
+  if ((float)txt_largura(TXT_TITULO1, nome) <= w1) {
+    TxtLinha t = txt_linha_corta(TXT_TITULO1, nome, 255, 255, 255, 255, w1);
+    if (alpha > 0.0f) txt_desenhar_alpha(t, x, base - (float)t.h, alpha);
+    return (float)t.h;
+  }
+  const float tw = fmaxf(w1, larguraTextoHero()), lead = 54.0f;
+  const int linhas = 2;
+  float th = txt_bloco_corta(TXT_TITULO2, nome, 255, 255, 255, x, 0, tw, lead, 0.0f, linhas);
+  if (alpha > 0.0f) txt_bloco_corta(TXT_TITULO2, nome, 255, 255, 255, x, base - th, tw, lead, alpha, linhas);
+  return th;
 }
 static float larguraDetalhes(void) {
   return detalheRetrato() ? fminf(NV_DETF_DET_W, NV_TELA_W - ANC(NV_DETP_X) * 2) : NV_DETF_DET_W;
@@ -472,7 +491,19 @@ static float carTxt = 1.0f, carTxtVel;
 // screen, on a film the first row peeks under the hero. Not in the carousel (its card has its own text placement, and the
 // value must not change while the same title is on screen) nor on the phone layout, which stacks differently.
 #define DET_HERO_SOBE 160.0f
-static float heroSobe(void) { return (carro || detalheRetrato()) ? 0.0f : DET_HERO_SOBE; }
+// Casa (2026-12-18): GitHub #15, owner's choice: in the Dinamica carousel the CARD keeps the low hero, but going down from
+// it (full screen at the top, then the page) the hero goes up like every other opening and the season pills show. The rise
+// follows carTxt, the same spring that carries the text from the card to the page margin, so nothing jumps: 0 on the card,
+// the full DET_HERO_SOBE once the card has become the page. Snapped at the ends so a settled spring gives exactly 0 or 1.
+static float carSobeK(void) {
+  float k;
+  if (!carro) return 1.0f;
+  k = 1.0f - carTxt;
+  if (k < 0.001f) return 0.0f;
+  if (k > 0.999f) return 1.0f;
+  return k;
+}
+static float heroSobe(void) { return detalheRetrato() ? 0.0f : DET_HERO_SOBE * carSobeK(); }
 #define DET_DOC(v) ANC((v) - heroSobe())   // a design document coordinate below the hero, shifted with it
 // Casa (2026-12-15): the single click in Nuviofy (owner: "a nice animation for the single click, you decide"): the page
 // grows out of the card that was pressed (which has just dipped under the OK) instead of out of the hero, so it visibly
@@ -604,6 +635,7 @@ static const char *trailerUrlDaFonte(int qual) {
 }
 #endif
 static int temporada = 0;            // temporada ESCOLHIDA (nao a focada)
+static char tempVistaId[64];         // Casa (2026-12-18): manterTemporadaEscolhida keys on the TITLE, not idx (a catalog swap or a reopen reuses idx); cleared on open
 // Resting of the focus on the season row, so the season changes when STOPPING on a pill
 // instead of on every pill passed through.
 // Episode the season tab POINTS to. The scrolling of the episode row uses this index while
@@ -1268,13 +1300,24 @@ static const NotasSecao *notasDados(void) {
   int i;
   for (i = 0; i < EX_NFONTES; i++) s.cru[i] = extras_nota(i);
   if (!s.cru[EX_IMDB] && ajustes_mdblist_fonte(EX_IMDB)) s.cru[EX_IMDB] = notaDe(idx);
-  s.notaPessoal = reacao_nota(cat_item(idx)->imdb);
+  // Casa (2026-12-18): cat_item() returns NULL for an instant while the catalog is swapped (the swap publishes
+  // n = 0 first). Leaving the player rebuilds Continue Watching in that window, and this unchecked read crashed
+  // the Mi Box (SIGSEGV in reacao_nota, fault address = offsetof(CatItem, imdb)). One read, then the check.
+  { const CatItem *ciN = cat_item(idx); s.notaPessoal = ciN ? reacao_nota(ciN->imdb) : 0; }
   s.nTemp = ehSerie() ? extras_n_temporadas() : 0;
   s.tempNum = extras_temporada_numero;
   s.nEps = extras_n_eps;
   s.epNum = extras_ep_numero;
   s.epNota = extras_ep_nota;
   return &s;
+}
+// Casa (2026-12-18): the green thumb of the open title, the average of its ratings frozen once shown (polegar.h): the
+// same number the home hero showed for it, and one that does not change as MDBList's ratings land after Trakt's.
+static int polegarAberto(void) {
+  const CatItem *ci = cat_item(idx);
+  if (!ci || !ci->imdb[0]) return 0;
+  { int fixo = polegar_fixo(ci->imdb); if (fixo) return fixo; }
+  return polegar_valor(ci->imdb, polegar_media(notasDados()->cru), extras_notas_prontas(), SDL_GetTicks());
 }
 
 // How many items the Reviews tab has to focus: the seasons, on a series; the rating cards, on a
@@ -1685,6 +1728,7 @@ static void abrirInterno(const HomeItem *it) {
   // CatItem, which already arrives with the title, without depending on /shows/<id>/progress/watched, which has
   // not answered yet at this instant.
   temporada = 0;
+  tempVistaId[0] = 0;   // Casa (2026-12-18): a reopen starts the season tracking afresh
   epAncora = 0;
   epEscolhido = 0;
   comentEp = 0;  // Every title opens on show comments, never a previous episode.
@@ -2358,6 +2402,75 @@ static int ehShuffle(int c) { int n = nTemps(); return n > 0 && c == 0; }
 // Column of the row that loads the season at position `pos`, and back.
 static int colTemp(int pos) { return pos + 1; }
 static int posTemp(int c)   { return c - 1; }
+
+// Casa (2026-12-18): the season tabs now come from the FIRST list that answers (Cinemeta, descoberta.c
+// publicarEpisodiosPendentes) and a fuller one (a metadata addon such as Tomato, ~3 s later) may replace it. Two
+// things must not happen then (owner: "le stagioni arrivano dopo"; UX rule: nothing jumps by a few pixels):
+//  - `temporada` is a POSITION: a season added before the chosen one would silently show another season. The
+//    season NUMBER the person is on is kept and only the position moves (and the focus with it, on that row).
+//  - a tab that was not there fades in (~220 ms) instead of popping; the others keep their place, because the
+//    tabs are laid out from the left (xItem) and a new season sorts after the existing ones.
+#define TEMP_NASCE_MS 220u
+static int tempVistaPos = -1, tempVistaNum = -1;
+static int tempVistas[CAT_TEMP_MAX], nTempVistas;
+static int nascNum[CAT_TEMP_MAX];
+static Uint32 nascEm[CAT_TEMP_MAX];
+static int nNasc;
+static void manterTemporadaEscolhida(void) {
+  const CatItem *ci = cat_item(idx);
+  Uint32 agora = SDL_GetTicks();
+  int k, j, num, focoNum;
+  if (!ehSerie() || !ci || ci->nTemporadas <= 0) {
+    if (!ci || strcmp(tempVistaId, ci->imdb)) { nTempVistas = 0; nNasc = 0; tempVistaId[0] = 0; }
+    tempVistaPos = tempVistaNum = -1;
+    return;
+  }
+  if (strcmp(tempVistaId, ci->imdb)) {
+    nTempVistas = 0; nNasc = 0; tempVistaPos = tempVistaNum = -1;
+    snprintf(tempVistaId, sizeof tempVistaId, "%s", ci->imdb);
+  }
+  // Tabs born in this update (only when the row already had tabs: the first list just appears with the row).
+  if (nTempVistas > 0 && (nTempVistas != ci->nTemporadas ||
+                          memcmp(tempVistas, ci->temporadas, sizeof(int) * (size_t)nTempVistas))) {
+    for (k = 0; k < ci->nTemporadas; k++) {
+      for (j = 0; j < nTempVistas && tempVistas[j] != ci->temporadas[k]; j++) {}
+      if (j < nTempVistas) continue;
+      for (j = 0; j < nNasc && nascNum[j] != ci->temporadas[k]; j++) {}
+      if (j == nNasc && nNasc < CAT_TEMP_MAX) nNasc++;
+      if (j < CAT_TEMP_MAX) { nascNum[j] = ci->temporadas[k]; nascEm[j] = agora; }
+    }
+  }
+  // The season under the focus on this row, by NUMBER in the old list (it may not be the chosen one).
+  { int fc = foco.fileira == SEC_TEMPORADAS && foco.coluna > 0 ? posTemp(foco.coluna) : -1;
+    focoNum = fc >= 0 && fc < nTempVistas ? tempVistas[fc] : -1; }
+  nTempVistas = ci->nTemporadas < CAT_TEMP_MAX ? ci->nTemporadas : CAT_TEMP_MAX;
+  memcpy(tempVistas, ci->temporadas, sizeof(int) * (size_t)nTempVistas);
+  num = temporadaEm(temporada);
+  // Same position, another number: the list changed under the person, not their choice.
+  if (tempVistaPos >= 0 && temporada == tempVistaPos && tempVistaNum >= 0 && num != tempVistaNum) {
+    for (k = 0; k < ci->nTemporadas && ci->temporadas[k] != tempVistaNum; k++) {}
+    if (k < ci->nTemporadas) {
+      temporada = k;
+      foco.colunaLembrada[SEC_TEMPORADAS] = colTemp(k);
+      num = tempVistaNum;
+    }
+  }
+  // The focused tab follows its own season number too.
+  if (focoNum >= 0 && temporadaEm(posTemp(foco.coluna)) != focoNum)
+    for (k = 0; k < ci->nTemporadas; k++)
+      if (ci->temporadas[k] == focoNum) { foco.coluna = colTemp(k); break; }
+  tempVistaPos = temporada; tempVistaNum = num;
+}
+// Fade-in of a tab that arrived with a later list (1 = settled).
+static float temporadaNascendo(int c) {
+  int s = temporadaEm(c), j;
+  for (j = 0; j < nNasc; j++)
+    if (nascNum[j] == s) {
+      Uint32 t = SDL_GetTicks() - nascEm[j];
+      return t >= TEMP_NASCE_MS ? 1.0f : (float)t / (float)TEMP_NASCE_MS;
+    }
+  return 1.0f;
+}
 
 static int secaoN(int r) {
   const CatItem *ci = cat_item(idx);
@@ -3461,7 +3574,14 @@ static void detail_evento_(const SDL_Event *e) {
     // Casa (2026-12-15): item 50, UP no longer opens the rating card: the corner hint that explained the gesture is gone and the
     // card now has its own button in the row (ACAO_REACAO). An invisible shortcut would open a panel nobody asked for.
     // #407: Up focuses the clock; only OK opens its panel.
-    if (k == SDLK_UP && !e->key.repeat) { return; }
+    // Casa (2026-12-18): owner, Mi Box: "on the details page of every home, Up should show only the trailer". Up on the
+    // action row now opens the title's trailer full screen (the same path as "Watch trailer" under "..."), and Back comes
+    // back to the page with the same focus. Only when an in-app source exists: never the external app from a stray Up.
+    if (k == SDLK_UP && !e->key.repeat) {
+      int q = 0;
+      if (trailer_suportado() && trailerFonte(0, &q, 1)) tocarTrailerCheio(0);
+      return;
+    }
     // CAROUSEL: the first down arrow only stretches the card (see carCheia).
     if (k == SDLK_DOWN && carro && !carCheia) { carCheia = 1; return; }
     if (k == SDLK_DOWN) {
@@ -3920,6 +4040,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
       }
     } }
   sincronizarEpisodioPadrao();
+  manterTemporadaEscolhida();   // Casa (2026-12-18): see its definition
   sincronizarColunas();
   // Releases the episode request that was kept because it arrived with another load in flight.
   desc_episodios_pendente();
@@ -4239,6 +4360,18 @@ static void luzFoco(GfxRect r, float a) {
 // PROGRESS ON THE RESUME BUTTON, in the style of the Apple TV app (owner, 12/10/2026): a triangle, a short track with how much has been watched and the time left.
 // -1 = button without a track. Applies only to the primary, drawn around it.
 static int primarioPct = -1;
+// Casa (2026-12-18): Opera only, the time left drawn at the right end of the white bar ("16min rimanenti"), so the
+// label on the left keeps its verb ("Riprendi S1E6") instead of the bare "S1E6 · 16min". Empty = nothing on the right.
+static char primarioDir[48];
+// Casa (2026-12-18): outside Opera, the two forms the resume label can take ("Retomar T2E3" before the runtime is
+// known, "T2E3 · 2 h 59 min" after): the button keeps the width of the wider one, so it does not change size, and
+// push the buttons beside it, when the episode's runtime arrives a moment after the page.
+static char primarioRef[2][64];
+#define NV_OPERA_DET_PADX   36.0f
+#define NV_OPERA_DET_GAPI   20.0f
+// Casa (2026-12-18): Opera, the width kept for the time left on Resume (the widest form, "2h 59min"), set by
+// larguraPrimario: the group is centred on it, so the label does not move when the runtime arrives late.
+static float primarioDirW;
 #define NV_DETW2_TRILHO_W 56.0f
 #define NV_DETW2_TRILHO_H  5.0f
 
@@ -4284,13 +4417,20 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
   // The device resolves it by scale: the focused item grows around a fixed centre (the factors are in NV_DETW2_FOCO_*), and there is no ring in any capture. On the
   // circle, the scale comes along with the colour inversion that already existed.
   int circular = (rot == NULL);
-  if (focado) {
+  // Casa (2026-12-18): Opera's bar does not grow on focus (owner, Mi Box: Resume looked "shifted left" and too long; growing
+  // around its centre pushed its left edge out of the text column). Its focus is the colour, as "Play from start".
+  const int barraOpera = !circular && ajustes_home_opera() && !detalheRetrato();
+  if (focado && !barraOpera) {
     float sx = circular ? NV_DETW2_FOCO_SY : NV_DETW2_FOCO_SX;
     float sy = NV_DETW2_FOCO_SY;
     float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
     r.w *= sx; r.h *= sy;
     r.x = cx - r.w * 0.5f; r.y = cy - r.h * 0.5f;
-    foco_anel(r, NV_RAIO_PILL, 1.0f, a);   // only with "Foco no cartaz" on
+    // Casa (2026-12-18): Opera's bar has 8 px corners; a pill ring around it left the bar's corners poking out
+    // of the ring (Mi Box photo of The Diplomat, 02:36).
+    // Casa (2026-12-19): with glass the white glass plate is the focus, as in the approved preview: no second ring around it.
+    if (!ajustes_vidro())
+    foco_anel(r, (!circular && ajustes_home_opera() && !detalheRetrato() && !ajustes_vidro()) ? 8.0f / r.h : NV_RAIO_PILL, 1.0f, a);   // only with "Foco no cartaz" on
   }
   if (circular) {
     float ic;
@@ -4298,8 +4438,9 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
     // come from here.
     if (ajustes_vidro()) {
       // Vidro: o mesmo disco de botao_disco (branco cheio em foco, glifo escuro).
+      gfx_vidro_sombra(r, NV_RAIO_PILL, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
       gfx_vidro_painel(r, NV_RAIO_PILL, 0.55f, a);
-      gfx_vidro_pilula_cheia(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);
+      gfx_vidro_botao_foco(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);   // Casa (2026-12-18): the lens with its halo
       ic = focado ? (float)gfx_vidro_tinta(1.0f) / 255.0f : 1.0f;
     } else
     if (focado) { float fr, fg, fb; ic = focoAcento(&fr, &fg, &fb);
@@ -4308,6 +4449,7 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
     else { ic = 1.0f; gfx_cor(r, NV_RAIO_PILL, 0.14f, 0.15f, 0.17f, a); }
     // The three glyphs of the web: library (+), watched (eye) and trailer (YouTube badge). They are SVG there and do not exist in the embedded family, so they come from
     // the shader: see GFX_OLHO and GFX_FONTES. Before, they were "+" and two "...", which did not say what the buttons did.
+    int cont = gfx_vidro_conteudo_ini(r);   // Casa (2026-12-19): the glyph/label scales with the focused glass (Liquid Glass UI host scale, gfx_vidro_conteudo_ini).
     float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
     // REAL ICONS, from art/icones (SVG of the web app, rasterized). Before, each glyph was drawn by hand in the shader (a "+" of two rectangles, an eye of two discs,
     // three bars) and each one was an approximation of the original. Now it is the file, and the colour comes from here through GFX_MARCA.
@@ -4346,6 +4488,7 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
     } else {
       gfx_icone(ig, "fontes", ic, ic, ic, a);
     }
+    gfx_vidro_conteudo_fim(cont);
     return;
   }
   // Primary: white with black text in BOTH states. Checked on the two device captures: the core measures (255,255,255) focused and at rest, and what changes between them is
@@ -4360,21 +4503,73 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
   // THE SKIN IS THE TABLE'S (botoes.h, 21/09/2026): the primary at rest is the surface 0.14/0.15/0.17 with text 235, and not the white pill of the web reference. White at rest and
   // white on focus (default theme) were the same button at two sizes, and Play competed with the focused button.
   { float tinta = 235.0f / 255.0f, fr = 0.14f, fg = 0.15f, fb = 0.17f;
+    if (ajustes_home_opera() && !detalheRetrato()) {
+      // Casa (2026-12-18): Opera: 8 px corners. White with dark ink only when focused; at rest the dark glass bar of
+      // "Play from start" (owner: a white slab at rest competed with the focused button and looked out of place).
+      if (ajustes_vidro()) {
+        // Casa (2026-12-19): with glass on, Opera's bar is the Liquid Glass pill of the approved preview (owner on the
+        // Mi Box: "I don't see the new liquid glass"; these two bars were still the flat dark slabs). Same width, same
+        // label layout: only the surface changes. Lighter accent glass at rest, the solid white pill on focus.
+        gfx_vidro_sombra(r, NV_RAIO_PILL, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
+        gfx_vidro_painel_acento(r, NV_RAIO_PILL, 0.55f, a);
+        gfx_vidro_botao_foco(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);
+        tinta = focado ? (float)gfx_vidro_tinta(1.0f) / 255.0f : tinta;
+      } else
+      if (focado) { gfx_cor(r, 8.0f / r.h, 1.0f, 1.0f, 1.0f, a); tinta = 17.0f / 255.0f; }
+      else {
+        gfx_cor(r, 8.0f / r.h, 0.10f, 0.11f, 0.13f, 0.72f * a);
+        gfx_anel(r, 8.0f / r.h, 1.5f, 1.0f, 1.0f, 1.0f, 0.30f * a);
+      }
+    } else
     if (ajustes_vidro()) {
       // Play: glass with a wash and a highlight ring at rest; on focus, the full pill in the highlight colour (white in the default theme).
+      gfx_vidro_sombra(r, NV_RAIO_PILL, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
       gfx_vidro_painel_acento(r, NV_RAIO_PILL, 0.55f, a);
-      gfx_vidro_pilula_cheia(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);
+      gfx_vidro_botao_foco(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);   // Casa (2026-12-18): the lens with its halo
       tinta = focado ? (float)gfx_vidro_tinta(1.0f) / 255.0f : tinta;
     } else {
     if (focado) { tinta = focoAcento(&fr, &fg, &fb); luzFoco(r, a); }
     gfx_cor(r, NV_RAIO_PILL, fr, fg, fb, a); }
     tintaBotao = tinta; }
 
+  int cont = gfx_vidro_conteudo_ini(r);   // Casa (2026-12-19): the glyph/label scales with the focused glass (Liquid Glass UI host scale, gfx_vidro_conteudo_ini).
   // Triangle 28x30 and a gap of 21 up to the label's ink, measured on the device (x=150..177, and the label at 200, inside the pill 96..417).
   //
   // The icon+label group is CENTRED in the pill instead of anchored on the left padding: when focused, the pill grows and the label does not. SDL_ttf rasterizes at a fixed body size,
   // and there is no 28pt style in the text table of text.c, which is another agent's file. Anchored on the left, the text would be visibly off-centre in the focused state;
   // centred, the slack is the same on both sides.
+  if (ajustes_home_opera() && !detalheRetrato()) {
+    // Casa (2026-12-18): Opera. Triangle, label and time left are ONE group, centred in a bar that is only as wide as
+    // they need (larguraPrimario), with the progress as a 4 px line inside the bar's bottom, inset like the text. The
+    // label sat 40 px from the left of a 620 px bar with the time pushed to the far right, and the owner saw the text
+    // "decentrato". The time left keeps a reserved width (primarioDirW), so the label does not shift when it arrives.
+    // The focus grows the bar around its centre but the text keeps its raster size: the group is laid out on the
+    // resting bar, so nothing slides on a focus change.
+    float wRep = r.w;   // the Opera bar no longer grows on focus (top of desenhaBotao)
+    float x0 = r.x + (r.w - wRep) * 0.5f;
+    float iw = NV_DETW2_BTN_ICONE_W, ih = NV_DETW2_BTN_ICONE_H;
+    int c = (int)(tintaBotao * 255.0f + 0.5f);
+    TxtLinha d = primarioDir[0] ? txt_linha(TXT_DET_BOTAO, primarioDir, focado ? 96 : 170, focado ? 96 : 172, focado ? 100 : 178, 255) : (TxtLinha){0};
+    float dirW = primarioDir[0] || primarioDirW > 0.0f ? fmaxf(d.w, primarioDirW) + NV_OPERA_DET_GAPI : 0.0f;
+    TxtLinha l = txt_linha_corta(TXT_DET_BOTAO, rot, c, c, c, 255,
+                                 fmaxf(40.0f, wRep - NV_OPERA_DET_PADX * 2 - iw - NV_OPERA_DET_GAPI - dirW + 4.0f));   // +4: rounding must not cut it
+    float grupo = iw + NV_OPERA_DET_GAPI + l.w + dirW;
+    float x = x0 + (wRep - grupo) * 0.5f;
+    GfxRect tri = { x, r.y + (r.h - ih) * 0.5f, iw, ih };
+    gfx_rect(tri, 0, GFX_PLAY, 0, 0, 0, 0.0f, tintaBotao, tintaBotao, tintaBotao, a);
+    txt_desenhar_alpha(l, x + iw + NV_OPERA_DET_GAPI, r.y + (r.h - l.h) * 0.5f, a);
+    if (primarioDir[0]) txt_desenhar_alpha(d, x + iw + NV_OPERA_DET_GAPI + l.w + NV_OPERA_DET_GAPI, r.y + (r.h - d.h) * 0.5f, a);
+    if (primarioPct >= 0) {
+      float th = 4.0f, in = NV_OPERA_DET_PADX * (r.w / wRep);
+      GfxRect t = { r.x + in, r.y + r.h - 9.0f - th, r.w - in * 2, th };
+      gfx_cor(t, 0.5f, tintaBotao, tintaBotao, tintaBotao, 0.15f * a);
+      t.w *= (float)primarioPct / 100.0f;
+      if (t.w < th) t.w = th;
+      gfx_cor(t, 0.5f, tintaBotao, tintaBotao, tintaBotao, 0.85f * a);
+    }
+    gfx_vidro_conteudo_fim(cont);
+    return;
+  }
   { float s = r.h / NV_DETW2_BTN_H;
     float iw = NV_DETW2_BTN_ICONE_W * s, ih = NV_DETW2_BTN_ICONE_H * s;
     int c = (int)(tintaBotao * 255.0f + 0.5f);
@@ -4398,6 +4593,7 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
     }
     txt_desenhar_alpha(l, x + iw + NV_DETW2_BTN_GAPI * s + tw,
                        r.y + (r.h - l.h) * 0.5f, a); }
+  gfx_vidro_conteudo_fim(cont);
 }
 
 // Secondary button: 345x96, radius 64, background #222 and white text; focused, background #f5f5f5 and text #111, with the same 4px ring. It has no icon: on the web it is only the
@@ -4405,7 +4601,30 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
 static void desenhaSecundario(GfxRect r, const char *rot, int focado, float a) {
   if (sobMenu && ajustes_home_nuviofy()) focado = 0;   // Casa (2026-12-13): see desenhaBotao
   // THE SECONDARY SKIN FROM THE TABLE (botoes.h): outline of 1.5 px at 22% at rest, highlight + ink + glow on focus. The width and height remain the measures of this screen.
-  if (focado) foco_anel(r, NV_RAIO_PILL, 1.0f, a);   // only with "Foco no cartaz" on
+  if (ajustes_home_opera() && !detalheRetrato()) {
+    // Casa (2026-12-18): Opera: the same 8 px corners and height as Resume. At rest a dark glass bar with a thin light
+    // outline (bare text had no shape and did not read as a button: owner, Mi Box); focused, Resume's white with dark ink.
+    const int c = focado ? 17 : 235;
+    TxtLinha l = txt_linha(TXT_DET_BOTAO, rot, c, c, c, 255);
+    if (ajustes_vidro()) {
+      // Casa (2026-12-19): glass pill, as Resume above (approved Liquid Glass preview).
+      const int cv = gfx_vidro_tinta(focado ? 1.0f : 0.0f);
+      l = txt_linha(TXT_DET_BOTAO, rot, cv, cv, cv, 255);
+      gfx_vidro_sombra(r, NV_RAIO_PILL, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
+      gfx_vidro_painel(r, NV_RAIO_PILL, 0.55f, a);
+      gfx_vidro_botao_foco(r, NV_RAIO_PILL, focado ? 1.0f : 0.0f, a);
+    } else
+    if (focado) gfx_cor(r, 8.0f / r.h, 1.0f, 1.0f, 1.0f, a);
+    else {
+      gfx_cor(r, 8.0f / r.h, 0.10f, 0.11f, 0.13f, 0.72f * a);
+      gfx_anel(r, 8.0f / r.h, 1.5f, 1.0f, 1.0f, 1.0f, 0.30f * a);
+    }
+    { int cont = gfx_vidro_conteudo_ini(r);   // Casa (2026-12-19): the glyph/label scales with the focused glass (Liquid Glass UI host scale, gfx_vidro_conteudo_ini).
+      txt_desenhar_alpha(l, r.x + (r.w - l.w) * .5f, r.y + (r.h - l.h) * .5f, a);
+      gfx_vidro_conteudo_fim(cont); }
+    return;
+  }
+  if (focado && !ajustes_vidro()) foco_anel(r, NV_RAIO_PILL, 1.0f, a);   // Casa (2026-12-19): no extra ring on glass
   if (detalheRetrato()) {
     botao_pilula(r, "", NULL, focado ? 1.0f : 0.0f, 0, 0, a);
     int c = focado ? (int)(ajustes_acento_tinta(NULL, NULL, NULL) * 255.0f) : 235;
@@ -4419,13 +4638,31 @@ static void desenhaSecundario(GfxRect r, const char *rot, int focado, float a) {
 // against the 321 read from the capture. A larger label grows the pill instead of overflowing beneath the text.
 static float larguraPrimario(const char *rot) {
   TxtLinha l = txt_linha(TXT_DET_BOTAO, rot, 0, 0, 0, 255);
-  float w = NV_DETW2_BTN_PADX * 2 + NV_DETW2_BTN_ICONE_W + NV_DETW2_BTN_GAPI + l.w;
+  float lw = l.w;
+  if (primarioPct >= 0)
+    for (int k = 0; k < 2; k++)
+      if (primarioRef[k][0]) lw = fmaxf(lw, (float)txt_largura(TXT_DET_BOTAO, primarioRef[k]));
+  float w = NV_DETW2_BTN_PADX * 2 + NV_DETW2_BTN_ICONE_W + NV_DETW2_BTN_GAPI + lw;
   if (primarioPct >= 0) w += NV_DETW2_TRILHO_W + NV_DETW2_BTN_GAPI;
+  primarioDirW = 0.0f;
+  if (ajustes_home_opera() && !detalheRetrato()) {
+    // Casa (2026-12-18): Opera, as wide as its content (it was at least 620 px, a huge white slab with the text lost in
+    // it: owner, Mi Box). The time left comes with the episode's runtime, often a moment after the page opens: with
+    // progress the room for the longest form is kept from the start, so the bar never widens under the eye.
+    TxtLinha d = primarioDir[0] ? txt_linha(TXT_DET_BOTAO, primarioDir, 0, 0, 0, 255) : (TxtLinha){0};
+    float dw = primarioDir[0] ? d.w : 0.0f;
+    // (No room reserved for "2h 59min" any more: the owner found the bar too long. It may widen once when the runtime arrives.)
+    primarioDirW = dw;
+    w = NV_OPERA_DET_PADX * 2 + NV_DETW2_BTN_ICONE_W + NV_OPERA_DET_GAPI + l.w +
+        (dw > 0.0f ? NV_OPERA_DET_GAPI + dw : 0.0f);
+    w = fminf(w, 900.0f);
+  }
   return detalheRetrato() ? fminf(w, (larguraTextoHero() - NV_DETW2_BTN_GAP) * .5f) : w;
 }
 static float larguraSecundario(const char *rot) {
   TxtLinha l = txt_linha(TXT_DET_BOTAO, rot, 255, 255, 255, 255);
   float w = NV_DETW_BTN2_PADX * 2 + l.w;
+  if (ajustes_home_opera() && !detalheRetrato()) w = NV_OPERA_DET_PADX * 2 + l.w;   // Casa (2026-12-18): Resume's padding
   return detalheRetrato() ? fminf(w, (larguraTextoHero() - NV_DETW2_BTN_GAP) * .5f) : w;
 }
 
@@ -4463,6 +4700,21 @@ static void desenhaLembrete(GfxRect r, int ligado, int focado, float a) {
     float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
     r.w *= NV_DETW2_FOCO_SY; r.h *= NV_DETW2_FOCO_SY;
     r.x = cx - r.w * 0.5f; r.y = cy - r.h * 0.5f;
+  }
+  // Casa (2026-12-18): Liquid Glass, like the neighbouring round buttons (botao_disco): the glass disc, the lens at
+  // focus, the quiet selected step when armed. The surface stays dark, so the armed glyph takes the full green and
+  // the idle one the light ink.
+  if (ajustes_vidro()) {
+    gfx_vidro_sombra(r, NV_RAIO_PILL, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
+    gfx_vidro_painel(r, NV_RAIO_PILL, 0.55f, a);
+    if (focado) gfx_vidro_botao_foco(r, NV_RAIO_PILL, 1.0f, a);
+    else if (ligado) gfx_vidro_botao_sel(r, NV_RAIO_PILL, 1.0f, a);
+    // Casa (2026-12-19): the focus is the solid pill again (gfx_vidro_botao_foco): its glyph takes the contrast
+    // ink, and an armed reminder the darkened green that reads on a light surface.
+    claro = focado && gfx_vidro_tinta(1.0f) < 128;
+    if (ligado) agendaui_cor_lembrete(ligado, claro, &cr, &cg, &cb);
+    else cr = cg = cb = focado ? (float)gfx_vidro_tinta(1.0f) / 255.0f : 1.0f;
+    goto glifo;
   }
   if (focado) {
     // Highlight colour, like the neighbours. `claro` now says whether the SURFACE is light: that is what agendaui_cor_lembrete uses to choose the darkened green or the full one. With no
@@ -4516,9 +4768,28 @@ void partirMeta(const char *meta, char *ano, size_t na, char *resto, size_t nr) 
 // of the badge that is not 1:1.
 //
 // The rating comes out with a DECIMAL COMMA ("7,8"), as in the reference: C's "%.1f" writes a dot, and the whole line is in Portuguese.
-static float desenhaSeloImdb(float x, float yCentro, int nota, float a) {
+// Casa (2026-12-18): `polegar` 1 draws the green thumb in every layout (the owner, Mi Box photo of Grifters: the title page
+// still showed the IMDb badge where the home hero already has the thumb).
+static float desenhaSeloImdbP(float x, float yCentro, int nota, float a, int polegar) {
   if (nota <= 0) return 0.0f;
+  if (polegar || ajustes_home_opera()) {
+    // Casa (2026-12-18): Opera, as Debrid Stream's details: a green thumb and the rating as a percentage ("62%").
+    char pct[8];
+    const float ic = 34.0f;
+    snprintf(pct, sizeof pct, "%d%%", nota);
+    TxtLinha l = txt_linha(TXT_DET_BOTAO, pct, 46, 208, 122, 255);
+    gfx_icone((GfxRect){ x, yCentro - ic * 0.5f, ic, ic }, "pl_thumbs-up", 46 / 255.0f, 208 / 255.0f, 122 / 255.0f, a);
+    txt_desenhar_alpha(l, x + ic + 14.0f, yCentro - l.h * 0.5f, a);
+    return ic + 14.0f + l.w;
+  }
   return badge_imdb(x, yCentro - BADGE_H * 0.5f, nota, 0, a);
+}
+// Width of the green thumb and percentage, measured without drawing (same text as desenhaSeloImdbP).
+static float larguraPolegarNota(int nota) {
+  char pct[8];
+  if (nota <= 0) return 0.0f;
+  snprintf(pct, sizeof pct, "%d%%", nota);
+  return 34.0f + 14.0f + (float)txt_largura(TXT_DET_BOTAO, pct);
 }
 
 // Separator dot: a disc of 6, not the web's 1x14 bar. There are two uses with the SAME shape and different colours, and the colour difference is what groups the line: between
@@ -4528,7 +4799,36 @@ static void desenhaPonto(float x, float yCentro, float lum, float a) {
                  NV_DETW2_PONTO_D, NV_DETW2_PONTO_D };
   gfx_cor(pt, 0.5f, lum, lum, lum, a);
 }
+// Casa (2026-12-18): the genre segments of the meta line, "•" between them, dropped whole past `limite`.
+static void desenhaGenerosMeta(const char *g, float *px, int *palgo, float yc, float a, float *pPrimo, float limite) {
+  const char *p = strstr(g, "\xc2\xb7");
+  float x = *px;
+  int algo = *palgo;
+  while (p) {
+    char termo[80]; size_t n;
+    p += 2; while (*p == ' ') p++;
+    const char *fim = strstr(p, "\xc2\xb7");
+    n = fim ? (size_t)(fim - p) : strlen(p);
+    while (n && p[n-1] == ' ') n--;
+    if (n && n < sizeof termo) {
+      memcpy(termo, p, n); termo[n] = 0;
+      TxtLinha lt = txt_linha(TXT_DET_META_GEN, termo, 179, 179, 179, 255);
+      // Casa (2026-12-18): a long genre list ran past the text column; the genres that do not fit are dropped, whole.
+      if (x + (algo ? NV_DETW2_BULLET_SEP * 2 + NV_DETW2_PONTO_D : 0.0f) + lt.w > limite) break;
+      if (algo) {
+        desenhaPonto(x + NV_DETW2_BULLET_SEP, yc, 0.702f, a * *pPrimo);   // 179
+        *pPrimo = 1.0f;
+        x += NV_DETW2_BULLET_SEP * 2 + NV_DETW2_PONTO_D;
+      }
+      txt_desenhar_alpha(lt, x, yc - lt.h * 0.5f, a);
+      x += lt.w; algo = 1;
+    }
+    p = fim;
+  }
+  *px = x; *palgo = algo;
+}
 
+// Casa (2026-12-18): in Opera it stays on the 180 px column of the rest of the page.
 // THE LOGO ALONE, in the lower left corner, as the other app does while the trailer plays: half the size of the hero's logo, base at 96 px from the bottom.
 static void logoCinema(float a) {
   const char *arqLogo = logoDe(idx);
@@ -4541,13 +4841,13 @@ static void logoCinema(float a) {
     trailercinema_logo(asp, &w, &h);
     gfx_tex_aspect_atual = 0.0f;
     { GfxModo m = tex_marca_escura(arqLogo) ? GFX_MARCA : GFX_TEXTO;
-      gfx_rect((GfxRect){ ANC(NV_DETW2_X), baseY - h, w, h }, texLogo, m, 0, 0, 0, 0.0f, 1, 1, 1, a); }
+      gfx_rect((GfxRect){ ANC(ajustes_home_opera() && !detalheRetrato() ? 180.0f : NV_DETW2_X), baseY - h, w, h }, texLogo, m, 0, 0, 0, 0.0f, 1, 1, 1, a); }
   } else {
     const CatItem *ci = cat_item(idx);
     const char *nome = ci ? ci->titulo : NULL;
     if (nome && nome[0]) {
       TxtLinha t2 = txt_linha_corta(TXT_TITULO2, nome, 255, 255, 255, 255, larguraLogoHero() * 0.5f);
-      txt_desenhar_alpha(t2, ANC(NV_DETW2_X), baseY - t2.h, a);
+      txt_desenhar_alpha(t2, ANC(ajustes_home_opera() && !detalheRetrato() ? 180.0f : NV_DETW2_X), baseY - t2.h, a);
     }
   }
 }
@@ -4584,17 +4884,22 @@ static void heroReiniciar(void) {
 // Casa (2026-12-15): item 53, the hero synopsis shows FOUR lines before the "..." (owner: two-three lines said too little); the
 // whole text stays in "..." > Sinopse. The skeleton reserves the same four, so the block does not grow when the text arrives.
 #define DET_SIN_LINHAS       4
-#define DET_CLASSE_GAP      14.0f   // Casa (2026-12-15): item 52, meta line -> age badge line
+// Casa (2026-12-18): spacing on a 4 px scale, two groups that must read apart (owner, Mi Box photo of Gomorra: the circles
+// were stuck to the meta line, Drugs/Alcohol almost touched the thumb). Tight inside a group (circle -> word 8), generous
+// between groups (meta line -> circles 32, which also clears the thumb icon that overhangs its line by a few px).
+#define DET_CLASSE_GAP      32.0f   // Casa (2026-12-15): item 52, meta line -> age badge line
 // Casa (2026-12-15): item 52, the badge line became graphic: a 64 px age circle, a thin divider, then one 64 px circle per
 // content descriptor in a fixed 102 px column with its word under it (two lines at most). The line keeps ONE height whatever
 // arrives, the circle plus two label lines, so a late descriptor (or none) never moves the hero.
 // Casa (2026-12-15): review, 64 -> 52 and tighter labels: the 108 px line squeezed the logo on series with agenda + friends rows.
 #define DET_SELO_D          52.0f   // age and descriptor circle diameter
 #define DET_SELO_COL       102.0f   // descriptor column, label width included
-#define DET_SELO_ROT_GAP     5.0f   // circle -> label
+#define DET_SELO_ROT_GAP     8.0f   // circle -> label (Casa 2026-12-18: 5 -> 8, see DET_CLASSE_GAP)
+#define DET_QUAL_SEP        24.0f   // Casa (2026-12-18): content icons -> divider -> quality marks, see the marks below
 #define DET_SELO_ROT_LH     18.0f   // label line height (TXT_ILHA_APOIO, 16 px)
 #define DET_SELO_SEP        18.0f   // space on each side of the divider
 #define DET_CLASSE_H (DET_SELO_D + DET_SELO_ROT_GAP + 2.0f * DET_SELO_ROT_LH)
+#define DET_CLASSE_DESCE    28.0f   // Casa (2026-12-18): hero block lower when the badge line is there (see yClasse)
 #define DET_SIN_ESQ_LINHAS   DET_SIN_LINHAS      // lines that the synopsis skeleton reserves
 #define DET_TROCA_MS      200.0f
 // Rounded bars in place of text that has not arrived yet. Subdued tone (the same family as the section skeleton), and the same gfx_esqueleto as the rest of the app, with the light sweeping across.
@@ -4634,12 +4939,156 @@ static void seloCirculo(float x, float y, unsigned rgb, float a) {
   gfx_anel(r, 0.5f, 1.5f, 0.0f, 0.0f, 0.0f, 0.30f * a);
 }
 
+// Casa (2026-12-18): GitHub #9, the best quality the sources found for this title, as coloured marks at the right end of
+// the badge line (4K, Dolby Vision, HDR10+, Atmos, DTS:X). The page already asks the addons for sources when it opens
+// (app.c), so this only reads that list: no request of its own. Only sources the automatic mode could pick count
+// (stream_automatico_disponivel: no CAM, sample, "another title?", warning or blocked source), so a fake "4K" of
+// another film does not promise what the title does not have. On a series the list is the focused episode's.
+// Recomputed when the list changes, at most twice a second: with 170+ sources the walk is not free.
+static uint64_t qualidadeDasFontes(const CatItem *ci) {
+  static char doAlvo[64];
+  static unsigned ger;
+  static int nVisto = -1;
+  static Uint32 em;
+  static uint64_t mask;
+  char alvo[64];
+  int t = 0, e = 0, n, i;
+  if (!ci || !ci->imdb[0]) return 0;
+  if (!strcmp(ci->tipo, "series") && detail_ep_foco(&t, &e) && t >= 0 && e > 0)
+    cat_id_stream(idx, t, e, alvo, sizeof alvo);
+  else snprintf(alvo, sizeof alvo, "%s", ci->imdb);
+  if (!stream_lista_do_alvo(alvo)) { nVisto = -1; return 0; }
+  unsigned g = stream_lista_geracao();
+  n = stream_n();
+  Uint32 agora = SDL_GetTicks();
+  // Casa (2026-12-18): review, a source can fail or be excluded without the list changing: look again every 3 s anyway.
+  if (g == ger && n == nVisto && !strcmp(alvo, doAlvo) && agora - em < 3000u) return mask;
+  if (nVisto >= 0 && !strcmp(alvo, doAlvo) && agora - em < 500u) return mask;
+  const uint64_t r4k = badges_bit("r-4k"), r1080 = badges_bit("r-1080"), r720 = badges_bit("r-720"),
+    dv = badges_bit("v-dv"), h10p = badges_bit("v-hdr10plus"), h10 = badges_bit("v-hdr10"),
+    hdr = badges_bit("v-hdr"), hlg = badges_bit("v-hlg"), atm = badges_bit("a-atmos"),
+    atmDv = badges_bit("a-atmos-dv"), thdDv = badges_bit("a-truehd-dv"), ddDv = badges_bit("a-dd-dv"),
+    dtsx = badges_bit("a-dtsx");
+  uint64_t tudo = 0;
+  int alt = 0, temDv = 0, temAtmos = 0;
+  for (i = 0; i < n; i++) {
+    const Stream *s = stream_item(i);
+    if (!s || !stream_fonte_disponivel(s) || !stream_automatico_disponivel(i)) continue;
+    int a = s->altura;
+    if (s->badges & r4k) a = a > 2160 ? a : 2160;
+    else if (s->badges & r1080) a = a > 1080 ? a : 1080;
+    else if (s->badges & r720) a = a > 720 ? a : 720;
+    if (a > alt) alt = a;
+    if (s->dolbyVision || (s->badges & (dv | atmDv | thdDv | ddDv))) temDv = 1;
+    if (s->dolbyAtmos || (s->badges & (atm | atmDv))) temAtmos = 1;
+    tudo |= s->badges;
+  }
+  mask = 0;
+  if (alt >= 2160) mask |= r4k; else if (alt >= 1080) mask |= r1080; else if (alt >= 720) mask |= r720;
+  if (temDv) mask |= dv;
+  mask |= (tudo & h10p) ? h10p : (tudo & h10) ? h10 : (tudo & hdr) ? hdr : (tudo & hlg) ? hlg : 0;
+  if (temAtmos) mask |= atm;
+  if (tudo & dtsx) mask |= dtsx;
+  snprintf(doAlvo, sizeof doAlvo, "%s", alvo);
+  ger = g; nVisto = n; em = agora;
+  return mask;
+}
+
+// Casa (2026-12-18): GitHub #9, the compact source summary ("12 fontes · 4K ×3 · 1080p ×7 · em cache ×5") shown at the right
+// end of the buttons row. It only READS the list the early search already holds (no request of its own); empty text when
+// there is no list for the focused target or it has no usable source. Same list and cache rules as qualidadeDasFontes
+// (recomputed when the list changes, at most twice a second). Counts every source the sheet would show (not blocked ones),
+// the cache count uses the addon/debrid positive answer (emCache) only.
+static const char *resumoDasFontes(const CatItem *ci) {
+  static char doAlvo[64], txt[160];
+  static unsigned ger;
+  static int nVisto = -1;
+  static Uint32 em;
+  char alvo[64];
+  int t = 0, e = 0, n, i;
+  if (!ci || !ci->imdb[0]) return "";
+  if (!strcmp(ci->tipo, "series") && detail_ep_foco(&t, &e) && t >= 0 && e > 0)
+    cat_id_stream(idx, t, e, alvo, sizeof alvo);
+  else snprintf(alvo, sizeof alvo, "%s", ci->imdb);
+  if (!stream_lista_do_alvo(alvo)) { nVisto = -1; txt[0] = 0; return txt; }
+  unsigned g = stream_lista_geracao();
+  n = stream_n();
+  Uint32 agora = SDL_GetTicks();
+  if (g == ger && n == nVisto && !strcmp(alvo, doAlvo)) return txt;
+  if (nVisto >= 0 && !strcmp(alvo, doAlvo) && agora - em < 500u) return txt;
+  const uint64_t r4k = badges_bit("r-4k"), r1080 = badges_bit("r-1080"), r720 = badges_bit("r-720");
+  int tot = 0, n4k = 0, n1080 = 0, n720 = 0, nCache = 0;
+  for (i = 0; i < n; i++) {
+    const Stream *s = stream_item(i);
+    if (!s || !stream_fonte_disponivel(s)) continue;
+    tot++;
+    int a = s->altura;
+    if (s->badges & r4k) a = a > 2160 ? a : 2160;
+    else if (s->badges & r1080) a = a > 1080 ? a : 1080;
+    else if (s->badges & r720) a = a > 720 ? a : 720;
+    if (a >= 2160) n4k++; else if (a >= 1080) n1080++; else if (a >= 720) n720++;
+    if (s->emCache && !s->cacheNegado && !s->foraCache) nCache++;
+  }
+  txt[0] = 0;
+  // Casa (2026-12-18): plain words ("26 fonti trovate · 2 pronte subito"): "4K ×4 · 1080p ×11 · in cache ×2" was not
+  // understood on the TV (owner). The best quality is already said by the marks on the badge line.
+  (void)n4k; (void)n1080; (void)n720;
+  if (tot > 0) {
+    size_t o;
+    if (tot == 1) snprintf(txt, sizeof txt, "%s", i18n("1 fonte encontrada"));
+    else snprintf(txt, sizeof txt, i18n("%d fontes encontradas"), tot);
+    o = strlen(txt);
+    if (nCache && o < sizeof txt - 48) {
+      char c[48];
+      if (nCache == 1) snprintf(c, sizeof c, "%s", i18n("1 pronta na hora"));
+      else snprintf(c, sizeof c, i18n("%d prontas na hora"), nCache);
+      snprintf(txt + o, sizeof txt - o, " · %s", c);
+    }
+  }
+  snprintf(doAlvo, sizeof doAlvo, "%s", alvo);
+  ger = g; nVisto = n; em = agora;
+  return txt;
+}
+
+// Casa (2026-12-18): owner, "le farei a bolla": the summary drawn as pills, one per part ("26 fonti trovate", then
+// "2 pronte subito" in green), left aligned from `x` so a changing count never moves where the row starts. A pill that
+// does not fit before `xFim` is left out whole (never cut). Returns the width drawn.
+// Casa (2026-12-18): `hFixa` > 0 gives every pill that height (the badge line, as tall as the age and content circles).
+static float pilulasFontes(const char *rs, float x, float yCentro, float xFim, float hFixa, float a) {
+  const float pad = 18.0f, gap = 12.0f;
+  char parte[2][96];
+  int n = 0;
+  const char *p = rs, *sep;
+  while (p && *p && n < 2) {
+    sep = strstr(p, " \xc2\xb7 ");
+    size_t len = sep ? (size_t)(sep - p) : strlen(p);
+    if (len >= sizeof parte[0]) len = sizeof parte[0] - 1;
+    memcpy(parte[n], p, len); parte[n][len] = 0; n++;
+    p = sep ? sep + 4 : NULL;
+  }
+  float cx = x;
+  for (int i = 0; i < n; i++) {
+    TxtLinha l = txt_linha(TXT_CAPTION, parte[i], 255, 255, 255, 255);
+    float w = (float)l.w + 2.0f * pad, h = hFixa > 0 ? hFixa : (float)l.h + 14.0f;   // review: grows with the caption size
+    if (cx + w > xFim) break;
+    GfxRect r = { cx, yCentro - h * 0.5f, w, h };
+    // Casa (2026-12-18): Mi Box, the pills had no fill: gfx_cor takes the corner as a FRACTION of the height (0.5 = pill),
+    // the radius in pixels was outside the shader's range and drew nothing.
+    if (i == 0) gfx_cor(r, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, 0.18f * a);
+    else gfx_cor(r, NV_RAIO_PILL, 0.16f, 0.58f, 0.33f, 0.90f * a);
+    txt_desenhar_alpha(l, cx + pad, yCentro - (float)l.h * 0.5f, a);
+    cx += w + gap;
+  }
+  return cx > x ? cx - gap - x : 0.0f;
+}
+
 // Casa (2026-12-15): item 52, the graphic badge line, top at `y`, from `x` to `xFim` at most.
 // The age circle has two styles (Settings > Title page > "Age badge style"): the old Italian TV badges (own drawings: green
 // with one figure = for everyone, yellow with adult and child = with parents, red with one figure = adults) or the official
 // Italian age (T white, 6+ green, 14+ orange, 18+ red), from the Italian rating when TMDB has one, else converted.
 // Descriptors (`mascara`, bits of SeloDesc) follow a thin divider in the Italian scheme's colours, white pictogram, word below.
-static void seloDesenhar(const char *cert, unsigned mascara, float x, float y, float xFim, float a) {
+// Casa (2026-12-18): returns the right edge of what it drew (`x` when nothing), so the quality marks can follow it.
+static float seloDesenhar(const char *cert, unsigned mascara, float x, float y, float xFim, float a) {
   static const struct { unsigned cor; const char *icone, *rotulo; } DESC[SELO_D_N] = {
     [SELO_D_VIOLENCIA]     = { 0x4A5566, "bl_violencia",     "Viol\xc3\xaa" "ncia" },
     [SELO_D_SEXO]          = { 0xF2766B, "bl_sexo",          "Sexo e nudez" },
@@ -4651,7 +5100,7 @@ static void seloDesenhar(const char *cert, unsigned mascara, float x, float y, f
   };
   const float ic = DET_SELO_D * 0.62f, folga = (DET_SELO_COL - DET_SELO_D) * 0.5f;
   int temSelo = 0, c;
-  if (a <= 0.005f) return;
+  if (a <= 0.005f) return x;
   if (cert && cert[0]) {
     if (ajustes_selo_oficial()) {
       SeloOficialIt o = seloidade_oficial_it(extras_ficha_classificacao_it(), cert);
@@ -4674,7 +5123,7 @@ static void seloDesenhar(const char *cert, unsigned mascara, float x, float y, f
       }
     }
   }
-  if (!mascara) return;
+  if (!mascara) return temSelo ? x + DET_SELO_D : x;
   float xc;   // left edge of the next descriptor column
   if (temSelo) {
     float xs = x + DET_SELO_D + DET_SELO_SEP;
@@ -4695,6 +5144,7 @@ static void seloDesenhar(const char *cert, unsigned mascara, float x, float y, f
     seloRotulo(i18n(DESC[c].rotulo), xc + DET_SELO_COL * 0.5f, y + DET_SELO_D + DET_SELO_ROT_GAP, DET_SELO_COL - 4.0f, a);
     xc += DET_SELO_COL;
   }
+  return xc > x ? xc - folga : (temSelo ? x + DET_SELO_D : x);
 }
 static void esqueletoSinopse(float x, float y, float a) {
   static const float frac[DET_SIN_ESQ_LINHAS] = { 1.0f, 0.97f, 0.94f, 0.58f };   // Casa (2026-12-15): four lines, see DET_SIN_LINHAS
@@ -4707,7 +5157,10 @@ static void esqueletoSinopse(float x, float y, float a) {
 // the measures of the rest of the page.
 #pragma push_macro("NV_DETW2_X")
 #undef NV_DETW2_X
-#define NV_DETW2_X (ANC(96.0f) + heroDx)
+// Casa (2026-12-18): Opera starts the column at 180, as Debrid Stream's details.
+// Casa (2026-12-18): its buttons are no longer 80 tall: Resume, "Play from the beginning" and the circles now share the
+// 72 px of the rest of the app, so the row reads as one line (owner, Mi Box: "messo tutto un pochino a caso").
+#define NV_DETW2_X (ANC(ajustes_home_opera() && !detalheRetrato() ? 180.0f : 96.0f) + heroDx)
 // Unknown language is not evidence of a mismatch. Keep a loaded logo clean;
 // only a confirmed foreign image needs a caption. Missing images keep text.
 static int mostrarNomeLogo(const CatItem *ci, const char *url, int loaded,
@@ -4815,18 +5268,59 @@ static void heroWeb(float a, float desloc) {
   // and the warnings arrive from two different requests after the page opens, and a line born with them would push the whole
   // hero up mid-reading. The meta line was too full to take them (genres, year, runtime, ratings, "your note", progress).
   // Casa (2026-12-15): not in the carousel, whose hero does not go up (heroSobe 0): there the extra line would squeeze the logo.
-  int temClasse = !carro && !detalheRetrato() && ci &&   // Casa (2026-12-15): review, nor in portrait (heroSobe 0 there too)
+  // Casa (2026-12-17): with both the age badge and the content icons turned off, the line is not reserved at all.
+  // Casa (2026-12-18): GitHub #15, in the carousel too, but only as the card becomes the page: its room opens with the
+  // same spring as the hero's rise (carSobeK, 0 on the card, so the card's logo is never squeezed) and the badges fade in.
+  const float kClasse = carSobeK();
+  int temClasse = (!carro || kClasse > 0.0f) && !detalheRetrato() && ci &&   // Casa (2026-12-15): review, nor in portrait (heroSobe 0 there too)
+                   (ajustes_selo_idade() || ajustes_selo_icones()) &&
                    (!strcmp(ci->tipo, "movie") || !strcmp(ci->tipo, "series"));
   // Casa (2026-12-15): item 52, the line is DET_CLASSE_H tall now (graphic badges) and still ends on the old base.
   float yClasse = yMeta1 + NV_DETW2_M1_H - DET_CLASSE_H;
-  if (temClasse) yMeta1 = yClasse - DET_CLASSE_GAP - NV_DETW2_M1_H;
+  // Casa (2026-12-18): the line's two label rows end on the old base, but the season summary starts ~60 px lower and the
+  // gap read as empty space (owner, Mi Box photo, twice). The whole hero block goes down by DET_CLASSE_DESCE with the line.
+  // Series only: on a film the first row starts right at the old base (NV_DETF_HERO_FIM), there is no gap to close.
+  if (temClasse && !strcmp(ci->tipo, "series")) yClasse += DET_CLASSE_DESCE * kClasse;
+  if (temClasse) {
+    const float yMetaClasse = yClasse - DET_CLASSE_GAP - NV_DETW2_M1_H;
+    yMeta1 = kClasse >= 1.0f ? yMetaClasse : yMeta1 - (yMeta1 - yMetaClasse) * kClasse;
+  }
   float ySin   = yMeta1 - NV_DETW2_GAP_SIN - hSin;
+  // Casa (2026-12-18): Opera moves the meta line (thumb and percentage, genres, year, your rating) ABOVE the buttons, under
+  // the logo, as Debrid Stream's details do; the synopsis then sits right on the badge line (owner, Mi Box: down there,
+  // between synopsis and badges, it read as misplaced). yMeta1 is set once the buttons' place is known.
+  const int metaAcima = ajustes_home_opera() && !detalheRetrato();
+  if (metaAcima) ySin = (temClasse ? yClasse : yMeta1 + NV_DETW2_M1_H) - NV_DETW2_GAP_SIN - hSin;
   AmigosTitulo amg;
   int temAmg = amigosDoTitulo(&amg);
   if (!temAmg) focoAmigos = 0;
   float hAmg = temAmg ? NV_DETW_AMIGOS_H + NV_DETW_AMIGOS_GAP : 0.0f;
   float hAcoesExtra = detalheRetrato() ? NV_DETW2_CIRC + NV_DETW2_BTN_GAP : 0;
-  float yAcoes = ySin - NV_DETW2_GAP_ACOES - NV_DETW2_BTN_H - hAcoesExtra - hCaption - hAmg;
+  // Casa (2026-12-18): the name under the logo (born when the logo texture lands), the friends line and the
+  // schedule line below often arrive after the text gate opened; they used to push the buttons and the logo in
+  // one frame. Their heights now follow the target the same way hSinVis does (90 ms), and snap while the gate is
+  // closed or when the title changes.
+  static float acimaVis, agVis; static int acimaIdx = -1; static Uint32 acimaTick;
+  float dtA = acimaTick ? (float)(Uint32)(agoraH - acimaTick) : 0.0f;
+  int snapA = !gateAberto || anim_politica_reduzida || acimaIdx != idx;
+  acimaTick = agoraH; acimaIdx = idx;
+  if (dtA > 100.0f) dtA = 100.0f;
+  { float alvoA = hCaption + hAmg;
+    if (snapA) acimaVis = alvoA;
+    else { acimaVis += (alvoA - acimaVis) * (1.0f - expf(-dtA / 90.0f));
+           if (fabsf(alvoA - acimaVis) < 0.5f) acimaVis = alvoA; } }
+  float yAcoes = ySin - NV_DETW2_GAP_ACOES - NV_DETW2_BTN_H - hAcoesExtra - acimaVis;
+  if (metaAcima) yMeta1 = yAcoes - NV_DETW_GAP_RETOM - NV_DETW2_M1_H;
+  // Top of the block the state lines and the logo stack on: the buttons, or the meta line above them in Opera.
+  const float yTopo0 = metaAcima ? yMeta1 : yAcoes;
+  // The line born late fades in as its room opens, so it never sits at full strength over the buttons. Only the
+  // one that grew since the last settled frame fades: a friends line already on screen stays put when the caption arrives.
+  static float capBase, amgBase;
+  const float fAcima = acimaVis >= hCaption + hAmg - 0.5f ? 1.0f
+                     : fmaxf(0.0f, 1.0f - (hCaption + hAmg - acimaVis) / fmaxf(hCaption + hAmg, 1.0f));
+  if (snapA || fAcima >= 1.0f) { capBase = hCaption; amgBase = hAmg; }
+  const float fNomeAb = hCaption > capBase ? fAcima : 1.0f;
+  const float fAmg = hAmg > amgBase ? fAcima : 1.0f;
   // BLOCK OF STATE LINES, stacked from the bottom up right above the buttons. There are two, and the order has a reason: the resume explains the BUTTON and sits glued
   // to it; the schedule ("Próximo episódio T2E5 · em 3 dias") explains the TITLE and sits above it.
   //
@@ -4835,18 +5329,28 @@ static void heroWeb(float a, float desloc) {
   char agLinha[200] = "";
   { const CatItem *ciAg = cat_item(idx);
     if (ehSerie() && ciAg && ciAg->imdb[0])
-      agenda_frase(ciAg->imdb, agLinha, sizeof agLinha);
+      { agenda_frase(ciAg->imdb, agLinha, sizeof agLinha);
+        // Casa (2026-12-18): the "no date yet" phrases say nothing the person can use, and took a whole line above the
+        // buttons (owner, Mi Box: "se senza data non lo scriverei"). Ended or cancelled series and real dates stay.
+        if (!strcmp(agLinha, i18n("Sem data anunciada para o próximo episódio")) ||
+            !strcmp(agLinha, i18n("Em produção · sem data anunciada"))) agLinha[0] = 0; }
     else if (ciAg && !strcmp(ciAg->tipo, "movie") && temLembrar())
       snprintf(agLinha, sizeof agLinha, "%s", rotuloLembrar()); }
-  float yEstado = yAcoes - NV_DETW_GAP_RETOM;
+  float yEstado = yTopo0 - NV_DETW_GAP_RETOM;
   float yRetom = yEstado, yAgenda = yEstado;
   if (temRetom > 0.0f) { yEstado -= NV_DETW_RETOM_H; yRetom = yEstado; }
-  if (agLinha[0]) { yEstado -= carro ? 46.0f : NV_DETW_RETOM_H; yAgenda = yEstado; }
+  { float alvoG = agLinha[0] ? (carro ? 46.0f : NV_DETW_RETOM_H) : 0.0f;
+    if (snapA) agVis = alvoG;
+    else { agVis += (alvoG - agVis) * (1.0f - expf(-dtA / 90.0f));
+           if (fabsf(alvoG - agVis) < 0.5f) agVis = alvoG; } }
+  if (agLinha[0] || agVis > 0.0f) { yEstado -= agVis; yAgenda = yEstado; }
+  const float fAgenda = agLinha[0] ? fminf(1.0f, agVis / (carro ? 46.0f : NV_DETW_RETOM_H)) : 0.0f;
 
   // It rises a few pixels as it enters: this continues the motion of the art instead of appearing ready in place. `desloc` is the document's scroll.
   float sobe = (1.0f - a) * 26.0f + desloc;
   yMeta1 += sobe; ySin += sobe; yClasse += sobe;   // Casa (2026-12-15): item 52
   yRetom += sobe; yAgenda += sobe; yAcoes += sobe; yEstado += sobe;
+  const float yTopo = yTopo0 + sobe;
 
   // --- logo -----------------------------------------------------------------
   // The logo is drawn 261 wide, but the source art usually comes in much bigger; a cap of 960 would be enough, but when the same art also serves the hero the item is
@@ -4856,20 +5360,26 @@ static void heroWeb(float a, float desloc) {
   // vanished for an instant when the title opened; asking for the real width, it appears at once and is swapped for the sharp one right after.
   titulo_tempo_logo(&detalheTempo, "detalhe", arqLogo, texLogo, 0);
   if (a > 0.05f) titulo_tempo_info(&detalheTempo, "detalhe", ci, 0);
-  float baseLogo = ((temRetom > 0.0f || agLinha[0]) ? yEstado : yAcoes)
+  // Casa (2026-12-18): with only the schedule line, the logo's base slides with it, state gap included.
+  float kEstado = temRetom > 0.0f ? 1.0f : fminf(1.0f, agVis / (carro ? 46.0f : NV_DETW_RETOM_H));
+  float baseLogo = yTopo - kEstado * (yTopo - (yEstado + agVis) + (temRetom > 0.0f ? 0.0f : (carro ? 46.0f : NV_DETW_RETOM_H)))
                    - NV_DETW_LOGO_GAP;
   float espacoLogo = baseLogo - 110.0f - (!nomeAbaixo ? hNome : 0);
   if (espacoLogo < 0) espacoLogo = 0;
   static char  logoVisto[600];
   static Uint32 logoDesde;
   float aLogo = a;
+  // Casa (2026-12-18): the written name that stood in for a logo still loading fades out while the logo fades in
+  // (260 ms), at the place it had, instead of vanishing one frame before the logo starts from zero.
+  static char nomeFbDe[600]; static float yNomeFb; static int idxNomeFb = -1; static Uint32 tNomeFb;
+  float fLogoEntra = 1.0f;
   if (texLogo) {
     if (!arqLogo || strcmp(logoVisto, arqLogo)) {
       snprintf(logoVisto, sizeof logoVisto, "%s", arqLogo ? arqLogo : "");
       logoDesde = SDL_GetTicks();
     }
     { float f = (float)(SDL_GetTicks() - logoDesde) / 260.0f;
-      if (f < 1.0f) aLogo *= f < 0.0f ? 0.0f : f; }
+      if (f < 1.0f) { fLogoEntra = f < 0.0f ? 0.0f : f; aLogo *= fLogoEntra; } }
   } else logoVisto[0] = 0;
   morphLogo.w = 0.0f;
   if (texLogo) {
@@ -4910,10 +5420,17 @@ static void heroWeb(float a, float desloc) {
         titulo_tempo_logo(&detalheTempo, "detalhe", arqLogo, texLogo, aLogo > 0.05f);
       } }
   } else if (nome && !nomeAbaixo) {
-    txt_bloco(TXT_DET_META2, nome, 255, 255, 255, NV_DETW2_X,
-              baseLogo - fminf(NV_DETW_LOGO_H, espacoLogo) - hNome,
-              larguraLogoHero(), 34, a, 0);
+    // Casa (2026-12-18): big name standing on the logo's base (nomeGrandeDesenhar).
+    yNomeFb = baseLogo;
+    snprintf(nomeFbDe, sizeof nomeFbDe, "%s", arqLogo ? arqLogo : "");
+    idxNomeFb = idx; tNomeFb = SDL_GetTicks();
+    (void)nomeGrandeDesenhar(nome, NV_DETW2_X, yNomeFb, a);
   }
+  // Only when the name stood there a moment before the logo began (not a stale record from an earlier visit).
+  if (texLogo && !nome && fLogoEntra < 1.0f && idxNomeFb == idx && arqLogo && !strcmp(nomeFbDe, arqLogo)
+      && (Uint32)(logoDesde - tNomeFb) < 150u && !anim_politica_reduzida)
+    (void)nomeGrandeDesenhar(tituloDe(idx), NV_DETW2_X, yNomeFb, a * (1.0f - fLogoEntra));
+  else if (texLogo && fLogoEntra >= 1.0f) idxNomeFb = -1;
 
   // --- buttons ---------------------------------------------------------------
   // In FLOW, with 24px between neighbours, not the 63 that came from the web. MEASURED on the device: pill 96..417, circles centred at 488.5 and 608.5 (step 120, diameter 96),
@@ -4938,15 +5455,33 @@ static void heroWeb(float a, float desloc) {
            retomando = !ehSerie(); } }
   // Resuming with progress: the track on the button and, in place of "Retomar", the time left, like the Apple TV app ("1 h 51 min"). A series keeps the TxEy in front. With no known
   // duration, the label stays as it was.
-  primarioPct = -1;
+  primarioPct = -1; primarioDir[0] = 0; primarioRef[0][0] = primarioRef[1][0] = 0;
   if (retomando && ci && ci->progresso > 0 && ci->progresso < 100) {
     int total = durMin;   // series: the episode's duration from the sheet ("54 min")
     primarioPct = ci->progresso;
+    if (!(ajustes_home_opera() && !detalheRetrato())) {
+      char tf[32];
+      int t = 0, e = 0, de = 0;
+      snprintf(primarioRef[0], sizeof primarioRef[0], "%s", rot);
+      desc_duracao_min(179, tf, sizeof tf);
+      if (!ehSerie()) snprintf(primarioRef[1], sizeof primarioRef[1], "%s", tf);
+      else if (episodioAlvo(&t, &e, &de) && t >= 0 && e > 0) {
+        char ep[16];
+        snprintf(ep, sizeof ep, i18n("T%dE%d"), t, e);
+        snprintf(primarioRef[1], sizeof primarioRef[1], "%s · %s", ep, tf);
+      }
+    }
     if (total > 0) {
       int falta = (total * (100 - ci->progresso) + 99) / 100;
       char tf[32];
       desc_duracao_min(falta > 0 ? falta : 1, tf, sizeof tf);
-      if (ehSerie()) {
+      if (ajustes_home_opera() && !detalheRetrato()) {
+        // Casa (2026-12-18): Opera keeps "Riprendi S1E6" (or the film's label) on the left and puts the time left on the right.
+        if (falta < 1) falta = 1;
+        if (falta < 60) snprintf(primarioDir, sizeof primarioDir, i18n("%dmin Restantes"), falta);
+        else if (falta % 60) snprintf(primarioDir, sizeof primarioDir, i18n("%dh %dmin Restantes"), falta / 60, falta % 60);
+        else snprintf(primarioDir, sizeof primarioDir, i18n("%dh Restantes"), falta / 60);
+      } else if (ehSerie()) {
         int t = 0, e = 0, de = 0;
         if (episodioAlvo(&t, &e, &de) && t >= 0 && e > 0) {
           char ep[16];
@@ -4957,6 +5492,7 @@ static void heroWeb(float a, float desloc) {
     }
   }
 
+  float bxFimBotoes = NV_DETW2_X;   // Casa (2026-12-18): where the buttons row ends (source summary, GitHub #9)
   { float cyBtn = yAcoes + NV_DETW2_BTN_H * 0.5f;
     int nb = 0, n = nBotoes();
     // Switching title with the focus on the last circle of a FILM would fall into a series and leave `botao` = 3 in a row of 3 buttons: none would appear focused, and OK would find no
@@ -4967,9 +5503,10 @@ static void heroWeb(float a, float desloc) {
     desenhaBotao(rp, rot, 0, nivel == 0 && botao == nb, a);
     if (nivel == 0 && !focoAmigos && botao == nb) desenhaBarraHold(rp, SDL_GetTicks(), a, 0);
     player_morph_de(morphLogo, rp);   // A3: o morph da abertura parte daqui
-    primarioPct = -1;   // the other buttons have no track
+    primarioPct = -1; primarioDir[0] = 0;   // the other buttons have no track
+    primarioRef[0][0] = primarioRef[1][0] = 0;
     if (a > 0.3f) ponteiro_alvo(rp.x, rp.y, rp.w, rp.h, ponteiroDetalhe, NULL, -1, nb);
-    bx += det_avanco(rp.w, nivel == 0 && botao == nb, NV_DETW2_FOCO_SX, NV_DETW2_BTN_GAP); nb++;
+    bx += det_avanco(rp.w, nivel == 0 && botao == nb, (ajustes_home_opera() && !detalheRetrato()) ? 1.0f : NV_DETW2_FOCO_SX, NV_DETW2_BTN_GAP); nb++;   // Casa (2026-12-18): Opera bar does not grow
     if (temInicio()) {
       // "Assistir do comeco" entre o primario e os circulares (issue #46).
       const char *rotIni = i18n("Assistir do começo");
@@ -5007,12 +5544,51 @@ static void heroWeb(float a, float desloc) {
       if (a > 0.3f) ponteiro_alvo(rc.x, rc.y, rc.w, rc.h, ponteiroDetalhe, NULL, -1, nb);
       bx += NV_DETW2_CIRC + ext + NV_DETW2_BTN_GAP;
     }
+    bxFimBotoes = bx;
+  }
+
+  // Casa (2026-12-18): GitHub #9, the compact source summary. Landscape only, shown only while the early search has a
+  // list with sources for the focused target.
+  // Casa (2026-12-18): not in Opera, where it follows the quality marks on the badge line (see temClasse), left aligned
+  // with the rest of the column: on top right it read as a stray label (owner, Mi Box).
+  // Casa (2026-12-18): owner, off by default (Settings > Title page > Source summary), and drawn as pills when on.
+  // Casa (2026-12-18, later): Mi Box, The Diplomat: in that slot the pills sat on the bottom of a low logo. Every layout now
+  // draws them in the badge line after the quality marks (see below), so this slot is off.
+  if (0 && !detalheRetrato() && !ajustes_home_opera() && ajustes_resumo_fontes()) {
+    const char *rs = resumoDasFontes(ci);
+    static Uint32 rsEm; static char rsAntes[8];
+    // Casa (2026-12-18): fade only between empty and filled, not when a digit changes (review).
+    if ((!rs[0]) != (!rsAntes[0])) { rsAntes[0] = rs[0]; rsEm = SDL_GetTicks(); }
+    if (rs[0]) {
+      // Casa (2026-12-18): Mi Box, The Diplomat: the box at the end of the text column never showed on a series page, the
+      // wide resume button already passes it. Now it sits in the state slot right ABOVE the buttons (the resume text lives
+      // inside its button, so that slot is empty on the right), in a fixed box that ends where the buttons end. Skipped
+      // when the schedule line in the same slot would reach it.
+      const float wBox = 520.0f;   // Casa (2026-12-18): two pills fit (was 420 for one line of text)
+      float xBox = bxFimBotoes - NV_DETW2_BTN_GAP - wBox;
+      float ySlot = yAcoes - NV_DETW_GAP_RETOM - NV_DETW_RETOM_H;
+      int livre = xBox >= NV_DETW2_X + 200.0f;
+      if (livre && agLinha[0] && fabsf(yAgenda - ySlot) < NV_DETW_RETOM_H) {
+        // Casa (2026-12-18): with Lembrar focused that slot shows the long reminder legend instead of agLinha (review).
+        if (nivel == 0 && temLembrar() && acaoEm(botao) == ACAO_LEMBRAR) livre = 0;
+        else livre = NV_DETW2_X + (float)txt_largura(TXT_CAPTION, agLinha) + 48.0f <= xBox;
+      }
+      if (livre) {
+        float fr = anim_politica_reduzida ? 1.0f : (float)(Uint32)(SDL_GetTicks() - rsEm) / DET_TROCA_MS;
+        if (fr > 1.0f) fr = 1.0f;
+        (void)pilulasFontes(rs, xBox, ySlot + NV_DETW_RETOM_H * 0.5f, xBox + wBox, 0.0f, a * fr);
+      }
+    }
   }
 
   // --- FRIENDS ISLAND, right below the buttons ----------------------------------
   if (temAmg) {
+    const float aBloco = a;
+    float a = aBloco * fAmg;   // Casa (2026-12-18): fades in as its room opens (see fAcima)
     static const float ANEL[3] = { 0.075f, 0.08f, 0.095f };
-    float y0 = yAcoes + NV_DETW2_BTN_H + hAcoesExtra + hCaption + NV_DETW_AMIGOS_GAP;
+    // Casa (2026-12-18): anchored above the synopsis (the same place once settled), so it stays still while the
+    // buttons above slide for a late caption, instead of jumping down and riding up with them.
+    float y0 = ySin - NV_DETW2_GAP_ACOES - hAmg + NV_DETW_AMIGOS_GAP;
     float d = 52.0f, pad = (NV_DETW_AMIGOS_H - d) * 0.5f;
     int foc = nivel == 0 && focoAmigos && !(sobMenu && ajustes_home_nuviofy());   // Casa (2026-12-13): see desenhaBotao
     char l1[200], l2[220];
@@ -5041,6 +5617,8 @@ static void heroWeb(float a, float desloc) {
   // Highlight colour, not white: it is the only line of the hero that talks about a FUTURE date, and at 3 m it needs to separate from the resume right below it without becoming
   // a second title. The text already comes translated and spelled out from agenda.c: there is no second date formatter in this file.
   if (agLinha[0]) {
+    const float aBlocoG = a;
+    float a = aBlocoG * fAgenda;   // Casa (2026-12-18): fades in while its room opens
     float ar, ag, ab;
     // WITH THE ALARM IN FOCUS, this line stops talking about the TITLE and starts talking about the BUTTON: its name, its state and what it actually does. It is the caption that a mute
     // circle has nowhere to put, and it lands exactly where the eye has already gone: 37px above the button that has just received focus.
@@ -5088,7 +5666,7 @@ static void heroWeb(float a, float desloc) {
   // in the artwork slot, without truncating it.
   if (nomeAbaixo)
     txt_bloco(TXT_DET_META2, nome, 255, 255, 255, NV_DETW2_X,
-               yAcoes + NV_DETW2_BTN_H + hAcoesExtra + 16.0f, larguraLogoHero(), 34, a, 0);
+               yAcoes + NV_DETW2_BTN_H + hAcoesExtra + 16.0f, larguraLogoHero(), 34, a * fNomeAb, 0);
 
   // --- sinopse --------------------------------------------------------------
   { float f = 1.0f;
@@ -5136,40 +5714,78 @@ static void heroWeb(float a, float desloc) {
       esqueletoTexto(NV_DETW2_X, yb, 230.0f, 22.0f, aHero * (1.0f - fMeta));
       esqueletoTexto(NV_DETW2_X + 254.0f, yb, 96.0f, 22.0f, aHero * (1.0f - fMeta));
     } }
+  // Casa (2026-12-18): THE LINE APPEARS WHOLE OR NOT AT ALL (owner, Mi Box: it sometimes "built itself left to right like a
+  // typewriter", the same defect the player once had). Each piece is its own text line, and when the rasteriser's budget
+  // for the frame runs out (text.c, a late field, a cache eviction) the pieces landed one frame after the other, left to
+  // right. The text gate (textogate.h) only covers the page's opening. Here every frame first draws the line invisibly,
+  // which asks for its textures, and draws it for real only when none was refused. In Opera the line also waits up to
+  // 0.8 s for the rating, so the thumb never arrives after the genres and pushes them right.
+  int pendM0 = txt_pendentes;
+  static int metaIdxVisto = -1, metaMostrou; static Uint32 metaIdxEm, metaMostraEm;
+  static int genAntes = -1; static Uint32 genTardeEm;   // Casa (2026-12-18): -1 not decided, 1 genres in front, 0 late (at the end)
+  static char genVisto[160];   // Casa (2026-12-18): the genres as first shown on this page (see below)
+  if (metaIdxVisto != idx) { metaIdxVisto = idx; metaIdxEm = agoraH; metaMostrou = 0; genAntes = -1; genTardeEm = 0; genVisto[0] = 0; }
+  // Casa (2026-12-18): it waits for the thumb's average now (polegarAberto), which freezes once the rating trips are over.
+  const int esperaNota = metaAcima && polegarAberto() <= 0 && (Uint32)(agoraH - metaIdxEm) < 800u;   // short: an unrated title must not leave the row blank
+  // Gate only until the line has shown once for this title: a late field afterwards must not blink the whole line.
+  for (int passeM = metaMostrou ? 1 : 0; passeM < 2; passeM++) {
   {
-    float a = aHero * fMeta;   // o texto de meta entra esvanecendo quando chega
+    float fMostra = !metaMostrou ? 0.0f : (anim_politica_reduzida || !metaAcima) ? 1.0f
+                  : fminf(1.0f, (float)(Uint32)(agoraH - metaMostraEm) / DET_TROCA_MS);
+    float a = passeM == 0 ? NV_TXTGATE_AQUECER : aHero * fMeta * fMostra;   // o texto de meta entra esvanecendo quando chega
     float x = NV_DETW2_X, yc = yMeta1 + NV_DETW2_M1_H * 0.5f;
     const CatItem *badgeItem=cat_item(idx);
     if(badgeItem)x+=badges_desenhar(badges_provedor(badgeItem->provNome),x,yc-14,150,28,a);
     int algo = 0;
+    float fPrimoPonto = 1.0f;   // Casa (2026-12-18): the dot after a badge still fading in fades with it
+    // Casa (2026-12-18): Opera opens the line with Debrid Stream's green thumb and percentage (desenhaSeloImdb).
+    if (ajustes_home_opera() && !detalheRetrato()) {
+      const int nOp = polegarAberto();   // Casa (2026-12-18): the average, not IMDb alone
+      // Casa (2026-12-18): the rating often lands after the line is already on screen (MDBList); the genres
+      // then slide 90 ms to their new place and the badge fades in, instead of jumping ~100 px in one frame.
+      static float wImdbVis; static int imdbIdx = -1; static Uint32 imdbTick;
+      // Casa (2026-12-18, later): owner's rule "nothing moves": while the average can still land the slot is FIXED at
+      // the width of "100%" and the thumb fades in there; the slide is left only for a title whose rating trips end
+      // with nothing at all (the empty slot closes).
+      const CatItem *ciOp = cat_item(idx);
+      const int slotOp = nOp > 0 || (ciOp && polegar_espera(ciOp->imdb, extras_notas_prontas(), SDL_GetTicks()));
+      static Uint32 opVisto;
+      const float wAlvo = slotOp ? 34.0f + 14.0f + (float)txt_largura(TXT_DET_BOTAO, "100%") : 0.0f;
+      const Uint32 agoraI = SDL_GetTicks();
+      float dtI = imdbTick ? (float)(Uint32)(agoraI - imdbTick) : 100.0f;
+      imdbTick = agoraI;
+      if (dtI > 100.0f) dtI = 100.0f;
+      if (imdbIdx != idx) opVisto = nOp > 0 ? 1u : 0u;   // already there on opening: shown with the line
+      if (nOp > 0 && !opVisto) opVisto = agoraI ? agoraI : 2u;
+      if (imdbIdx != idx || fMeta < 0.999f || anim_politica_reduzida || dtI >= 100.0f) wImdbVis = wAlvo;
+      else { wImdbVis += (wAlvo - wImdbVis) * (1.0f - expf(-dtI / 90.0f));
+             if (fabsf(wAlvo - wImdbVis) < 0.5f) wImdbVis = wAlvo; }
+      imdbIdx = idx;
+      if (nOp > 0) { fPrimoPonto = fminf(1.0f, wImdbVis / fmaxf(wAlvo, 1.0f));
+                     if (opVisto > 1u && !anim_politica_reduzida && fMeta >= 0.999f)
+                       fPrimoPonto *= fminf(1.0f, (float)(Uint32)(agoraI - opVisto) / DET_TROCA_MS);
+                     desenhaSeloImdbP(x, yc, nOp, a * fPrimoPonto, 1); algo = 1; }
+      else if (slotOp) { fPrimoPonto = 0.0f; algo = 1; }   // the dot after the empty slot is placed now and fades in with the thumb
+      x += wImdbVis;
+    }
     // GENRES without the first field. `genero` comes from the catalog as "Programa de TV · Ação · Aventura", and the first segment is always the TYPE (see catalogo.c:539). The reference
     // does not show it on the meta line, only the genres. Each one becomes its own segment, with the "•" between them.
+    // Casa (2026-12-18): the genres keep this place only if they were known when the line first showed. When they arrive
+    // later (Report: the TMDB sheet lands ~10 s after the page) they used to push the year and the ratings ~250 px to the
+    // right; now they fade in at the END of the line and nothing already on screen moves (see desenhaGenerosMeta).
     const char *g = generoDe(idx);
-    if (g) {
-      const char *p = strstr(g, "\xc2\xb7");
-      while (p) {
-        char termo[80]; size_t n;
-        p += 2; while (*p == ' ') p++;
-        const char *fim = strstr(p, "\xc2\xb7");
-        n = fim ? (size_t)(fim - p) : strlen(p);
-        while (n && p[n-1] == ' ') n--;
-        if (n && n < sizeof termo) {
-          memcpy(termo, p, n); termo[n] = 0;
-          if (algo) {
-            desenhaPonto(x + NV_DETW2_BULLET_SEP, yc, 0.702f, a);   // 179
-            x += NV_DETW2_BULLET_SEP * 2 + NV_DETW2_PONTO_D;
-          }
-          TxtLinha lt = txt_linha(TXT_DET_META_GEN, termo, 179, 179, 179, 255);
-          txt_desenhar_alpha(lt, x, yc - lt.h * 0.5f, a);
-          x += lt.w; algo = 1;
-        }
-        p = fim;
-      }
-    }
+    const int temGen = g && strstr(g, "\xc2\xb7");
+    // Casa (2026-12-18): once on screen the genres keep their first text. The TMDB translation lands seconds later
+    // ("Drammatico" became "Dramma" on Gomorrah) and the shorter word slid the year and the ratings ~45 px left.
+    if (temGen && metaMostrou && genAntes == 1 && !genVisto[0]) snprintf(genVisto, sizeof genVisto, "%s", g);
+    if (temGen && genVisto[0]) g = genVisto;   // late genres sit at the end of the line, so they may still be translated
+    if (temGen && genAntes != 0)
+      desenhaGenerosMeta(g, &x, &algo, yc, a, &fPrimoPonto, NV_DETW2_X + larguraTextoHero() - 260.0f);
     // YEAR. On a series the reference writes "2023-" and on a film the full date; the catalog only keeps the year in both cases (descoberta.c strips the trailing dash of the series on
     // purpose), so the year comes out. Empty when the metadata has not arrived yet, and then the whole group disappears, with no fallback value.
     if (ano[0]) {
-      if (algo) { desenhaPonto(x + NV_DETW2_SEP, yc, 0.502f, a);    // 128
+      if (algo) { desenhaPonto(x + NV_DETW2_SEP, yc, 0.502f, a * fPrimoPonto);    // 128; Casa (2026-12-18): first dot fades with the thumb
+                  fPrimoPonto = 1.0f;
                   x += NV_DETW2_SEP * 2 + NV_DETW2_PONTO_D; }
       TxtLinha la = txt_linha(TXT_DET_META_FORTE, ano, 255, 255, 255, 255);
       txt_desenhar_alpha(la, x, yc - la.h * 0.5f, a);
@@ -5177,7 +5793,8 @@ static void heroWeb(float a, float desloc) {
     }
     // RUNTIME only on FILM: on a series the field is the season count, which the tabs right below already show.
     if (!ehSerie() && dur[0]) {
-      if (algo) { desenhaPonto(x + NV_DETW2_SEP, yc, 0.502f, a);
+      if (algo) { desenhaPonto(x + NV_DETW2_SEP, yc, 0.502f, a * fPrimoPonto);
+                  fPrimoPonto = 1.0f;
                   x += NV_DETW2_SEP * 2 + NV_DETW2_PONTO_D; }
       TxtLinha ld = txt_linha(TXT_DET_META_FORTE, dur, 255, 255, 255, 255);
       txt_desenhar_alpha(ld, x, yc - ld.h * 0.5f, a);
@@ -5185,8 +5802,33 @@ static void heroWeb(float a, float desloc) {
     }
     // RATINGS ON THE LINE: the sources the person picked in Ajustes > Notas for the title, each one with the mark and the scale of its own site (IMDb 7,8; Rotten Tomatoes 87%; Metacritic
     // in a coloured square). By default they are the usual ones: IMDb, Rotten Tomatoes, Trakt. When the line does not fit, the least important go first (notasfontes.c): it never overflows.
-    { NotasPlano plano;
+    // Casa (2026-12-18): not in Opera, whose line carries only the thumb and percentage drawn above.
+    if (!(ajustes_home_opera() && !detalheRetrato())) { NotasPlano plano;
       float pontoW = NV_DETW2_SEP * 2 + NV_DETW2_PONTO_D;
+      // Casa (2026-12-18): the line opens with the green thumb and percentage, as on the home hero ("il pollicione stile
+      // Netflix", owner, Grifters on the Mi Box). It is the AVERAGE of the ratings (polegarAberto) and the only one by
+      // default; the sources the person turns on in Settings (IMDb, Trakt, Rotten Tomatoes...) keep their marks after it.
+      // Drawn whole or not at all, like every item of the line.
+      // Casa (2026-12-18): the thumb owns a FIXED slot (the width of "100%") from the first frame, and fades in on
+      // the spot when its average freezes: it used to land up to 2.5 s after the line and push "Sua nota" and the
+      // other marks ~100 px right (owner's rule: nothing on screen moves or jumps when data arrives).
+      const int nPol = polegarAberto();
+      const float wSlot = larguraPolegarNota(100);
+      static int polIdx = -1; static Uint32 polEm;
+      if (polIdx != idx) { polIdx = idx; polEm = 0; }
+      if (nPol > 0 && !polEm) polEm = agoraH ? agoraH : 1u;
+      const CatItem *ciPol = cat_item(idx);
+      // The slot stays only while the average may still land (polegar_espera): a title with no rating at all closes it.
+      if (ciPol && (nPol > 0 || polegar_espera(ciPol->imdb, extras_notas_prontas(), SDL_GetTicks())) &&
+          x + (algo ? pontoW : 0.0f) + wSlot <= NV_DETW2_X + larguraTextoHero() - 205) {
+        const float fP = nPol <= 0 ? 0.0f : (anim_politica_reduzida || !metaMostrou) ? 1.0f
+                       : fminf(1.0f, (float)(Uint32)(agoraH - polEm) / DET_TROCA_MS);
+        if (algo) { if (fP > 0.0f) desenhaPonto(x + NV_DETW2_SEP, yc, 0.502f, a * fP);
+                    x += pontoW; }
+        if (fP > 0.0f) desenhaSeloImdbP(x, yc, nPol, a * fP, 1);
+        x += wSlot;
+        algo = 1;
+      }
       notasui_planejar(&plano, notasDados()->cru,
                        NV_DETW2_X + larguraTextoHero() - x - 205,
                        algo ? pontoW : 0.0f, NULL);
@@ -5198,7 +5840,9 @@ static void heroWeb(float a, float desloc) {
       }
     }
     { char mine[96], value[24];
-      int n = reacao_nota(cat_item(idx)->imdb);
+      // Casa (2026-12-18): same NULL window as notasDados (catalog swap while drawing): read once, then check.
+      const CatItem *ciN = cat_item(idx);
+      int n = ciN ? reacao_nota(ciN->imdb) : 0;
       if (n) { snprintf(value, sizeof value, "%d.%d", n / 2, n % 2 * 5); plrui_decimal(value); }
       else snprintf(value, sizeof value, "—");
       snprintf(mine, sizeof mine, "%s  %s", i18n("Sua nota"), value);
@@ -5206,7 +5850,8 @@ static void heroWeb(float a, float desloc) {
       ajustes_acento(&ar, &ag, &ab);
       x += 24;
       gfx_icone((GfxRect){x, yc - 10, 20, 20}, "pl_star", ar, ag, ab, a);
-      plrui_kicker(mine, x + 28, yc - 9, 208, 195, 181, a);
+      x += 28 + plrui_kicker(mine, x + 28, yc - 9, 208, 195, 181, a);   // Casa (2026-12-18): advance past it, the progress drew on top
+      algo = 1;
     }
     // HOW MUCH OF THE SERIES YOU HAVE ALREADY SEEN, at the end of the meta line.
     //
@@ -5234,17 +5879,32 @@ static void heroWeb(float a, float desloc) {
           } }
       }
     }
-  }
+    // Casa (2026-12-18): late genres (see above), fading in after everything that was already there.
+    if (temGen && genAntes == 0) {
+      int algoG = algo; float primo = 1.0f;
+      if (!genTardeEm) genTardeEm = agoraH ? agoraH : 1u;
+      float fg = anim_politica_reduzida ? 1.0f : fminf(1.0f, (float)(Uint32)(agoraH - genTardeEm) / DET_TROCA_MS);
+      desenhaGenerosMeta(g, &x, &algoG, yc, a * fg, &primo, NV_DETW2_X + larguraTextoHero());
+    }
+    // Casa (2026-12-18): see the gate above the loop: after the invisible pass, the visible one only when the whole
+    // line exists (and, in Opera, its rating has arrived or 0.8 s went by).
+    if (passeM == 0) {
+      if (txt_pendentes != pendM0 || esperaNota) break;
+      if (!metaMostrou) { metaMostrou = 1; metaMostraEm = agoraH; genAntes = temGen; }
+    }
+  } }
 
   // Casa (2026-12-15): item 52, the age badge and the parents guide warnings (see temClasse), now GRAPHIC (owner's approved
   // preview): the text pill "TV-MA (US)" and the line of words gave way to a circle badge and one icon per descriptor
   // (seloDesenhar). Same timing rules as the pill: the warnings wait for the badge while the TMDB sheet is still on the way,
   // so a late badge never slides them to the right, and the line appears with the hero, with no fade of its own.
   if (temClasse) {
-    float a = aHero;
+    float a = aHero * kClasse;   // Casa (2026-12-18): GitHub #15, fades in as the carousel card becomes the page (1 elsewhere)
     const char *cert = extras_ficha_classificacao();
     // Casa (2026-12-15): one source at a time: the catalogue code ("R") only once the TMDB sheet has failed to give one.
     if ((!cert || !cert[0]) && !extras_carregando() && ci->classificacao[0]) cert = ci->classificacao;
+    // Casa (2026-12-17): Reddit asked to hide the age badge (Settings > Title page > Age badge). The icons keep their own switch.
+    if (!ajustes_selo_idade()) cert = NULL;
     unsigned mascara = 0;
     // Casa (2026-12-15): the icons follow only Settings > Title page > Content icons (not the player's rating switch); with them
     // off the line keeps its height (reserved by type, see temClasse) and the age badge stays.
@@ -5256,7 +5916,65 @@ static void heroWeb(float a, float desloc) {
       for (i = 0; i < np; i++) rot[i] = parental_rotulo(i);
       mascara = seloidade_desc_mascara(rot, np);
     }
-    seloDesenhar(cert, mascara, NV_DETW2_X, yClasse, NV_DETW2_X + larguraTextoHero(), a);
+    // Casa (2026-12-18): GitHub #9, the quality marks now FOLLOW the age badge and the icons on the left, one gap after
+    // them, instead of being pushed to the right end of the line (owner, Mi Box: "spostate tutte a destra"). They are
+    // drawn last, so they never move the badge or the icons; they wait for the parents guide (or 3 s) so late icons do
+    // not slide in under them, and they are skipped whole when they do not fit in the text column.
+    const float xFimClasse = NV_DETW2_X + larguraTextoHero();
+    static char imdbVisto[24]; static Uint32 abertoEm;
+    static int baixoDecidido, baixo;
+    if (strcmp(imdbVisto, ci->imdb)) { snprintf(imdbVisto, sizeof imdbVisto, "%s", ci->imdb); abertoEm = SDL_GetTicks();
+                                       baixoDecidido = 0; }
+    int linhaPronta = !ajustes_selo_icones() || parental_e_de(ci->imdb) || SDL_GetTicks() - abertoEm > 3000u;
+    // Casa (2026-12-18): the line reserves two label rows for the descriptor words; with no descriptors they stayed empty
+    // under the circles and left a wide gap above the seasons (owner photo, Report). Without words the circles and marks
+    // sit at the BOTTOM of the line instead, so the free room is split between above and below. The hero never moves:
+    // only the circles' place changes, decided once per title when the line is ready (parents guide or 3 s), so a
+    // late age badge or quality mark lands in its final place; only descriptors arriving after the timeout move it up.
+    if (!baixoDecidido && linhaPronta) { baixoDecidido = 1; baixo = !mascara; }
+    if (baixo && mascara) baixo = 0;   // descriptors after the 3 s timeout: their words need the room under the circles
+    const float yLinha = yClasse + ((baixoDecidido && baixo) ? DET_CLASSE_H - DET_SELO_D : 0.0f);
+    float xDepois = linhaPronta || !ajustes_selo_icones() ? seloDesenhar(cert, mascara, NV_DETW2_X, yLinha, xFimClasse, a)
+                                                          : NV_DETW2_X;
+    { uint64_t q = qualidadeDasFontes(ci);
+      static uint64_t qAntes; static Uint32 qEm; static float wq;
+      // Casa (2026-12-18): chips as tall as the circles (DET_SELO_D) and on their line, the art 32 px inside (owner, Mi Box:
+      // the 36 px chips next to the 52 px circles looked like another family). hq stays the art height for the measure.
+      const float hq = 32.0f;
+      // Casa (2026-12-18): review, the width is measured once per change (an off-screen pass), not every frame.
+      // For 1.5 s after a change it is measured again, while the mark art is still loading (text width until then).
+      if (q != qAntes) { qAntes = q; qEm = SDL_GetTicks(); }
+      if (SDL_GetTicks() - qEm < 1500u) wq = q ? badges_desenhar_selos_chip(q, -4000.0f, -4000.0f, 640.0f, DET_SELO_D, hq, 0.0f) : 0.0f;
+      // Casa (2026-12-18): the quality marks are another family (technical specs, rectangles) than the content icons
+      // (warnings, circles): owner, Mi Box photo, "attaccato" and "stile diverso". They now sit past the same thin divider
+      // that already parts the age badge from the icons, with a wider gap, so the two groups read as two.
+      int sepQ = xDepois > NV_DETW2_X;
+      float xq = sepQ ? xDepois + DET_QUAL_SEP + 2.0f + DET_QUAL_SEP + 8.0f : NV_DETW2_X;
+      if (q && wq > 0 && linhaPronta && xq + wq <= xFimClasse) {
+        float fq = anim_politica_reduzida ? 1.0f : (float)(Uint32)(SDL_GetTicks() - qEm) / DET_TROCA_MS;
+        if (fq > 1.0f) fq = 1.0f;
+        if (sepQ) gfx_cor((GfxRect){ xDepois + DET_QUAL_SEP, yLinha + 8.0f, 2.0f, DET_SELO_D - 16.0f },
+                          0.5f, 1.0f, 1.0f, 1.0f, 0.35f * a * fq);
+        badges_desenhar_selos_chip(q, xq, yLinha, wq + 1.0f, DET_SELO_D, hq, a * fq);
+        xDepois = xq + wq;
+      }
+      // Casa (2026-12-18): Opera, the source summary in words ("26 fonti trovate · 2 pronte subito") right after the
+      // quality marks it explains, same rules (waits for the line, cut with dots at the column's end, fades in once).
+      // Casa (2026-12-18, later): every layout, not only Opera (owner, Mi Box photo: pills over the logo elsewhere).
+      if (linhaPronta && ajustes_resumo_fontes()) {   // Casa (2026-12-18): off by default
+        const char *rs = resumoDasFontes(ci);
+        static Uint32 rsEm; static int rsTinha;
+        if (!!rs[0] != rsTinha) { rsTinha = !!rs[0]; rsEm = SDL_GetTicks(); }
+        float xr = xDepois > NV_DETW2_X ? xDepois + 28.0f : NV_DETW2_X;
+        // Casa (2026-12-18, later): the pills carry their own fill, so they may run past the text column to the
+        // screen margin; inside the column only the first one fitted after 4K/Dolby/HDR and the green one was lost.
+        const float xFimPil = (float)NV_TELA_W - NV_DETW2_X;
+        if (rs[0] && xFimPil - xr > 160.0f) {
+          float fr = anim_politica_reduzida ? 1.0f : (float)(Uint32)(SDL_GetTicks() - rsEm) / DET_TROCA_MS;
+          if (fr > 1.0f) fr = 1.0f;
+          (void)pilulasFontes(rs, xr, yLinha + DET_SELO_D * 0.5f, xFimPil, DET_SELO_D, a * fr);
+        }
+      } }
   }
 
   if (detalheRetrato()) gfx_sem_recorte();
@@ -5509,6 +6227,42 @@ static float epNotaPainel(float x, float y, int fonte, int nota, float a) {
   return w + 7 + lv.w;
 }
 
+// Casa (2026-12-18): the episode's green thumb and percentage, in the same dark chip as the source badges above
+// (desenhaNotaEpisodio) and in the thumb's green. 0 = nothing (returns 0). `a` 0 only measures.
+static float desenhaPolegarEpisodio(float x, float y, int pct, float a) {
+  char valor[8];
+  float ar, ag, ab;
+  const float pad = 9.0f, gap = 8.0f, ic = 22.0f;
+  if (pct <= 0) return 0.0f;
+  snprintf(valor, sizeof valor, "%d%%", pct);
+  TxtLinha lv = txt_linha(TXT_G21B, valor, 46, 208, 122, 255);
+  GfxRect selo = { x, y, pad + ic + gap + lv.w + pad + 2.0f, 30.0f };
+  if (a > 0.0f) {
+    ajustes_acento(&ar, &ag, &ab);
+    if (ajustes_vidro()) gfx_vidro_painel(selo, 0.5f, 0.6f, a);
+    else
+    gfx_cor(selo, 0.5f, .055f + ar * .06f, .062f + ag * .06f,
+            .078f + ab * .07f, .94f * a);
+    gfx_icone((GfxRect){ x + pad, y + (selo.h - ic) * .5f, ic, ic }, "pl_thumbs-up",
+              46 / 255.0f, 208 / 255.0f, 122 / 255.0f, a);
+    txt_desenhar_alpha(lv, x + pad + ic + gap, y + (selo.h - lv.h) * .5f, a);
+  }
+  return selo.w + 12.0f;
+}
+// Casa (2026-12-18): the same thumb for the panel layout of the episode cards (epNotaPainel's sizes).
+static float epPolegarPainel(float x, float y, int pct, float a) {
+  char valor[8];
+  const float ic = 26.0f;
+  if (pct <= 0) return 0.0f;
+  snprintf(valor, sizeof valor, "%d%%", pct);
+  TxtLinha lv = txt_linha(TXT_G21B, valor, 46, 208, 122, 255);
+  if (a > 0.0f) {
+    gfx_icone((GfxRect){ x, y + 5, ic, ic }, "pl_thumbs-up", 46 / 255.0f, 208 / 255.0f, 122 / 255.0f, a);
+    txt_desenhar_alpha(lv, x + ic + 7, y + (36 - lv.h) * .5f, a);
+  }
+  return ic + 7 + lv.w;
+}
+
 static void desenhaAssistidoEpisodio(GfxRect th, float a) {
   const float h = NV_DETP_EP_VISTO_H, pad = 12, icone = 28, gap = 10;
   TxtLinha texto = txt_linha_corta(TXT_CAPTION2, "Assistido", 255, 255, 255, 255,
@@ -5580,7 +6334,7 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
     GLuint t3 = reserva ? tex_obter_larg(reserva, texW) : 0;
     if (t3) { arte = reserva; t2 = t3; }
   }
-  float aArte = (c >= 0 && c < DET_REV_EP) ? revela_arte(&revEp[c], t2 != 0, agora) : 1.0f;
+  float aArte;   // Casa (2026-12-18): computed after the blur swap below, so the fade waits for the art actually drawn
   // Approved Modern material C: page background at rest, quiet panel on focus.
   if (epModerna() && ft > .005f) {
     gfx_cor(epTile, 18.0f / epTile.h, .071f, .075f, .086f, .65f * ft * a);
@@ -5598,6 +6352,7 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
     if (tb) t2 = tb;
     else { t2 = 0; arte = NULL; }
   }
+  aArte = (c >= 0 && c < DET_REV_EP) ? revela_arte(&revEp[c], t2 != 0, agora) : 1.0f;
   const int watched = ep && serie && serie->imdb[0] &&
       vistoep_estado(serie->imdb, ep->temporada, ep->episodio) == 1;
   const int mergedVeil = t2 && (epModerna() || a * gfx_opacidade_grupo >= .999f);
@@ -5648,6 +6403,18 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
         nota = extras_ep_nota(st, ei); break;
       }
     break;
+  }
+  // Casa (2026-12-18): the episode's green thumb, the average of its IMDb, Trakt and TMDB ratings (owner: "solo il
+  // pollice ... anche sugli episodi"), frozen once shown like the title's (polegar.h). The source badges after it are
+  // the opt-in ones of Settings > Ratings (ajustes_nota_episodio).
+  int epPol = 0, epSlot = 0;   // epSlot: the fixed slot is kept (thumb shown or still able to land)
+  if (ep && serie) {
+    char kp[40];
+    const int dp[3] = { ep->notaImdb, nota, ep->nota };
+    const int completo = (dp[0] > 0 && dp[1] > 0 && dp[2] > 0) || !extras_carregando();
+    snprintf(kp, sizeof kp, "%.24s:%d:%d", serie->imdb, ep->temporada, ep->episodio);
+    epPol = polegar_valor(kp, polegar_media_decimos(dp, 3), completo, agora);
+    epSlot = epPol > 0 || polegar_espera(kp, completo, agora);
   }
 
   if (!epModerna()) {
@@ -5704,13 +6471,17 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
     const int fontes[] = {EX_IMDB, EX_TRAKT, EX_TMDB};
     const int notas[] = {ep ? ep->notaImdb : 0, nota, ep ? ep->nota : 0};
     float larg[3] = {0}, total = 0;
+    // Casa (2026-12-18): a fixed slot for the thumb (the width of "100%"), so the badges after it never move when it lands.
+    const float wPolE = epSlot ? desenhaPolegarEpisodio(0, 0, 100, 0) : 0.0f;
+    total += wPolE;
     for (int i = 0; i < 3; i++) if (notas[i] > 0 && ajustes_nota_episodio(fontes[i])) {
       larg[i] = desenhaNotaEpisodio(0, 0, fontes[i], notas[i], 0);
       total += larg[i];
     }
     float copyBottom = r.y + epCardH() - (epNaoExibido(ep) ? 30.0f : 0.0f);
     // Casa (2026-12-14): the ratings' line is kept free even before they arrive, or the synopsis lost a line on screen.
-    if (epData || total > 0 || ajustes_nota_episodio(EX_IMDB) || ajustes_nota_episodio(EX_TRAKT) ||
+    // Casa (2026-12-18): every episode may get the thumb now, so the line is kept for every episode.
+    if (ep || epData || total > 0 || ajustes_nota_episodio(EX_IMDB) || ajustes_nota_episodio(EX_TRAKT) ||
         ajustes_nota_episodio(EX_TMDB)) copyBottom -= 40.0f;
     int lines = (int)floorf((copyBottom-y)/29.0f);
     if (lines > epSinLinhas()) lines = epSinLinhas();
@@ -5726,6 +6497,7 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
       txt_desenhar_alpha(line,textX,ratingY+(30-line.h)*.5f,a);
       x += line.w + 12.0f;
     }
+    if (wPolE > 0) { desenhaPolegarEpisodio(x, ratingY, epPol, a); x += wPolE; }   // Casa (2026-12-18): the thumb first
     for (int i = 0; i < 3; i++) if (larg[i] > 0)
       x += desenhaNotaEpisodio(x, ratingY, fontes[i], notas[i], a);
     if (epNaoExibido(ep)) {
@@ -5742,11 +6514,17 @@ static void desenhaEpisodioCorpo(GfxRect r, int c, float f, float a, Uint32 agor
     const int fontes[] = {EX_IMDB, EX_TRAKT, EX_TMDB};
     const int notas[] = {ep->notaImdb, nota, ep->nota};
     float larg[3] = {0}, total = 0;
+    // Casa (2026-12-18): the green thumb opens the group (see epPol above).
+    // Fixed slot (the width of "100%"): the group is right-aligned and trims the title, so a late thumb must not move it.
+    const float wPolP = epSlot ? epPolegarPainel(0, 0, 100, 0) : 0.0f;
+    total += wPolP;
     for (int i = 0; i < 3; i++) if (notas[i] > 0 && ajustes_nota_episodio(fontes[i])) {
       larg[i] = epNotaPainel(0, 0, fontes[i], notas[i], 0);
       total += larg[i] + (total > 0 ? 14.0f : 0.0f);
     }
     float x = r.x + r.w - NV_DETP_EPM_TEXTO_X - total;
+    if (wPolP > 0) { if (epPol > 0) epPolegarPainel(x, r.y + th.h + NV_DETP_EPM_TIT_DY, epPol, a);
+                     x += wPolP + 14.0f; }
     for (int i = 0; i < 3; i++) if (larg[i] > 0) {
       epNotaPainel(x, r.y + th.h + NV_DETP_EPM_TIT_DY, fontes[i], notas[i], a);
       x += larg[i] + 14.0f;
@@ -7366,7 +8144,7 @@ static void desenhaSecao(int r, float a, Uint32 agora) {
         GfxRect b = { x, y, w, NV_DETP_TEMP_H };
         if (ehShuffle(c)) { desenhaShuffle(b, f, a); break; }
         if (foco.fileira == r && c == foco.coluna) { menuOrigem = b; menuOrigemCol = posTemp(c); menuOrigemF = f; menuOrigemA = a; }
-        desenhaTemporada(b, posTemp(c), f, a);
+        desenhaTemporada(b, posTemp(c), f, a * temporadaNascendo(posTemp(c)));   // Casa (2026-12-18)
         if (nivel >= 1 && foco.fileira == r && c == foco.coluna) desenhaBarraHold(b, agora, a, 0);
         break;
       }
@@ -7976,11 +8754,12 @@ static void detail_desenhar_(Uint32 agora) {
   // season pills: it comes in with the hero (epLinhaAlfa) instead of waiting for the scroll. Only that row: the rest of the film
   // page stays hidden at the top as before (corpoOculto), so the cost on the Mi Box is one row, not the page.
   int r0Filme = -1;
-  if (!ehSerie() && heroSobe() > 0.0f)
+  // Casa (2026-12-18): GitHub #15, in the carousel only once the hero has really started to rise (not on the card).
+  if (!ehSerie() && heroSobe() > 1.0f)
     for (int o = 0; o < N_ORDEM; o++)
       if (secaoN(ORDEM_FILME[o]) > 0) { r0Filme = ORDEM_FILME[o]; break; }
   if (corpoOculto(ehSerie())) {
-    if (r0Filme >= 0) desenhaSecao(r0Filme, epLinhaAlfa(), agora);   // Casa (2026-12-15): item 51
+    if (r0Filme >= 0) desenhaSecao(r0Filme, epLinhaAlfa() * carSobeK(), agora);   // Casa (2026-12-15): item 51; (2026-12-18) #15 fade in the carousel
     if (pessoaAberta) { ponteiro_camada(); desenhaPessoa(s); }
     if (colListaAberta) { ponteiro_camada(); desenhaListaColecao(s); }
     if (episodios_menu_aberto()) ponteiro_camada();

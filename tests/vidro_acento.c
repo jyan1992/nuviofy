@@ -121,11 +121,9 @@ int main(int argc, char **argv) {
     pixel((int)pill.x + 160, (int)pill.y, aro);
     snprintf(n, sizeof n, "%s glass on: chroma %.1f of solid %.1f (%.0f%%)", T[t].nome, croma(meio), croma(solido),
              100.0 * croma(meio) / croma(solido));
-    confere(croma(meio) >= 0.90 * croma(solido), n);
-    snprintf(n, sizeof n, "%s glass on: top specular (luma top %.1f > middle %.1f)", T[t].nome, luma(topo), luma(meio));
-    confere(luma(topo) > luma(meio) + 4.0, n);
-    snprintf(n, sizeof n, "%s glass on: rim (edge luma %.1f > middle %.1f)", T[t].nome, luma(aro), luma(meio));
-    confere(luma(aro) > luma(meio) + 8.0, n);
+    // Casa (2026-12-19): the glass focus is the solid accent pill again (approved Liquid Glass UI preview, dark
+    // ink on white): the same colour as with glass off, opaque over the glass pill under it.
+    confere(croma(meio) >= 0.95 * croma(solido) && fabs(luma(meio) - luma(solido)) <= 3.0, n);
     snprintf(n, sizeof n, "%s-vidro.png", T[t].nome); salvar(dir, n);
   }
   // Library tabs/chips have no glass underneath. A hard backdrop edge must

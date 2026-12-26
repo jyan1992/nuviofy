@@ -6,3 +6,7 @@
 }
 # DefaultRenderersFactory carrega o decoder FFmpeg por reflexao.
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
+# Casa (2026-12-18): AssLegenda wraps the MKV extractor's output through this private field (by name).
+-keepclassmembers class androidx.media3.extractor.mkv.MatroskaExtractor {
+    private androidx.media3.extractor.ExtractorOutput extractorOutput;
+}

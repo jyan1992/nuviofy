@@ -33,6 +33,7 @@ int nv_android_cache_name(const char *n) {
   if (!strcmp(n,"cache") || !strcmp(n,"atualizacao") || !strcmp(n,"trailer") || !strcmp(n,"extras") ||
       !strcmp(n,"fontes") || !strcmp(n,"legendas") || !strcmp(n,"tendencia") ||
       !strcmp(n,"negcache.txt") || !strcmp(n,"corviva.txt") ||
+      !strcmp(n,"cartazcor.txt") ||   /* Casa (2026-12-18): poster colours, rebuilt by every decode */
       !strcmp(n,"loc-texto.txt") || !strcmp(n,"queda.txt") ||
       !strcmp(n,"queda-nativa.txt")) return 1;
   const char *subdirs[]={"atualizacao/","trailer/","extras/","fontes/","legendas/","tendencia/"};

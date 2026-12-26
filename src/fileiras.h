@@ -68,7 +68,15 @@
 #else
 #define FIL_LIMITE_MAX    FIL_LIMITE_MAX_TV
 #endif
+// Casa (18/12/2026): Reddit B6, "add-on catalogs I add never show up". With 7 rows a fresh install already
+// fills the home with the default catalogs, and every catalog of a newly added add-on lands past the limit.
+// On Android the default is the old safe cap (16, no memory warning); TVs keep the owner's 7. A limit
+// already saved on disk (fileirasui-p<N>.txt) is kept: only profiles that never saved one get 16.
+#ifdef NV_ANDROID
+#define FIL_LIMITE_PADRAO 16
+#else
 #define FIL_LIMITE_PADRAO  7
+#endif
 // Up to here it is what was always allowed without a warning.
 #define FIL_LIMITE_SEGURO 16
 // Above this the change goes into the safe mode journal (it reverts on its own if the app crashes right after).

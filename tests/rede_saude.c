@@ -113,40 +113,45 @@ static void testarRajada(void) {
   rajada = 0; relogio = 11000;
   assert(chamadas == 6 && notas == 3);
   assert(global.falhas == 3 && global.nHosts == 3);
-  assert(global.primeira == 6000 && global.offline);
-  assert(rede_saude_offline() && rede_saude_seq() == 1);
-  puts("PASS: 3 GETs paralelos, curl28 em 5 s + retry de 5 s, offline aos 10 s.");
+  // Casa (2026-12-18), GitHub #13: timeouts only are a slow link until 6 of them over 15 s (redesaude.h).
+  assert(global.primeira == 6000 && !global.offline);
+  assert(!rede_saude_offline() && rede_saude_seq() == 0);
+  relogio = 21000;
+  rede_saude_nota(28, "https://a.example/meta");
+  rede_saude_nota(28, "https://b.example/meta");
+  rede_saude_nota(28, "https://c.example/meta");
+  assert(global.falhas == 6 && rede_saude_offline() && rede_saude_seq() == 1);
+  puts("PASS: 3 GETs paralelos, curl28 em 5 s + retry de 5 s; offline com 6 timeouts em 15 s.");
 }
 static void testarTick(void) {
+  // Casa (2026-12-18), GitHub #13: six timeouts and a 15 s window (redesaude.h) instead of three and 3 s.
+  static const char *seis[] = { "https://a.example/meta", "https://b.example/meta", "https://c.example/meta",
+                                "https://a.example/m2", "https://b.example/m2", "https://c.example/m2" };
   reset();
-  rede_saude_nota(28, "https://a.example/meta");
-  rede_saude_nota(28, "https://b.example/meta");
-  rede_saude_nota(28, "https://c.example/meta");
-  relogio = 3999;
+  for (int i = 0; i < 6; i++) rede_saude_nota(28, seis[i]);
+  relogio = 15999;
   assert(!rede_saude_offline() && rede_saude_seq() == 0);
-  relogio = 4000;
+  relogio = 16000;
   assert(rede_saude_seq() == 1 && rede_saude_offline());
-  assert(global.falhas == 3 && global.nHosts == 3);
+  assert(global.falhas == 6 && global.nHosts == 3);
   // Grace also ends on the tick, without counting more requests.
   rede_saude_nota(0, "https://a.example/meta");
-  relogio = 5000;
-  rede_saude_nota(28, "https://a.example/meta");
-  rede_saude_nota(28, "https://b.example/meta");
-  rede_saude_nota(28, "https://c.example/meta");
-  relogio = 13999;
+  relogio = 17000;
+  for (int i = 0; i < 6; i++) rede_saude_nota(28, seis[i]);
+  relogio = 31999;
   assert(rede_saude_seq() == 2 && !rede_saude_offline());
-  relogio = 14000;
+  relogio = 32000;
   assert(rede_saude_seq() == 3 && rede_saude_offline());
 
   // A concurrent success prevents rolling the window back to before it.
   reset(); relogio = 9000;
   rede_saude_nota(0, "https://ok.example/meta");
   relogio = 11000;
-  rede_saude_nota_desde(28, "https://a.example/meta", 6000);
-  rede_saude_nota_desde(28, "https://b.example/meta", 6000);
-  rede_saude_nota_desde(28, "https://c.example/meta", 6000);
+  for (int i = 0; i < 6; i++) rede_saude_nota_desde(28, seis[i], 6000);
   assert(!rede_saude_offline() && global.primeira == 9000);
-  relogio = 12000;
+  relogio = 23999;
+  assert(!rede_saude_offline());
+  relogio = 24000;
   assert(rede_saude_seq() == 1 && rede_saude_offline());
   puts("PASS: tick reavalia janela/carencia sem novas notas e respeita sucesso concorrente.");
 }
@@ -172,6 +177,12 @@ static void testarDnsLento(void) {
   assert(!rede_baixar_st("https://a.example/m", 10, NULL, &st));
   assert(!rede_baixar_st("https://b.example/m", 10, NULL, &st));
   assert(!rede_baixar_st("https://c.example/m", 10, NULL, &st));
+  // Casa (2026-12-18): a DNS timeout is a timeout, so it takes 6 of them over 15 s (GitHub #13).
+  assert(!rede_saude_offline());
+  assert(!rede_baixar_st("https://d.example/m", 10, NULL, &st));
+  assert(!rede_baixar_st("https://e.example/m", 10, NULL, &st));
+  assert(!rede_saude_offline());   // 5 after start-up
+  assert(!rede_baixar_st("https://f.example/m", 10, NULL, &st));
   assert(rede_saude_offline());
   // The server's HTTP reply is not retried.
   reset(); http = 503; erro = 0; recuperar = 0;

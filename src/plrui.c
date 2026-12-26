@@ -1,5 +1,6 @@
 // Pecas do player no Glass UI — ver plrui.h.
 #include "plrui.h"
+#include "pausavidro.h"   // Casa (2026-12-18)
 #include "ajustes.h"
 #include "anim.h"
 #include "idioma.h"
@@ -104,6 +105,53 @@ void plrui_disco_osd(GfxRect r, float a) {
   if (ajustes_vidro()) { gfx_vidro_material(r, 0.5f, 0.52f, a); return; }
   gfx_cor(r, 0.5f, 0.082f, 0.086f, 0.102f, (0.30f + 0.45f * ajustes_vidro_opacidade()) * a);
   gfx_anel(r, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 0.14f * a);
+}
+
+// Casa (2026-12-18): LIQUID GLASS (owner's request: "Apple glass" bar, version D of the preview). The video is a
+// hardware plane behind the GL surface, so nothing can be blurred: the glass is drawn as light (a thin white
+// body, a rim whose brightness runs along a 135-degree gradient, a soft inner glow, a dark inner shade at the
+// base, a top reflection and a corner light), which is what makes the iOS material read as glass over a clear
+// picture. Off ("Glass interface" off or minimum effects) the callers keep the previous veil.
+int plrui_vidro_liquido_ok(void) {
+  return ajustes_plr_estilo() == PLR_ESTILO_NETFLIX && ajustes_vidro() && !gfx_efeitos_minimos();
+}
+// The inner glow (inset soft white) as two stacked rings, then the gradient rim on the outer edge.
+static void vidroLiquidoAro(GfxRect r, float raio, float brilho, float a) {
+  gfx_anel(r, raio, 8.0f, 1, 1, 1, 0.035f * brilho * a);
+  gfx_anel(r, raio, 3.0f, 1, 1, 1, 0.05f * brilho * a);
+  // Casa (2026-12-18): 2 px, at 1.5 the bottom-right end of the rim faded into the video in the photo test.
+  gfx_anel_luz(r, raio, 2.0f, a);
+}
+void plrui_vidro_liquido(GfxRect r, float raioPx, float a) {
+  float raio = raioDe(r, raioPx);
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
+  // box-shadow 0 18 48 rgba(0,0,0,.32): it falls below, never a halo.
+  gfx_rect((GfxRect){ r.x - 30.0f, r.y + 2.0f, r.w + 60.0f, r.h + 50.0f }, 0, GFX_SOMBRA,
+           1.0f, 0, 0, 0.5f, 0, 0, 0, 0.32f * a);
+  // Casa (2026-12-18): paused, the still frame blurred behind the glass (nothing when there is none).
+  pausavidro_desenhar(r, raio, a);
+  gfx_cor(r, raio, 1, 1, 1, 0.07f * a);
+  // radial-gradient(at top left, white .16, transparent 55%)
+  gfx_luz_canto(r, raio, 0.0f, 0.0f, 0.55f * sqrtf(r.w * r.w + r.h * r.h), 1, 1, 1, 0.16f * a);
+  // inset dark shade at the base (.30): GFX_BRILHO_TOPO turned bottom-up, black, fading out at 45% of the height.
+  gfx_rect(r, 0, GFX_BRILHO_TOPO, 0, 0.45f, 0.001f, raio, 0, 0, 0, 0.30f * a);
+  // inset 0 1px 0 white .22: the top reflection.
+  gfx_brilho_topo(r, raio, 2.0f / r.h, 1, 1, 1, 0.22f * a);
+  vidroLiquidoAro(r, raio, 1.0f, a);
+}
+void plrui_vidro_liquido_foco(GfxRect r, float raioPx, float a) {
+  float raio = raioDe(r, raioPx), diag = sqrtf(r.w * r.w + r.h * r.h);
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
+  // 0 12 30 black .30 under it, and the white glow (.28, ~40 px) around it.
+  gfx_rect((GfxRect){ r.x - 20.0f, r.y - 3.0f, r.w + 40.0f, r.h + 36.0f }, 0, GFX_SOMBRA,
+           1.0f, 0, 0, 0.5f, 0, 0, 0, 0.30f * a);
+  gfx_rect((GfxRect){ r.x - 40.0f, r.y - 40.0f, r.w + 80.0f, r.h + 80.0f }, 0, GFX_SOMBRA,
+           1.0f, 0, 0, 0.5f, 1, 1, 1, 0.42f * a);   // Casa (2026-12-18): .28 barely showed on screen
+  // radial from the top-left, .42 -> .16 at 60%: a .17 body plus a corner light of .25.
+  gfx_cor(r, raio, 1, 1, 1, 0.17f * a);
+  gfx_luz_canto(r, raio, 0.0f, 0.0f, 0.60f * diag, 1, 1, 1, 0.25f * a);
+  gfx_brilho_topo(r, raio, 2.0f / r.h, 1, 1, 1, 0.30f * a);
+  vidroLiquidoAro(r, raio, 2.5f, a);
 }
 
 int plrui_tinta(void) { return ajustes_tinta_foco(); }
@@ -283,12 +331,14 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
 void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
                  const float *caps, int nCaps, float a) {
   float ar, ag, ab, h = foco ? 10.0f : 6.0f, yy = foco ? y - 2.0f : y;
-  int i;
+  int i, liquido = plrui_vidro_liquido_ok();
   if (a <= 0.002f) return;
   if (frac < 0.0f) frac = 0.0f;
   if (frac > 1.0f) frac = 1.0f;
   // Casa (05/12/2026): Netflix red fill, independent of the theme accent.
   ar = 229.0f / 255.0f; ag = 9.0f / 255.0f; ab = 20.0f / 255.0f;
+  // Casa (2026-12-18): with the Liquid Glass bar the watched part is solid white (version D); buffered and track stay.
+  if (liquido) ar = ag = ab = 1.0f;
   gfx_cor((GfxRect){ x, yy, w, h }, 0.5f, 1, 1, 1, 0.20f * a);
   if (buf > frac + 0.002f) {
     if (buf > 1.0f) buf = 1.0f;
@@ -300,8 +350,11 @@ void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
     if (fw < h) gfx_cor((GfxRect){ x, yy, fw, h }, 0.0f, ar, ag, ab, a);
     else gfx_cor((GfxRect){ x, yy, fw, h }, 0.5f, ar, ag, ab, a);
   }
-  for (i = 0; i < nCaps; i++)
-    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, 1, 1, 1, 0.55f * a);
+  // Casa (2026-12-18): a chapter mark on the white watched part would vanish: there it is dark.
+  for (i = 0; i < nCaps; i++) {
+    float k = liquido && caps[i] < frac ? 0.0f : 1.0f;
+    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, k, k, k, (k > 0.5f ? 0.55f : 0.45f) * a);
+  }
   // Casa (05/12/2026): the position dot is always shown (smaller without
   // focus), so the current point is readable at a glance.
   {

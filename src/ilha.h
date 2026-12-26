@@ -303,6 +303,7 @@ int  ilha_minimizando(void);
 int  ilha_rect(float *x, float *y, float *w, float *h);
 // Largura do relogio em pixels reais, incluindo recuos e ponto de enquete.
 float ilha_relogio_largura(void);
+float ilha_relogio_largura_fixa(void);   // Casa (2026-12-18): see ilha.c
 // 1 = another surface was born from the pill and is in its place (the Saved panel): the island keeps measuring, but does not draw itself. It is valid for one frame.
 void ilha_coberta(int coberta);
 

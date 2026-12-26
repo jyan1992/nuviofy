@@ -35,11 +35,9 @@ float botao_cor_foco(float *r, float *g, float *b) {
 // Focus on the GLASS: the same full pill from gfx_vidro_pilula_cheia, but in the
 // darkened colour of botao_cor_foco. With or without glass, the focused button
 // is the same colour.
+// Casa (2026-12-18): now the Liquid Glass lens (gfx_vidro_botao_foco) with white ink, as everywhere else.
 static void vidroFoco(GfxRect r, float foco, float a) {
-  float fr, fg, fb, f = foco < 0.0f ? 0.0f : (foco > 1.0f ? 1.0f : foco);
-  if (f <= 0.01f || a <= 0.001f) return;
-  botao_cor_foco(&fr, &fg, &fb);
-  gfx_cor(r, 0.5f, fr, fg, fb, f * a);
+  gfx_vidro_botao_foco(r, 0.5f, foco, a);
 }
 
 void botao_luz(GfxRect r, float foco, float a) {
@@ -69,6 +67,7 @@ int botao_superficie(GfxRect r, float foco, float a) {
     // Main action: at rest the glass takes the wash and the highlight ring (so the
     // theme stays visible); in focus, the same glass pill as the detail's Play
     // (coloured highlights = glass with wash; white = full).
+    gfx_vidro_sombra(r, 0.5f, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
     gfx_vidro_painel_acento(r, 0.5f, 0.55f, a);
     gfx_vidro_pilula_cheia(r, 0.5f, foco, a);
     return gfx_vidro_tinta(foco);
@@ -96,6 +95,7 @@ void botao_pilula(GfxRect r, const char *rotulo, const char *icone,
     // highlight (white in the default theme) with the contrasting ink.
     if (primario) c = botao_superficie(r, foco, a);
     else {
+      gfx_vidro_sombra(r, 0.5f, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
       gfx_vidro_painel(r, 0.5f, 0.55f, a);
       vidroFoco(r, foco, a);
       c = gfx_vidro_tinta(foco);
@@ -117,6 +117,8 @@ void botao_pilula(GfxRect r, const char *rotulo, const char *icone,
   }
 
   l = txt_linha(TXT_DET_BOTAO, rotulo, c, c, c, 255);
+  // Casa (2026-12-19): the label and glyph scale with the focused glass (Liquid Glass UI host scale).
+  int cont = gfx_vidro_conteudo_ini(r);
   grupo = (float)l.w + temIcone * (BOTAO_ICONE + BOTAO_ICONE_GAP);
   x0 = alinhar ? r.x + padx : r.x + (r.w - grupo) * 0.5f;
   if (temIcone > 0.0f) {
@@ -126,6 +128,7 @@ void botao_pilula(GfxRect r, const char *rotulo, const char *icone,
     x0 += BOTAO_ICONE + BOTAO_ICONE_GAP;
   }
   txt_desenhar_alpha(l, x0, r.y + (r.h - (float)l.h) * 0.5f, a);
+  gfx_vidro_conteudo_fim(cont);
 }
 
 void botao_disco(GfxRect r, const char *icone, float foco, float a) {
@@ -138,6 +141,7 @@ void botao_disco(GfxRect r, const char *icone, float foco, float a) {
   GfxRect ig = { r.x + (r.w - g) * 0.5f, r.y + (r.h - g) * 0.5f, g, g };
   if (vidro) {
     ic = foco >= 0.5f ? (float)gfx_vidro_tinta(foco) / 255.0f : 1.0f;
+    gfx_vidro_sombra(r, 0.5f, a);   // Casa (2026-12-19): Liquid Glass UI drop shadow under the button (gfx_vidro_sombra).
     gfx_vidro_painel(r, 0.5f, 0.55f, a);
     vidroFoco(r, foco, a);
   } else {
@@ -145,5 +149,7 @@ void botao_disco(GfxRect r, const char *icone, float foco, float a) {
     gfx_cor(r, 0.5f, anim_mistura(BT_REP_R, fr, foco),
             anim_mistura(BT_REP_G, fg, foco), anim_mistura(BT_REP_B, fb, foco), a);
   }
-  gfx_icone(ig, icone, ic, ic, ic, a);
+  { int cont = gfx_vidro_conteudo_ini(r);   // Casa (2026-12-19): the label and glyph scale with the focused glass (Liquid Glass UI host scale).
+    gfx_icone(ig, icone, ic, ic, ic, a);
+    gfx_vidro_conteudo_fim(cont); }
 }

@@ -1199,6 +1199,19 @@ void col_chave_pasta(const ColFolder *f, char *dst, unsigned n) {
   snprintf(dst, n, "collection_%s", f ? (f->groupId[0] ? f->groupId : f->group) : "");
 }
 
+int col_pasta_tipos(int i) {
+  int m = 0;
+  if (i < 0 || i >= count) return 3;
+  for (int s = 0; s < PASTA(i).nSources && s < COL_SOURCE_MAX; s++) {
+    const ColSource *o = &PASTA(i).sources[s];
+    const char *t = o->prov[0] && o->midia[0] ? o->midia : o->type;
+    if (!strcasecmp(t, "movie")) m |= 1;
+    else if (!strcasecmp(t, "series") || !strcasecmp(t, "tv")) m |= 2;
+    else m |= 3;
+  }
+  return m ? m : 3;
+}
+
 int col_grupo_chave(const char *chave, int *indices, int max) {
   int n = 0;
   for (int i = 0; i < count && n < max; i++) {

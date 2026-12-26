@@ -151,6 +151,23 @@ static void anime(void) {
   assert(fontenota_idioma("Subs: 🇬🇧", "en") == FN_IDIOMA_NADA);
   assert(fontenota_idioma("Japanese", "ja") == FN_IDIOMA_EXPLICITO);
   assert(fontenota_idioma("Dublado PT-BR", "pt-BR") == FN_IDIOMA_EXPLICITO);
+  // Casa (2026-12-18): "iT" is iTunes. The owner's file: flag from the addon, no Italian inside.
+  { const char *dog = "The.Dog.Stars.(2026).WEB-DL.2160p.iT.DV5.Ukr.Eng.mkv 🇬🇧🇮🇹🇺🇦";
+    assert(fontenota_it_itunes(dog));
+    assert(fontenota_idioma(dog, "it") == FN_IDIOMA_NADA);
+    assert(fontenota_idioma(dog, "en") == FN_IDIOMA_EXPLICITO);
+    assert(fontenota_idioma_outro(dog, "it", "en"));        // Ukrainian named: penalised for an Italian
+    assert(!fontenota_it_itunes("Film.2024.iT.WEB-DL.ITA.ENG 🇮🇹"));   // a written ITA wins
+    assert(fontenota_idioma("Film.2024.iT.WEB-DL.ITA.ENG 🇮🇹", "it") == FN_IDIOMA_EXPLICITO);
+    assert(!fontenota_it_itunes("Film 🇮🇹 IT"));               // upper-case IT is not the iTunes tag
+    assert(fontenota_idioma("Film 🇮🇹", "it") == FN_IDIOMA_EXPLICITO);
+    assert(!fontenota_it_itunes("Edit.2024"));                // inside a word does not count
+    FonteNotaEntrada e; FonteNota m;
+    memset(&e, 0, sizeof e);
+    e.arquivo = dog; e.altura = 2160; e.idiomaPref = "it"; e.idiomaOriginal = "en";
+    e.temIdiomaDeclarado = 1; e.idiomaDeclarado = FN_IDIOMA_EXPLICITO;   // AIOStreams listed "Italian"
+    fontenota_avaliar(&e, &m);
+    assert(m.idioma == FN_IDIOMA_NADA && m.ptsIdioma == 0); }
   assert(fontenota_idioma("English", "none") == FN_IDIOMA_NADA && fontenota_idioma("English", "*") == FN_IDIOMA_NADA);
   // DECLARED AUDIO FROM THE ADDON (audioIdiomas) prevails over the text: "Dual
   // Audio" in the name with a list in Japanese only does not earn the bonus; a

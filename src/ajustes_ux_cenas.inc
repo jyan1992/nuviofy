@@ -260,10 +260,12 @@ static AjcHome ajcHomePadrao(void) {
 // Tres diagramas de layout lado a lado; o atual no acento.
 static void ajcCenaLayouts(void) {
   int i, atual = (int)(ajcValor(AJ_HOME_LAYOUT) + 0.5f);
-  for (i = 0; i < HOME_LAYOUT_N; i++) {   // Casa (07/12/2026): five, with Cinema and Nuviofy
-    float x = 20 + i * 121, y = 100, w = 114, h = 64.0f;
+  for (int pos = 0; pos < nValores(AJ_HOME_LAYOUT); pos++) {   // Casa (2026-12-18): the three listed layouts
+    i = ajOrdemValor(AJ_HOME_LAYOUT, pos);   // Casa (2026-12-18): Nuviofy and Opera first, as in the list
+    float x = 20 + pos * 101, y = 100, w = 94, h = 53.0f;   // Casa (2026-12-18): six now, narrower so they fit in 640
     AjcHome o = ajcHomePadrao();
-    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : i; o.hero = 1; o.rail = 1;
+    o.layout = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;   // Casa (2026-12-18): + Opera
+    o.hero = 1; o.rail = 1;
     o.focoAnda = i == atual ? o.focoAnda : -1;
     ajc_tv(x, y, w, h, 1);
     gfx_recorte(ajc_x(x + 4), ajc_y(y + 4), ajc_px(w - 8), ajc_px(h - 8));

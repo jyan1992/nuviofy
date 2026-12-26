@@ -154,6 +154,25 @@ int js_cadeia(const char *p, char *dst, size_t tam) {
   return lerTextoEm(p, p + strlen(p), dst, tam);
 }
 
+// Casa (2026-12-19): see js.h. Genres were copied raw, so "Variet\u00e0" reached the screen on an Italian show.
+int js_cadeia_curta(const char *p, char *dst, size_t tam) {
+  if (!dst || tam == 0) return 0;
+  dst[0] = 0;
+  if (!p) return 0;
+  if (!lerTextoEm(p, p + strnlen(p, 1024), dst, tam)) return 0;
+  // Casa (2026-12-19): some addons escape twice ("Variet\\u00e0" in the JSON, seen on a Mediaset title on the Mi Box),
+  // so one decode still leaves a literal \u00e0. A genre never holds a real backslash: decode once more.
+  if (strstr(dst, "\\u")) {
+    char dup[256];
+    size_t n = strlen(dst);
+    if (n + 3 <= sizeof dup) {
+      dup[0] = '"'; memcpy(dup + 1, dst, n); dup[n + 1] = '"'; dup[n + 2] = 0;
+      lerTextoEm(dup, dup + n + 2, dst, tam);
+    }
+  }
+  return 1;
+}
+
 int js_texto(const char *ini, const char *fim, const char *chave,
              char *dst, size_t tam) {
   const char *p;

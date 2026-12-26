@@ -663,6 +663,24 @@ static long agoraMs(void) {
   return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
+// Casa (2026-12-17): brake set by the player's own download (mkvass_freio_externo). Read without a
+// lock: a stale read costs one Range. 64-bit because a 32-bit long of milliseconds wraps after 24.8 days of uptime.
+static volatile long long freioExternoAte;
+static long long agoraMs64(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000L;
+}
+
+void mkvass_freio_externo(long ms) {
+  if (ms <= 0) return;
+  freioExternoAte = agoraMs64() + ms;
+  printf("[mkvass] o player recebeu HTTP 429 do host do video: 1 conexao extra por %ld s\n", ms / 1000);
+  fflush(stdout);
+}
+
+static int freioExterno(void) { long long ate = freioExternoAte; return ate && agoraMs64() < ate; }
+
 // Cap on Ranges per second: HOLDS the thread when the current second went over.
 // Every request goes through here (range and the pool), so the cap applies to
 // everything (header, Cues and blocks). Called by whoever IS GOING to request (the
@@ -3428,6 +3446,12 @@ static int grupoFim(const Fio *f, int i) {
 static void preBuscar(Fio *f, double pos) {
   int ii[MKVASS_PARALELOS], jj[MKVASS_PARALELOS], n, k, m, noAr = 0;
   f->posRef = pos;
+  // Casa (2026-12-17): the player is being throttled by this host: no pre-fetch beside it.
+  if (f->paralelos > 1 && freioExterno()) {
+    f->paralelos = 1;
+    printf("[mkvass] freio do player ativo: 1 conexao extra\n");
+    fflush(stdout);
+  }
   for (k = 0; k < MKVASS_PREBUSCA; k++) if (f->pre[k]) noAr++;
   for (n = 0; n < MKVASS_PARALELOS; n++) {
     int noJ, i = proximoPendente(f, pos - MKVASS_ATRAS_SEG,
@@ -3876,6 +3900,8 @@ static int iniciarFioDe(MkvassPreparo *s, const char *url, int numeroFaixa, int 
   // Host that already cut a Range in this session (rede_corte_host): starts with ONE.
   if (rede_corte_host(url) > 0 || (s->urlFinal[0] && rede_corte_host(s->urlFinal) > 0))
     f->paralelos = 1;
+  // Casa (2026-12-17): the player itself was just throttled with HTTP 429 (mkvass_freio_externo).
+  if (freioExterno()) f->paralelos = 1;
   f->varreCh = s->varreCh > 0 ? s->varreCh : MKVASS_VARRE_CH;
   s->geracao++;
   f->g = s->geracao;

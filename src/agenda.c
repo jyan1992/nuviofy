@@ -1004,8 +1004,9 @@ int agenda_montar(void) {
 
   // 2. What the owner is WATCHING: progress saved in the active profile. Whoever is in the middle of the 3rd season follows
   //    the series without ever having pressed "+".
-  { ProgRegistro regs[PROG_MAX];
-    int q = prog_ler(regs, PROG_MAX), k;
+  // Casa (18/12/2026): on the heap, PROG_MAX rows (now 1200) are too many for the stack.
+  { ProgRegistro *regs = malloc(sizeof *regs * PROG_MAX);
+    int q = regs ? prog_ler(regs, PROG_MAX) : 0, k;
     for (k = 0; k < q && nLista < AG_MAX; k++) {
       int idc;
       const CatItem *ci;
@@ -1014,7 +1015,8 @@ int agenda_montar(void) {
       idc = cat_indice_por_imdb(regs[k].contentId);
       ci = idc >= 0 ? cat_item(idc) : NULL;
       poe(regs[k].contentId, ci ? ci->titulo : NULL, ci ? ci->poster : NULL);
-    } }
+    }
+    free(regs); }
 
   // 3. Series that only the CACHE knows (the catalog has not published yet, or the title left the list but the reminder
   //    remains). A reminder that disappears from the screen without the owner having turned it off is worse than one line too many.
@@ -1377,11 +1379,8 @@ static int cinemetaLer(AgBusca *b, const char *corpo, const char *hoje) {
   if (!b->fundo[0]) js_texto_raiz_em(m, fim, "background", b->fundo, sizeof b->fundo);
   if (!b->genero[0]) {
     const char *g = js_array(m, fim, "genres");
-    if (g && *g == '"') {
-      size_t n = 0;
-      for (g++; *g && *g != '"' && n + 1 < sizeof b->genero; g++) b->genero[n++] = *g;
-      b->genero[n] = 0;
-    }
+    // Casa (2026-12-19): decoded with the JSON escapes, not copied raw ("Variet\u00e0" on screen).
+    if (g && *g == '"') js_cadeia_curta(g, b->genero, sizeof b->genero);
   }
   if (b->duracao <= 0) {
     if (js_texto_raiz_em(m, fim, "runtime", s, sizeof s)) b->duracao = atoi(s);

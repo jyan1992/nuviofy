@@ -1029,15 +1029,32 @@ static GfxRect tvPilula(void) {
 // Casa (2026-12-15): rectangle of the top bar track in REAL px, filled by topoAtualizar (that already measures the strip
 // every frame, so the screens asking for it pay nothing). 0 until the first update: the screens then use the fixed band.
 static float topoRetaCache[4];
+// Casa (2026-12-18): when the top bar was last really drawn (alpha > 0), its left edge and the right edge of the
+// profile circle, in REAL px, for Opera's clock island (menu_topo_esquerda).
+static Uint32 topoVistoEm;
+static float topoVistoX, topoVistoAv, topoVistoXD;
+// Casa (2026-12-19): the right edge of the bar, same rules: the pill is centred again (ff5ae118a), so Opera's wide
+// island opens from its corner up to here instead of jumping to the left of the pill, next to the profile circle.
+int menu_topo_direita(float *xd) {
+  if (!topoVistoEm || SDL_GetTicks() - topoVistoEm > 150u) return 0;
+  if (xd) *xd = topoVistoXD;
+  return 1;
+}
+int menu_topo_esquerda(float *x, float *avatarDir) {
+  if (!topoVistoEm || SDL_GetTicks() - topoVistoEm > 150u) return 0;
+  if (x) *x = topoVistoX;
+  if (avatarDir) *avatarDir = topoVistoAv;
+  return 1;
+}
 int menu_pilula_rect(float *x, float *y, float *w, float *h) {
   GfxRect r;
   // Casa (2026-12-15): with the top bar the "pill" of the screens is the bar itself: busca, biblioteca and perfil
   // move their content below it (y 32..92) and the screens with a title drop it, as on the Dinamica layout.
   if (ajustes_menu_topo()) {
     if (x) *x = topoRetaCache[2] > 0.0f ? topoRetaCache[0] : NV_CHROME_EDGE;
-    if (y) *y = NV_CHROME_TOP;
     if (w) *w = topoRetaCache[2] > 0.0f ? topoRetaCache[2] : NV_TELA_W - 2.0f * NV_CHROME_EDGE;
-    if (h) *h = NV_CHROME_H;
+    if (y) *y = ajustes_home_opera() ? NV_CHROME_TOP + NV_CHROME_H * 0.5f - 37.0f : NV_CHROME_TOP;   // Casa (2026-12-18): Opera's 74 px bar
+    if (h) *h = ajustes_home_opera() ? 74.0f : NV_CHROME_H;
     return 1;
   }
   if (!tvDinamica()) { if (x) *x = 0; if (y) *y = 0; if (w) *w = 0; if (h) *h = 0; return 0; }
@@ -1412,6 +1429,7 @@ static void tvDesenhar(void) {
       if (f > 0.01f) {
         GfxRect pill = { Q.x + TV_PAD_X, cyCab - TV_PILULA_H * 0.5f, Q.w - TV_PAD_X * 2.0f, TV_PILULA_H };
         gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+        gfx_vidro_foco_visto(tvPillFoco(pill, f), 0.5f, f * ac);   // Casa (2026-12-19): OK press pulse
       }
       emFoco = f > 0.5f;
       c = emFoco ? TINTA_FOCO : 240;
@@ -1460,7 +1478,10 @@ static void tvDesenhar(void) {
       f = animFoco[d];
       // CURRENT without focus: translucent light pill, subtle (the gray "bar" of the photo), no heavy pill.
       if (atual && f < 0.99f) gfx_cor(pill, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f * (1.0f - f) * ac);
-      if (f > 0.01f) gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+      if (f > 0.01f) {
+        gfx_cor(tvPillFoco(pill, f), 0.5f, FR, FG, FB, f * ac);
+        gfx_vidro_foco_visto(tvPillFoco(pill, f), 0.5f, f * ac);   // Casa (2026-12-19): OK press pulse
+      }
       { int emFoco = f > 0.5f;
         int c = emFoco ? TINTA_FOCO : 235;
         const char *rot;
@@ -1503,8 +1524,11 @@ static void tvDesenhar(void) {
 // A27: the track, the avatar chip and the clock island are one 60 px line
 // (NV_CHROME_*), the tab capsules 48 inside a 6 px inset, pad 22, gap 2.
 #define TOPO_X         TK(NV_CHROME_EDGE)
+// Casa (2026-12-18): Opera's bar is Debrid Stream's 74 px line (profile circle and track), kept on the clock's
+// centre line (62) so the clock island stays aligned with it.
+#define TOPO_CHROME_H  (ajustes_home_opera() ? 74.0f : NV_CHROME_H)
 #define TOPO_CY        TK(NV_CHROME_TOP + NV_CHROME_H * 0.5f)   // center line of the island
-#define TOPO_PILULA_H  TK(NV_CHROME_H - 2.0f * NV_CHROME_INSET)
+#define TOPO_PILULA_H  TK(TOPO_CHROME_H - 2.0f * NV_CHROME_INSET)
 #define TOPO_PAD       TK(22.0f)    // on each side of the label
 #define TOPO_VAO       TK(2.0f)     // entre duas pilulas
 #define TOPO_TRILHA    TK(NV_CHROME_INSET)   // trilha -> pilula, igual nos 4 lados
@@ -1534,6 +1558,14 @@ static TopoCapsula topoSel = { .em = -1 }, topoFoc = { .em = -1 };
 // settings. The other destinations stay reachable from inside the app.
 static int topoLista(int *ordem) {
   int n = 0, i;
+  if (ajustes_home_opera()) {
+    // Casa (2026-12-18): Opera, Debrid Stream's pill: search first, then the destinations, Settings as a gear
+    // (the only way back to the settings). TV stays: the live channels have no other door.
+    // Discover (Scout) too, after Home: it is reachable from nowhere else (review of 2026-12-18).
+    static const int OPE[] = { MENU_BUSCAR, MENU_INICIO, MENU_EXPLORAR, MENU_FILMES, MENU_SERIES, MENU_GUIA, MENU_BIBLIOTECA, MENU_AJUSTES };
+    for (i = 0; i < (int)(sizeof OPE / sizeof OPE[0]); i++) if (mostra(OPE[i])) ordem[n++] = OPE[i];
+    return n;
+  }
   if (ajustes_home_nuviofy()) {
     // Casa (2026-12-11): Discover (the Scout page) joins the top bar, right after Home.
     // Casa (2026-12-12): and so does TV, which from the top of the home could not be reached at all.
@@ -1548,6 +1580,7 @@ static int topoLista(int *ordem) {
 // The Search pill is a square icon, except in the Nuviofy layout, where it is a word and
 // Settings is the only icon.
 static int topoBuscaIcone(int i) {
+  if (ajustes_home_opera()) return i == MENU_AJUSTES || i == MENU_BUSCAR;   // Casa (2026-12-18): Opera, two icons
   return ajustes_home_nuviofy() ? i == MENU_AJUSTES : i == MENU_BUSCAR;
 }
 
@@ -1560,7 +1593,7 @@ static int topoIndice(const int *ordem, int n, int id) {
 // LEFT/RIGHT: the profile circle is the first in the row, the pill comes after.
 static void topoMover(int dir) {
   int ordem[NV_MENU_FOCOS + 1], n = 0, k, p = 0;
-  if (!ajustes_home_nuviofy()) ordem[n++] = MENU_RODAPE;   // Nuviofy has no profile circle
+  if (!ajustes_home_nuviofy() || ajustes_home_opera()) ordem[n++] = MENU_RODAPE;   // Nuviofy has no profile circle; Opera has it (Casa 2026-12-18)
   n += topoLista(ordem + n);
   for (k = 0; k < n; k++) if (ordem[k] == linha) p = k;
   p += dir;
@@ -1611,6 +1644,9 @@ static void topoMedir(TopoTira *t) {
 // Left edge of the strip: centred on the screen, Nuviofy included (owner 07/12/2026:
 // "in mezzo come faceva Nuvio RS").
 static float topoX0(const TopoTira *t) {
+  // Casa (2026-12-18): Opera kept the pill at the top right, just left of the clock, as Debrid Stream; the owner wants it
+  // centred like every other home, so Opera now uses the same centre. The island still opens left of the pill
+  // when it is wide (ilha.c, operaEspaco), in the room between the profile circle and the pill.
   return floorf((NV_TELA_W - t->larg) * 0.5f);
 }
 
@@ -1684,7 +1720,16 @@ static void topoCapsula(const TopoCapsula *c, float x0, float y, int foco, float
   GfxRect r = { x0 + c->x, y, c->w, TOPO_PILULA_H };
   float ca = limita01(c->a) * a;
   if (ca <= 0.004f || c->w <= 0.5f) return;
+  // Casa (2026-12-18): with glass on, both capsules are Liquid Glass: the focus a light lens (no halo: the bar
+  // clips it) and the selection the quiet white step with a faint ring. The ink stays light (topoDesenhar).
+  // Casa (2026-12-19): the focus capsule is the solid #F3F2EF one again, with dark ink (approved preview); with glass
+  // the selection keeps the quiet glass step.
+  if (ajustes_vidro() && !foco) {
+    gfx_vidro_botao_sel(r, 0.5f, 1.0f, ca);
+    return;
+  }
   gfx_cor(r, 0.5f, 0xf3 / 255.0f, 0xf2 / 255.0f, 0xef / 255.0f, (foco ? 1.0f : .18f) * ca);
+  if (foco) gfx_vidro_foco_visto(r, 0.5f, ca);   // Casa (2026-12-19): OK press pulse
 }
 
 static void topoDesenhar(void) {
@@ -1701,6 +1746,12 @@ static void topoDesenhar(void) {
   // Closed, the opacity the screen asked for applies (0 outside the home); when opening it is born on the veil ramp,
   // and when closing it goes back there.
   a = fmaxf(tvPilAlfa, anim_suave(desliza));
+  if (a > 0.01f) {   // Casa (2026-12-18): see menu_topo_esquerda
+    topoVistoEm = SDL_GetTicks();
+    topoVistoX = (x0 - TOPO_TRILHA) * NV_MENU_ESCALA;
+    topoVistoAv = (TOPO_X + TOPO_H) * NV_MENU_ESCALA;
+    topoVistoXD = (g.x + g.w) * NV_MENU_ESCALA;   // Casa (2026-12-19): see menu_topo_direita
+  }
   if (a <= 0.01f) {
     // Hidden: a strip on the top edge opens on hover, like the collapsed rail.
     if (ponteiro_ativo()) ponteiro_alvo(0, 0, NV_TELA_W, MK(20.0f), ponteiroLinha, NULL, destino, 0);
@@ -1715,7 +1766,7 @@ static void topoDesenhar(void) {
     ponteiro_alvo(g.x, g.y, g.w, g.h, NULL, NULL, 0, 0);
   }
   desenhaMaterial(&g, a);
-  if (!ajustes_home_nuviofy()) {   // Casa (07/12/2026): Nuviofy has no profile circle
+  if (!ajustes_home_nuviofy() || ajustes_home_opera()) {   // Casa (07/12/2026): Nuviofy has no profile circle; Opera has it, top left (2026-12-18)
     desenhaMaterial(&gAv, a);
     // The profile: the avatar is the size of a pill, inside its track circle
     // (CHIP_D = TAB_PILL_H); on focus it gets the light ring.
@@ -1736,6 +1787,7 @@ static void topoDesenhar(void) {
     // selection arrives, then #121316 as the focus capsule covers the pill.
     fm = focos ? limita01(topoFoc.a) * topoCobre(px, t.ws[k], &topoFoc) : 0.0f;
     sm = limita01(topoSel.a) * topoCobre(px, t.ws[k], &topoSel);
+    // Casa (2026-12-19): the focus capsule is solid again with glass too, so the ink goes dark as before 18/12.
     tr = anim_mistura(0xf3, 0x12, fm) / 255.0f;
     tg = anim_mistura(0xf2, 0x13, fm) / 255.0f;
     tb = anim_mistura(0xef, 0x16, fm) / 255.0f;

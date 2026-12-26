@@ -168,6 +168,9 @@ void stream_definir_lista(const Stream *lista, int n);
 // Reused list: keeps the age of the addons' original answer. The metadata cache cannot give a new
 // validity to an old signed link.
 void stream_definir_lista_idade(const Stream *lista, int n, Uint32 idade);
+// Casa (2026-12-18): the same, but keeping every item at its index (no duplicate removal). For a
+// prepared snapshot whose indices the caller already holds (app.c, next episode).
+void stream_definir_lista_idade_exata(const Stream *lista, int n, Uint32 idade);
 // APPENDS the sources of ONE addon to the current list, without replacing it (#221): the public search
 // adds each addon that answers. The indices of those already there do NOT change (the verification in
 // progress, the playing source, the preferred and the excluded ones keep applying); the DISPLAY ORDER is
@@ -207,6 +210,10 @@ int  stream_n_candidatas(void);
 // stream_lista_do_alvo also returns 0 when the list is empty or unstamped: in doubt, the answer is "not
 // yours", and the cost of erring on this side is one extra search.
 void stream_definir_alvo(const char *id);
+// Casa (2026-12-18): names of a title (localized, original, aliases) for the exact-word title check
+// (fontetitulo.h). `id` may carry season and episode; only the part before ':' counts. A few titles
+// are kept at once, so the player's title and the page being browsed do not erase each other.
+void stream_titulos_acrescentar(const char *id, const char *titulo);
 int  stream_lista_do_alvo(const char *id);
 // Discards the list because it is from another target. `porque` only goes into the log.
 void stream_invalidar(const char *porque);
@@ -320,6 +327,7 @@ int  stream_automatico_excluir_irmas(int indice);
 //
 // A new list zeroes this (stream_definir_lista): the index of yesterday's list points to another source today.
 void stream_preferir(int indice);
+void stream_preferir_auto(int indice);   // Casa (2026-12-18): automatic memory, language first (streams.c)
 int  stream_preferida(void);
 
 // How many ms ago the list arrived. The playback links of the debrid services are SIGNED AND EXPIRE: using a link
@@ -363,6 +371,8 @@ long stream_pontos(const Stream *s);
 int  stream_e_mp4(const Stream *s);
 // R9b: what the screen shows (1/0; -1 = unknown, the default, does not penalise).
 void stream_definir_tela(int hdr, int dv);
+// Casa (2026-12-18): what the screen said about Dolby Vision: 1 yes, 0 no, -1 unknown.
+int stream_tela_dv(void);
 // Android: -1 unknown, 0 no 3840x2160 decoder, 1 supported. Does not filter the manual sheet.
 void stream_definir_decoder4k(int hevc, int avc, int vp9, int av1);
 // Media3 error in the automatic mode: do not repeat the size/codec in this list. `renderer` says where the error
@@ -432,6 +442,7 @@ StreamfitClasse stream_fit_folha_estado(int indice, StreamfitResultado *saida);
 // REAL network measurement of the host of `s`, now (the "Abrindo fonte" card expanded). 0 = no measurement: l1/l2 empty.
 int stream_fit_abrindo(const Stream *s, char *l1, size_t n1, char *l2, size_t n2);
 int  stream_folha_aberta(void);
+int  stream_folha_fechou_voltar(void);   // Casa (2026-12-18): last close was Back, read once
 // SOURCE DETAILS (#355): modal over the sheet with the addon's full text. Opened with Info / YELLOW / I on the focused
 // row; while open it swallows the keyboard (Voltar/OK close only it).
 int  stream_detalhe_aberto(void);

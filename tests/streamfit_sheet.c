@@ -11,6 +11,12 @@ static uint64_t fixtureNow(void) { return fakeNow; }
 #undef streamfit_agora_ms
 #include <assert.h>
 /* Parts/P2P are unavailable in this source-sheet-only fixture. */
+// Casa (2026-12-18): streams.c now also reads partial addon tabs, the original language and the
+// dead-source version; none of those files is linked in this sheet-only fixture.
+int addons_parcial_abas(AddonAba *out, int max) { (void)out; (void)max; return 0; }
+unsigned addons_parcial_rev(void) { return 0; }
+const char *extras_idioma_original(void) { return ""; }
+unsigned fontesmortas_versao(void) { return 0; }
 const char *ajustes_p2p_url(void) { return ""; }
 int partes_disponivel(void) { return 0; }
 const PartesLista *partes_sessao_lista(void) { return NULL; }
@@ -56,6 +62,7 @@ static const char *qualidadeTeste = "Automatica";
 static int prioridadeTeste;
 const char *ajustes_qualidade(void) { return qualidadeTeste; }
 int ajustes_fonte_texto_addon(void) { return 0; }
+int ajustes_fonte_grupo_idioma(void) { return 0; }   // Casa (2026-12-18)
 // Externals that the build/automatic path pulls since #402/#409: without a stub,
 // dynamic_lookup leaves them NULL and the sheet dies before the first assert. The
 // sheet was already breaking at HEAD, unrelated to #205.
@@ -120,9 +127,14 @@ static Stream source(int id,long mb,uint64_t exact,int h) {
   snprintf(s.arquivo,sizeof s.arquivo,"file-%d.mp4",id);return s;
 }
 static uint64_t sizeAt(int kbps) { return (uint64_t)kbps*1000*7200/8; }
-static void expect(const int *expected,int count) {
-  assert(nOrdem==count);for(int i=0;i<count;i++) assert(ordem[i]==expected[i]);
+static void expectAt(const int *expected,int count,int line) {
+  // Casa (2026-12-18): print both orders on a mismatch, so a failure says which call and what changed.
+  int ok=nOrdem==count;for(int i=0;ok&&i<count;i++) ok=ordem[i]==expected[i];
+  if(!ok){fprintf(stderr,"expect line %d: got",line);for(int i=0;i<nOrdem;i++)fprintf(stderr," %d",ordem[i]);
+    fprintf(stderr," want");for(int i=0;i<count;i++)fprintf(stderr," %d",expected[i]);fprintf(stderr,"\n");}
+  assert(ok);
 }
+#define expect(e,c) expectAt((e),(c),__LINE__)
 static void sourceKey(Uint32 type, SDL_Keycode key, int repeat) {
   SDL_Event event = {0};
   event.type = type; event.key.keysym.sym = key; event.key.repeat = repeat;
@@ -294,20 +306,22 @@ int main(void) {
   // A service tab never enters the source partition or source-index space.
   filtro=-1;montar(automaticaDaFolha());const int services[]={-2,-3};expect(services,2);
   filtro=0;montar(automaticaDaFolha());expect(incremental,6);
+  // Casa (2026-12-18): since d28ff9e77 the sheet rebuilds only when folhaRevisao moves; the real code bumps it
+  // whenever it marks a source out of cache, so every direct foraCache change below does the same.
   // #205: a card "outside the cache" stays at the END of its own quality group, not
   // dumped after all the groups. And the focused card that has just become outside-the-
   // cache takes the focus with it (foraCacheFoco, as verificarUma does).
-  lista[2].foraCache=1;
+  lista[2].foraCache=1;atomic_fetch_add(&folhaRevisao,1);
   { const int regra[]={3,1,0,5,2,4};montar(automaticaDaFolha());expect(regra,6); }
   // The focus follows the card: the change arrives as it really arrives, the thread marks
   // foraCache and the index, without mounting in the middle, and the update pins the focus
   // by the index with the Y of the layout from BEFORE.
-  lista[2].foraCache=0;montar(automaticaDaFolha());expect(incremental,6);
-  lista[2].foraCache=1;
+  lista[2].foraCache=0;atomic_fetch_add(&folhaRevisao,1);montar(automaticaDaFolha());expect(incremental,6);
+  lista[2].foraCache=1;atomic_fetch_add(&folhaRevisao,1);
   atomic_store(&foraCacheFoco,2);
   stream_folha_atualizar(.016f,0);
   assert(filtrado(foco)==2); // o foco seguiu a carta para o lugar novo
-  lista[2].foraCache=0;montar(automaticaDaFolha());expect(incremental,6);
+  lista[2].foraCache=0;atomic_fetch_add(&folhaRevisao,1);montar(automaticaDaFolha());expect(incremental,6);
   foco=linhaDe(2); // the next section starts from the focus on card 2, as before
   stream_atualizar_lista(sources,5);assert(filtrado(foco)==focused);
   { const int reaberta[]={3,1,2,0,4};expect(reaberta,5); } // the best one (3) returns as the first line
@@ -356,8 +370,9 @@ int main(void) {
   { int seen0=linhaDe(0),seen1=linhaDe(1),seen2=linhaDe(2); assert(seen0>=0 && seen2>=0 && seen1>seen0 && seen1>seen2); }
   // The focused row opens the connection line even when there is no file name.
   { int r=linhaDe(2); lista[2].arquivo[0]=0; assert(!arquivoDa(&lista[2])[0]);
-    foco=r; grupo=1; abreFoco=1; nOrdem=r; float h=alturaLinha(2,-1);
-    assert(h>=FOLHA_LINHA_H+FOLHA_FIT_H-.01f); nOrdem=r+1; float o=alturaLinha(2,-1);
+    // Casa (2026-12-18): alturaLinha now takes the opening fraction (porLinha computes it): 1 for the focused row, 0 for a closed one.
+    foco=r; grupo=1; abreFoco=1; nOrdem=r; float h=alturaLinha(2,-1,1.0f);
+    assert(h>=FOLHA_LINHA_H+FOLHA_FIT_H-.01f); nOrdem=r+1; float o=alturaLinha(2,-1,0.0f);
     assert(o<FOLHA_LINHA_H+FOLHA_MARCA_H+.01f); montar(automaticaDaFolha()); }
   stream_fit_duracao("tt3",0,SF_DUR_DESCONHECIDA);stream_folha_abrir();
   assert(fitTexto(0,txt,sizeof txt)==SF_DESCONHECIDA && !strcmp(txt,"Conexão: duração do título desconhecida"));

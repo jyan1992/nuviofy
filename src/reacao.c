@@ -198,10 +198,12 @@ static void mesclarNotasSimkl(const SimklNota *src, int n) {
 
 // Per frame from the main loop. Cheap: no network here (the thread is in simkl.c).
 // WHEN: right after Simkl is linked or the profile changes, then every 6 h while the app stays open.
+static void avisoNotaSoltar(void);   // Casa (2026-12-18): see avisoNota
 void reacao_simkl_passo(unsigned agoraMs) {
   static int perfilVisto = -999, ligado, pedindo;
   static unsigned proximoMs, inicioMs;
   static SimklNota lote[SIMKL_NOTAS_MAX];
+  avisoNotaSoltar();   // Casa (2026-12-18): every frame, main thread; see avisoNota
   if (!simkl_ativo()) { ligado = 0; pedindo = 0; return; }
   // Casa (2026-12-14): on a profile change wait a few seconds before asking, so the previous profile's batch
   // has been dropped (simkl_esquecer) and can never land in the new profile's file.
@@ -372,6 +374,10 @@ static struct {
   int    foco;
   int    estrelas;               // focus on the star row (UP); DOWN goes back to the pills
   int    nota;                   // 1 to 10 in half stars; 0 = no choice yet
+  // Casa (2026-12-18): the "Rating saved" card (step 2) draws the stars, so the arrows must move them (the owner pressed a
+  // thumb at the end of a film and then could not change the stars). Moved there, the new value waits here until OK, Back
+  // or the count, so each half-star press does not send a rating to Trakt/Simkl.
+  int    notaPend;
   // 0 = liked / did not like; 1 = "send a message?" (only with a source rec).
   int    passo;
   int    escrevendo;             // the on-screen keyboard is open because of this card
@@ -437,8 +443,10 @@ static void fecharTeclado(void) {
   c.escrevendo = 0;
 }
 
+static void salvarNotaPendente(void);
 void reacao_fechar(void) {
   fecharTeclado();
+  salvarNotaPendente();   // Casa (2026-12-18): the player closing the card keeps stars moved on it, like Back does
   c.aberto = 0;
   oferecido[0] = 0;
   durVista = durEstavel = 0.0;
@@ -489,6 +497,20 @@ static float notaMola(float atual, float alvo, float dt, float rigidez) {
   return atual + (alvo - atual) * (1.f - expf(-rigidez * dt));
 }
 
+// Casa (2026-12-18): the "Rating saved" pill waits for the card to close. Shown with the card open it sat on top of
+// the card's key hints (bottom right, where the clock lives), and the card already says "Rating saved" with its own
+// Undo. Kept outside `c`, which abrir() clears; a profile switch drops it.
+static struct { int tem; uint64_t sessao; char titulo[160]; } avisoNota;
+static void avisoNotaSoltar(void) {
+  IlhaAcao acao = {0};
+  if (!avisoNota.tem || c.aberto) return;
+  avisoNota.tem = 0;
+  if (!perfis_sessao_atual(avisoNota.sessao)) return;
+  acao.icone = "aj_star"; acao.frase = i18n("Avaliação salva"); acao.titulo = avisoNota.titulo;
+  acao.tipo = ILHA_INFO; acao.desfazer = desfazerNota;
+  ilhaacao_feita(&acao);
+}
+
 static void confirmarNota(int nota) {
   snprintf(anterior.id, sizeof anterior.id, "%s", c.alvo);
   snprintf(anterior.tipo, sizeof anterior.tipo, "%s", c.midia);
@@ -497,11 +519,18 @@ static void confirmarNota(int nota) {
   reacao_nota_definir(c.alvo, nota);
   // Preserve the direct reply to a recommendation, even for an episode score.
   if (strchr(c.alvo, ':') && c.rec > 0) recresp_responder(c.rec, reacao_nota_para_reacao(nota), NULL);
-  IlhaAcao acao = {0};
   c.nota = nota; c.notaA = nota; c.varredura = 0;
-  acao.icone = "aj_star"; acao.frase = i18n("Avaliação salva"); acao.titulo = c.titulo;
-  acao.tipo = ILHA_INFO; acao.desfazer = desfazerNota;
-  ilhaacao_feita(&acao);
+  avisoNota.tem = 1; avisoNota.sessao = c.sessao;
+  snprintf(avisoNota.titulo, sizeof avisoNota.titulo, "%s", c.titulo);
+  avisoNotaSoltar();   // right away when the card is already closed (Back, countdown, player closing)
+}
+
+// Casa (2026-12-18): see notaPend.
+static void salvarNotaPendente(void) {
+  if (!c.notaPend) return;
+  c.notaPend = 0;
+  if (!c.aberto || !perfis_sessao_atual(c.sessao)) return;   // a profile switch drops it: never rate on the wrong profile
+  if (c.nota >= 1 && c.nota <= 10 && c.nota != reacao_nota(c.alvo)) confirmarNota(c.nota);
 }
 
 static void responder(const char *imdb, int v, int nota);
@@ -595,7 +624,7 @@ void reacao_player_atualizar(float dt, Uint32 agora, const CatItem *ci, int ehSe
   // THE COUNT: 8 s since opening or the last key. Only in the player.
   if (c.escrevendo) { teclado_atualizar(dt, agora); c.desde = agora; }
   if (c.aberto && !perfis_sessao_atual(c.sessao)) c.aberto = 0;
-  if (c.aberto && !c.modoDetalhe && agora - c.desde >= REACAO_TIMEOUT_MS) c.aberto = 0;
+  if (c.aberto && !c.modoDetalhe && agora - c.desde >= REACAO_TIMEOUT_MS) { salvarNotaPendente(); c.aberto = 0; }   // Casa (2026-12-18)
   // STABLE DURATION, the same guard as posplay: the provisional duration of the first
   // instant must not let "half the film" reach 15 s.
   if (dur - durVista > 2.0 || durVista - dur > 2.0) { durVista = dur; durEstavel = 0.0; }
@@ -678,14 +707,26 @@ int reacao_evento(const SDL_Event *e, int controlesVisiveis) {
   if (e->key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) return 1;
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) {
+    salvarNotaPendente();       // Casa (2026-12-18): stars moved on the saved card are kept, as the hint "Close" implies
     c.aberto = 0;               // pula; a pendencia fica
     return 1;
   }
   if (c.passo == 2) {
     c.desde = ultimoAgora;
     if (!strchr(c.alvo, ':')) {
-      if (k == SDLK_LEFT) c.desfazerFoco = 1;
-      if (k == SDLK_RIGHT) c.desfazerFoco = 0;
+      // Casa (2026-12-18): LEFT/RIGHT move the stars this card shows (half a star a press); they used to only move the
+      // focus off and on "Undo", the card's one button. The button turns into "Save" while a change is waiting.
+      if (k == SDLK_LEFT || k == SDLK_RIGHT) {
+        if (!c.nota) c.nota = reacao_nota(c.alvo);
+        c.notaA = notaVisivel();
+        if (k == SDLK_LEFT && c.nota > 1) c.nota--;
+        if (k == SDLK_RIGHT && c.nota < 10) c.nota++;
+        c.varredura = ultimoAgora;
+        c.notaPend = c.nota != reacao_nota(c.alvo);
+        c.desfazerFoco = 1;
+        return 1;
+      }
+      if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && c.notaPend) { salvarNotaPendente(); return 1; }
       if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
         if (c.desfazerFoco) ilhaacao_botao(1);
         c.aberto = 0;
@@ -1077,9 +1118,11 @@ static void ilhaNotaDesenhar(float baseY, float a) {
   float fy = y + h - (salvo || ep ? 106 : 76);
   gfx_cor((GfxRect){tx, fy, 642, 1}, 0, 1, 1, 1, .08f * a);
   if (salvo && !ep) {
-    float dw = notaBotao(tx, fy + 21, "Desfazer", "pl_rotate-ccw", c.desfazerFoco, a, 0);
+    // Casa (2026-12-18): with stars moved and not yet saved, the one button saves them (see notaPend).
+    const char *acao = c.notaPend ? "Salvar" : "Desfazer";
+    float dw = notaBotao(tx, fy + 21, acao, c.notaPend ? "aj_check" : "pl_rotate-ccw", c.desfazerFoco, a, 0);
     if (c.aberto && a > .99f && a < 1.01f) ponteiro_alvo(tx, fy + 21, dw, 56, ponteiroDesfazer, NULL, 1, 0);
-    const char *keys[] = {"OK", "Voltar"}, *labels[] = {"Desfazer", "Fechar"};
+    const char *keys[] = {"OK", "Voltar"}, *labels[] = {acao, "Fechar"};
     plrui_dicas(keys, labels, 2, tx + 642, fy + 49, 1, a);
   } else if (ep && salvo) {
     float sw = notaBotao(tx, fy + 21, "Salvar avaliação", NULL, c.tagFoco == TAG_N, a, 0);

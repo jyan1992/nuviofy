@@ -5,6 +5,7 @@
 // Routes are pinned to Jellyfin 10.9+ (the /Items/{id}?userId= item route and
 // the POST-only /QuickConnect/Initiate exist there). Older servers answer 404
 // on the item route and the title page stays with the row data.
+#include "resvideo.h"   // Casa (17/12/2026)
 #include "jellyfin.h"
 #include "dados.h"
 #include "js.h"
@@ -659,7 +660,7 @@ static void descreverFonte(const char *msi, const char *msf, Stream *s, int meto
                            const char *nomeFonte, const char *container, const char *servidor) {
   const char *p = msi + 1;
   char vcod[16] = "", acod[16] = "", faixa[24] = "";
-  int altura = 0, canais = 0;
+  int altura = 0, largura = 0, canais = 0;
   while ((p = elemento(p, msf)) != NULL) {
     const char *f = depoisElemento(p);
     char tipo[16] = "";
@@ -671,6 +672,7 @@ static void descreverFonte(const char *msi, const char *msf, Stream *s, int meto
         // Jellyfin 10.9+ says VideoRangeType (HDR10, DOVI...); Emby says VideoRange.
         if (!txtRaiz(p, f, "VideoRangeType", faixa, sizeof faixa)) txtRaiz(p, f, "VideoRange", faixa, sizeof faixa);
         altura = (int)numRaiz(p, f, "Height", 0);
+        largura = (int)numRaiz(p, f, "Width", 0);   // Casa (17/12/2026): for resvideo_altura
       } else if (!strcmp(tipo, "Audio") && !acod[0]) {
         txtRaiz(p, f, "Codec", acod, sizeof acod);
         canais = (int)numRaiz(p, f, "Channels", 0);
@@ -678,10 +680,8 @@ static void descreverFonte(const char *msi, const char *msf, Stream *s, int meto
     }
     p = f;
   }
-  if (altura >= 2000) s->altura = 2160;
-  else if (altura >= 1000) s->altura = 1080;
-  else if (altura >= 700) s->altura = 720;
-  else s->altura = altura;
+  // Casa (17/12/2026): width OR height (resvideo.h): a scope 1080p (1920x800) was filed as 720p.
+  s->altura = resvideo_altura(largura, altura);
   s->dolbyVision = strstr(faixa, "DOVI") != NULL;
   {
     char *u;

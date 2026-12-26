@@ -28,8 +28,10 @@ static const struct { const char *nivel, *rotulo; } NIVEIS[] = {
 
 static struct { const char *rotulo, *gravidade; } linhas[PG_MAX];
 static int  nLinhas;
-static char idPedido[16];
-static char idEmCurso[16];
+// Casa (2026-12-18): 24 like the callers' buffers; at 16 a longer id never matched itself, so every frame reset
+// the lines and started a new search.
+static char idPedido[24];
+static char idEmCurso[24];
 static int  fioVivo;
 static pthread_t fio;
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
@@ -83,7 +85,7 @@ static const char *dominante(const char *ini, const char *fim) {
 // The fix is the same pattern as desc_episodios/desc_episodios_pendente: instead of giving
 // up, the thread looks again before dying and restarts if the target changed.
 static void *buscar(void *arg) {
-  char url[160], id[16];
+  char url[160], id[24];
   char *corpo;
   (void)arg;
   for (;;) {
@@ -145,7 +147,8 @@ void parental_pedir(const char *imdbPedido) {
   // "tt17491088:1:6" and the API answers 400 to that id: the guide never appeared in any
   // series, and with no log (rede_baixar returns NULL). The ARC uses the series' one.
   char imdb[24];
-  if (!imdbPedido || imdbPedido[0] != 't') return;
+  // Casa (2026-12-18): only IMDb ids ("tt..."): "tmdb:123" also starts with 't' and asked the API for "tmdb".
+  if (!imdbPedido || imdbPedido[0] != 't' || imdbPedido[1] != 't') return;
   snprintf(imdb, sizeof imdb, "%s", imdbPedido);
   { char *dp = strchr(imdb, ':'); if (dp) *dp = 0; }
   pthread_mutex_lock(&trava);
@@ -156,14 +159,18 @@ void parental_pedir(const char *imdbPedido) {
   snprintf(idEmCurso, sizeof idEmCurso, "%s", imdb);
   fioVivo = 1;
   pthread_mutex_unlock(&trava);
-  if (pthread_create(&fio, NULL, buscar, NULL) != 0) fioVivo = 0;
-  else pthread_detach(fio);
+  if (pthread_create(&fio, NULL, buscar, NULL) != 0) {
+    // Casa (2026-12-18): under the lock, and the id forgotten so the next request tries again.
+    pthread_mutex_lock(&trava);
+    fioVivo = 0; idPedido[0] = 0;
+    pthread_mutex_unlock(&trava);
+  } else pthread_detach(fio);
 }
 
 int parental_e_de(const char *imdb) {
   char id[24];
   int r;
-  if (!imdb || imdb[0] != 't') return 0;
+  if (!imdb || imdb[0] != 't' || imdb[1] != 't') return 0;
   snprintf(id, sizeof id, "%s", imdb);
   { char *dp = strchr(id, ':'); if (dp) *dp = 0; }
   pthread_mutex_lock(&trava);

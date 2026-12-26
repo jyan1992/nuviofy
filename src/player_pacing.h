@@ -13,4 +13,7 @@ static inline int player_ui_frame(int open, int rects, int others) {
 static inline unsigned player_frame_wait(int ui, unsigned elapsed) {
   return ui && elapsed < 16u ? 16u - elapsed : 0u;
 }
+/* Casa (2026-12-17): bare full-hole frames presented before main.c stops swapping (Android). Covers a
+ * triple-buffered queue with margin, so the buffer on screen is a bare one too. */
+#define NV_FURO_QUADROS_ANTES 4
 #endif

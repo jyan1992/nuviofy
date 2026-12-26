@@ -22,7 +22,7 @@ static void abrir(int indice) {
 
 static void marcar(void) {
   SDL_Event e = {0};
-  maisAcoes = 1;
+  // Casa (2026-12-18): the action group (maisAcoes) is gone, every action is always in the row.
   for (botao = 0; botao < nBotoes(); botao++)
     if (acaoEm(botao) == ACAO_ASSISTIDO) break;
   assert(botao < nBotoes());

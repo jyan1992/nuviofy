@@ -37,6 +37,14 @@
 // CURLcode 28 without resolving arrives here as REDE_CURL_DNS_LENTO.
 #define REDE_CURL_DNS_LENTO 1028
 #define REDE_SAUDE_ARRANQUE 60000u
+// Casa (2026-12-18): GitHub #13, "the internet connection lost like 10 times in 30 mins" on a Fire TV with a weak
+// Wi-Fi where other apps played fine. A slow link does not fail, it times out: images and addons that go past their
+// timeout on two hosts within 3 s were enough to show "No internet" over the movie and "Internet back" a moment later.
+// A sequence made ONLY of timeouts (CURLcode 28, and the DNS timeout after start-up) now needs 6 failures over 15 s;
+// a hard failure in it (DNS error, refused, TLS, dropped connection) keeps the old 3 failures over 3 s, so a house
+// that really went offline is still announced in seconds.
+#define REDE_SAUDE_FALHAS_LENTO 6
+#define REDE_SAUDE_JANELA_LENTO 15000u
 
 typedef struct {
   int falhas;               // falhas de transporte seguidas
@@ -51,6 +59,7 @@ typedef struct {
   unsigned seq;             // sobe a cada troca de estado
   unsigned inicio;          // ms of the first note (0 = none yet)
   int temInicio;
+  int duras;                // Casa (2026-12-18): failures of the sequence that were not a timeout
 } RedeSaude;
 
 // The core: a request finished. `ok` 1 = transport ok, 0 = transport
@@ -58,6 +67,8 @@ typedef struct {
 int  rede_saude_passo(RedeSaude *s, int ok, unsigned host, unsigned agoraMs);
 // Same, for a failure that is only a DNS timeout (ignored at start-up).
 int  rede_saude_passo_dns(RedeSaude *s, unsigned host, unsigned agoraMs);
+// Casa (2026-12-18): same, for a failure that is only a timeout (CURLcode 28): a slow link, see REDE_SAUDE_FALHAS_LENTO.
+int  rede_saude_passo_lento(RedeSaude *s, unsigned host, unsigned agoraMs);
 
 // For rede.c: the result of a request. `codigo` is the CURLcode (0 = ok) or,
 // on wasm, 0 for a response and 6 for "no response". Codes that are not transport

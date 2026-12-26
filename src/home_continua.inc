@@ -378,6 +378,7 @@ static void desenhaContinuaNuv(int r, float cardY, float corte, float grupoFil, 
       else cwnPe(&k, q, raio, aA, corte);
       cwnFechada(&k, vis, q, raio, aF, corte);
       cwnProgresso(q, raio, k.prog, 1.0f, corte);
+      veuFileira(r, q, raio / q.h);   // Casa (2026-12-17): row without the focus at 70% (home.c)
       if (aA > 0.004f) {
         cwnRecorte(q.x, q.y, q.w, q.h, corte);
         cwnAberta(&k, q, textoW, aA);

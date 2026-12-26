@@ -32,6 +32,8 @@ float ajustes_espaco_titulos(void)  { return 1.0f; }
 int ajustes_rotulos_poster(void) { return 1; }
 int ajustes_hero_fonte(void) { return config; }
 const char *fil_hero_fonte(void) { return "auto"; }
+const char *fil_hero_fonte2(void) { return ""; }   // Casa (2026-12-18): stub, the test no longer linked
+int ajustes_titulos_cartaz(void) { return 0; }       // Casa (2026-12-18): stub for hashAjustes
 int fil_limite(void) { return 20; }
 int fil_n(void) { return 0; }
 const char *fil_chave(int i) { (void)i; return ""; }

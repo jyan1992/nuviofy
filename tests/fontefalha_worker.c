@@ -3,6 +3,10 @@
 #define SDL_MAIN_HANDLED
 #include "../src/streams.c"
 #include "stub_player_source_actions.h"
+// Casa (2026-12-18): streams.c now reads the original language (extras.c) and marks out-of-cache sources by type
+// (fontesmortas.c); neither file is linked here and the worker never reaches them for real.
+const char *extras_idioma_original(void) { return ""; }
+void fontesmortas_marcar_tipo(const Stream *s, int tipo) { (void)s; (void)tipo; }
 #include <assert.h>
 
 typedef struct { int servico, arquivo; char hash[48]; } Pedido;
@@ -208,7 +212,11 @@ static void identidadeEDedup(void) {
   resetar(); FonteFalhaConfig c = cfg(1, 0, 2);
   Stream l[] = {fonte(&c, 0, "hash-a", 0), fonte(&c, 1, "hash-a", 0),
                 fonte(&c, 0, "hash-a", 1), fonte(&c, 0, "hash-b", 0)};
-  stream_definir_lista(l, 4); duplicar = 1;
+  // Casa (2026-12-18): the normal entry now drops the same hash/file from another addon (Debrid Stream
+  // duplicate rule); the exact entry keeps every row, so the worker's own skip/refund stays covered.
+  stream_definir_lista(l, 4); assert(stream_n() == 3);
+  stream_definir_lista_idade_exata(l, 4, 0); assert(stream_n() == 4);
+  duplicar = 1;
   FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 1, -1); assert(s);
   int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 0);
@@ -259,7 +267,10 @@ static void cachePertenceAoServico(void) {
 static void hashCanonicoEAplicacaoSobreposta(void) {
   resetar(); FonteFalhaConfig c = cfg(1, 0, 2);
   Stream l[] = {fonte(&c, 0, "AABBCC", 4), fonte(&c, 1, "aabbcc", 4), fonte(&c, 0, "AABBCC", 5)};
-  stream_definir_lista(l, 3);
+  // Casa (2026-12-18): the normal entry drops the case-only duplicate from the other addon; the exact entry
+  // keeps it, so the worker's canonical-hash check is still the one under test.
+  stream_definir_lista(l, 3); assert(stream_n() == 2);
+  stream_definir_lista_idade_exata(l, 3, 0); assert(stream_n() == 3);
   FonteFalhaSessao *s = fontefalha_sessao_nova(&c, 1, -1); assert(s);
   int idx, serv; char url[4096]; unsigned ger = stream_lista_geracao();
   assert(verificar(s, ger, &idx, &serv, url) == FONTEFALHA_PROXIMA && idx == 0);

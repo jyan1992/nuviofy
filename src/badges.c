@@ -291,11 +291,13 @@ int badges_cor_selo(const char *id, float *r, float *g, float *b) {
 // disappears at 3 m. Below ~0.12 luminance the border lightens toward white until it
 // reaches there (~3:1, the minimum for component outlines); the ink follows the brand
 // colour. Legibility comes from the white artwork over the dark base.
-float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h, float a) {
+// Casa (2026-12-18): the inner margins became parameters so the title page can draw the chips as tall as the age and
+// content circles (owner, Mi Box: "i badge hanno dimensioni diverse rispetto ai parental"); the sources sheet keeps 6/3.
+static float selosInterno(uint64_t mask, float x, float y, float maxW, float h, float padX, float sobra, float a) {
   // Inner 6 px on the sides and 3 px at top and bottom, 6 px corner. Border 1.5 px at 60%
   // and ink at 16% (01/10, sheet "very crude"): the seal stays coloured, it just stops
   // shouting louder than the source name.
-  const float padX = 6.0f, sobra = 3.0f, ch = h + sobra * 2.0f, raio = 6.0f / ch;
+  const float ch = h + sobra * 2.0f, raio = 6.0f / ch;
   float start = x;
   size_t i;
   for (i = 0; i < NB; i++) if ((mask & (UINT64_C(1) << i)) && art[i].image[0]) {
@@ -336,6 +338,16 @@ float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h
     x += p.w + 8.0f;
   }
   return x > start ? x - start - 8.0f : 0.0f;
+}
+
+float badges_desenhar_selos(uint64_t mask, float x, float y, float maxW, float h, float a) {
+  return selosInterno(mask, x, y, maxW, h, 6.0f, 3.0f, a);
+}
+
+// Casa (2026-12-18): chips `hChip` tall with their top at `yTopo` and the mark art `hArte` tall inside.
+float badges_desenhar_selos_chip(uint64_t mask, float x, float yTopo, float maxW, float hChip, float hArte, float a) {
+  const float sobra = (hChip - hArte) * 0.5f;
+  return selosInterno(mask, x, yTopo + sobra, maxW, hArte, 12.0f, sobra, a);
 }
 
 // LABEL WITH THE FORMAT WORD SWAPPED FOR THE MARK ("Sem HDR" -> "Sem" + logo). The label

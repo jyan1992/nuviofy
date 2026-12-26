@@ -289,6 +289,8 @@ char *metaprov_meta_cinemeta_com(const char *tipo, const char *id, int seg,
   return c;
 }
 
+int metaprov_nuvio_primeiro(const char *id) { return idDoNuvio(id) && !nuvioPausado(); }
+
 char *metaprov_meta(const char *tipo, const char *id, int seg_cine, int *prov) {
   return metaprov_meta_com(tipo, id, seg_cine, metaprov_get_rede, NULL, prov);
 }

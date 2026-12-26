@@ -100,7 +100,9 @@ static void comporGenero(char *dst, size_t tam, const char *tipo,
     if (p > a) {
       // Casa (2026-12-15): each genre in the interface language, like the package catalogue (catalogo.c).
       char g[64];
-      snprintf(g, sizeof g, "%.*s", (int)(p - a), a);
+      // Casa (2026-12-19): decoded, not copied raw: an escaped genre ("Variet\u00e0") showed its escape on screen.
+      // An element cut by the 600-byte raw buffer decodes to nothing: skip it instead of writing an empty " · ".
+      if (!js_cadeia_curta(a - 1, g, sizeof g) || !g[0]) { if (*p) p++; continue; }
       q = snprintf(dst + k, tam - (size_t)k, " · %s", generoFn ? generoFn(g) : g);
       if (q < 0 || (size_t)(k + q) + 1 >= tam) { dst[tam - 1] = 0; return; }
       k += q;

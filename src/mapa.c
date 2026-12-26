@@ -1208,6 +1208,9 @@ static void generosLocais(const char *g, MapaSemente *s) {
 
 static void obraDoItem(const CatItem *ci, int indice, MapaObra *o) {
   memset(o, 0, sizeof *o);
+  // Casa (2026-12-18): callers pass cat_item() straight in, and it is NULL for an instant during a catalog swap
+  // (same window that crashed the title page on the Mi Box). An empty work is what the callers already get for a miss.
+  if (!ci) return;
   snprintf(o->imdb, sizeof o->imdb, "%s", !strncmp(ci->imdb, "tt", 2) ? ci->imdb : "");
   if (!strncmp(ci->imdb, "tmdb:", 5)) o->tmdb = atol(ci->imdb + 5);
   snprintf(o->tipo, sizeof o->tipo, "%s", !strcmp(ci->tipo, "series") ? "series" : "movie");
@@ -1223,6 +1226,8 @@ static void obraDoItem(const CatItem *ci, int indice, MapaObra *o) {
 static void sementeDoItem(const CatItem *ci, int indice, int origem, MapaSemente *s) {
   int i;
   memset(s, 0, sizeof *s);
+  // Casa (2026-12-18): last guard against a NULL cat_item() passed straight in (catalog swap).
+  if (!ci) return;
   obraDoItem(ci, indice, &s->obra);
   s->origem = origem;
   generosLocais(ci->genero, s);
@@ -1324,7 +1329,8 @@ static int coletar(MapaSemente *s, int max, unsigned *vistos, int *nVistos,
     int idx;
     if (!sv || jaTem(s, n, sv->id, sv->titulo)) continue;
     idx = itemPorImdb(sv->id);
-    if (idx >= 0) { sementeDoItem(cat_item(idx), idx, MAPA_ORIGEM_LISTA, &s[n++]); continue; }
+    // Casa (2026-12-18): cat_item() is NULL for an instant during a catalog swap; then the saved copy below is used.
+    if (idx >= 0 && cat_item(idx)) { sementeDoItem(cat_item(idx), idx, MAPA_ORIGEM_LISTA, &s[n++]); continue; }
     memset(&s[n], 0, sizeof s[n]);
     snprintf(s[n].obra.imdb, sizeof s[n].obra.imdb, "%s", sv->id);
     snprintf(s[n].obra.tipo, sizeof s[n].obra.tipo, "%s", sv->tipo);
@@ -1346,7 +1352,8 @@ static int coletar(MapaSemente *s, int max, unsigned *vistos, int *nVistos,
       p = pontuacaoItem(ci);
       if (p > mp) { mp = p; melhor = i; }
     }
-    if (melhor < 0) break;
+    // Casa (2026-12-18): stop if the catalog was swapped under us (cat_item() NULL) instead of adding an empty seed.
+    if (melhor < 0 || !cat_item(melhor)) break;
     sementeDoItem(cat_item(melhor), melhor, MAPA_ORIGEM_ALTA, &s[n++]);
   }
   // What the person has already started never comes back as a suggestion.
@@ -1952,7 +1959,8 @@ static int vizColetarAmigos(MapaVizAmigo *a, int max) {
     if (k < n) continue;
     memset(&a[n], 0, sizeof a[n]);
     idx = itemPorImdb(ev->imdb);
-    if (idx >= 0) obraDoItem(cat_item(idx), idx, &a[n].obra);
+    // Casa (2026-12-18): a NULL cat_item() (catalog swap) falls back to the event's own data below.
+    if (idx >= 0 && cat_item(idx)) obraDoItem(cat_item(idx), idx, &a[n].obra);
     else {
       snprintf(a[n].obra.imdb, sizeof a[n].obra.imdb, "%s", ev->imdb);
       snprintf(a[n].obra.tipo, sizeof a[n].obra.tipo, "%s", !strcmp(ev->tipo, "series") ? "series" : "movie");

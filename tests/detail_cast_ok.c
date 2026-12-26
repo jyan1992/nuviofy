@@ -65,7 +65,7 @@ int main(void) {
   for (layout = 0; layout < HOME_LAYOUT_N; layout++) {
     // Casa (13/12): Cinema and Nuviofy report themselves as Modern here, on
     // purpose (see ajustes_home_layout), so they have no case of their own.
-    if (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY) continue;
+    if (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY || layout == HOME_LAYOUT_OPERA) continue;   // Casa (2026-12-18): + Opera
     FILE *f = fopen(settings, "w");
     assert(f);
     fprintf(f, "homeLayoutLocal %d\ntrailerHero 1\n", layout);
@@ -164,7 +164,7 @@ int main(void) {
   for (layout = 0; layout < HOME_LAYOUT_N; layout++) {
     // Casa (13/12): Cinema and Nuviofy report themselves as Modern here, on
     // purpose (see ajustes_home_layout), so they have no case of their own.
-    if (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY) continue;
+    if (layout == HOME_LAYOUT_CINEMA || layout == HOME_LAYOUT_NUVIOFY || layout == HOME_LAYOUT_OPERA) continue;   // Casa (2026-12-18): + Opera
     FILE *f = fopen(settings, "w");
     assert(f);
     fprintf(f, "homeLayoutLocal %d\ntrailerHero 1\n", layout);

@@ -50,6 +50,9 @@ typedef struct {
   float insetEsq;           // left inset of the body header (the title); 0 = 28
   int semSombra;            // 1 = material sem a sombra caida (Fontes)
   int tituloLeve;           // 1 = delicate title (PLR_TIT_*): Medium one step down, polished grey
+  // Casa (2026-12-18): alpha of a near-opaque veil in the solid material's colour laid over the glass core
+  // (0 = plain glass). The sources sheet over a playing or waiting video was see-through on the Mi Box.
+  float opaco;
 } PlrIlhaPedido;
 
 // Delicate title (#205, "Central de controle"): #A8ADB5 on the dark glass (~8:1).

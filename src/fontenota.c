@@ -209,6 +209,21 @@ static int bandeiraDeAudio(const char *t, const char *pais) {
   return 0;
 }
 
+// Casa (2026-12-18): "iT" IS iTunes, NOT ITALIAN. Release names write the source as "iT"
+// ("WEB-DL.2160p.iT.DV5"), and AIOStreams turns that token into an Italian flag and an
+// Italian entry in its language list. The owner got "The.Dog.Stars.(2026).WEB-DL.2160p.iT.
+// DV5.Ukr.Eng.mkv 🇬🇧🇮🇹🇺🇦" as an Italian 4K: inside, two Ukrainian tracks and one English,
+// no Italian. With the exact-case token "iT" and no Italian word anywhere, Italian evidence
+// (flag or declared list) does not count.
+int fontenota_it_itunes(const char *t) {
+  const char *q;
+  int achou = 0;
+  if (!t) return 0;
+  for (q = t; (q = strstr(q, "iT")) != NULL; q++)
+    if ((q == t || !prende((unsigned char)q[-1])) && !prende((unsigned char)q[2])) { achou = 1; break; }
+  return achou && !palavra(t, "ita") && !palavra(t, "italian") && !palavra(t, "italiano");
+}
+
 int fontenota_idioma(const char *t, const char *pref) {
   const Lingua *l = NULL;
   if (!t || !pref || !pref[0]) return FN_IDIOMA_NADA;
@@ -216,7 +231,8 @@ int fontenota_idioma(const char *t, const char *pref) {
     if (ling_casa(LINGUAS[k].cod, pref)) { l = &LINGUAS[k]; break; }
   if (!l) return FN_IDIOMA_NADA;
   for (int i = 0; l->palavras[i]; i++) if (palavraDeAudio(t, l->palavras[i])) return FN_IDIOMA_EXPLICITO;
-  for (int i = 0; l->bandeiras[i]; i++) if (bandeiraDeAudio(t, l->bandeiras[i])) return FN_IDIOMA_EXPLICITO;
+  if (!(ling_casa(l->cod, "it") && fontenota_it_itunes(t)))
+    for (int i = 0; l->bandeiras[i]; i++) if (bandeiraDeAudio(t, l->bandeiras[i])) return FN_IDIOMA_EXPLICITO;
   if (palavraDeAudio(t, "dual audio") || palavraDeAudio(t, "dual-audio") || palavraDeAudio(t, "dualaudio") ||
       palavraDeAudio(t, "dual") || palavraDeAudio(t, "multi audio") || palavraDeAudio(t, "multi-audio") ||
       palavraDeAudio(t, "multi"))
@@ -249,6 +265,7 @@ int fontenota_idioma_outro(const char *t, const char *pref, const char *original
     if (ling_casa(l->cod, pref) || (original && original[0] && ling_casa(l->cod, original))) continue;
     for (int i = 0; l->palavras[i]; i++)
       if (termoSeguro(l->palavras[i]) && palavraDeAudio(t, l->palavras[i])) return 1;
+    if (ling_casa(l->cod, "it") && fontenota_it_itunes(t)) continue;   // Casa (2026-12-18): see fontenota_it_itunes
     for (int i = 0; l->bandeiras[i]; i++) if (bandeiraDeAudio(t, l->bandeiras[i])) return 1;
   }
   return 0;
@@ -315,6 +332,10 @@ void fontenota_avaliar(const FonteNotaEntrada *e, FonteNota *n) {
 
   n->idioma = !e->idiomaPref || !e->idiomaPref[0] ? FN_IDIOMA_NADA
             : e->temIdiomaDeclarado ? e->idiomaDeclarado : fontenota_idioma(t, e->idiomaPref);
+  // Casa (2026-12-18): an addon's declared "Italian" that only comes from the iTunes tag.
+  if (n->idioma == FN_IDIOMA_EXPLICITO && e->temIdiomaDeclarado && ling_casa(e->idiomaPref, "it") &&
+      fontenota_it_itunes(t))
+    n->idioma = FN_IDIOMA_NADA;
   n->ptsIdioma = n->idioma == FN_IDIOMA_EXPLICITO ? FN_PTS_IDIOMA : n->idioma == FN_IDIOMA_DUAL ? FN_PTS_IDIOMA_DUAL : 0;
   // Casa (2026-12-16): only another language and not the preferred one (nor dual/multi) costs a
   // step and a half, so a foreign 4K falls below a 1080p in the preferred language and above a

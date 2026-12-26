@@ -362,7 +362,15 @@ static int puxarPerfis(PedidoPerfis *pedido) {
              ? (strcmp(b, "true") == 0) : 0); }
       recebidos++;
     }
-    if (recebidos > 0) { memcpy(tmp, recebida, sizeof tmp); novos = recebidos; }
+    if (recebidos > 0) {
+      // Casa (2026-12-18): the new list arrives without PINs (they come from the locks call below). If that call
+      // failed, a PIN-protected profile (the parents' one) was published and cached as open until the next good
+      // cycle. Each profile keeps its previous lock until the locks call answers.
+      for (int i = 0; i < recebidos; i++)
+        for (int k = 0; k < novos; k++)
+          if (tmp[k].indice == recebida[i].indice) { recebida[i].temPin = tmp[k].temPin; break; }
+      memcpy(tmp, recebida, sizeof tmp); novos = recebidos;
+    }
   }
   free(r);
 
@@ -391,7 +399,9 @@ static int puxarPerfis(PedidoPerfis *pedido) {
 publicar:
   if (!perfis_sessao_travar(pedido->sessao)) return 0;
   if (!pedidoPerfisAtual(pedido)) { perfis_sessao_destravar(); return 0; }
-  memcpy(lista, tmp, sizeof lista); n = novos;
+  // Casa (2026-12-18): the UI thread reads lista/n without the lock. Every sync cycle pulled
+  // the same list and rewrote it, so a frame could draw a half-copied name; copy only on change.
+  if (n != novos || memcmp(lista, tmp, sizeof lista)) { memcpy(lista, tmp, sizeof lista); n = novos; }
   snprintf(dono, sizeof dono, "%s", novoDono);
   if (publicarCache) gravarCache();
   printf("[perfis] %d perfil(is), dono=%s, ativo=%d\n", n, dono, ativo);

@@ -3618,6 +3618,59 @@ int addons_consulta_consultar(const AddonsConsulta *snapshot, const char *id, co
   *out = resultado; return n;
 }
 
+// Casa (2026-12-18): "Test add-on sources" (Reddit request: find and switch off dead add-ons without listing them by hand
+// in the sources sheet). Asks ONE add-on of a captured snapshot for the streams of a well-known title, through the same
+// fioFontes path as the real search (same URL, ids, parsing, debrid context). BLOCKS: call it from a worker. Movie
+// tt0111161 when the add-on declares movie streams, else series tt0903747 S1E1. Returns the number of sources (>= 0, may be
+// 0), -1 = no usable response (error, timeout or truncated), -2 = cancelled or the profile session changed, -3 = the
+// add-on does not serve the test titles (off, no stream resource, other types). *ms gets the elapsed time. The count is of
+// sources PARSED from the answer (before the app's own filters); *uteis, when given, is how many of them the app would
+// actually offer (stream_fonte_disponivel), so a torrent add-on without debrid is not mistaken for a dead one.
+int addons_consulta_n(const AddonsConsulta *snapshot) { return snapshot ? snapshot->n : 0; }
+// Casa (2026-12-18): add-on i of the SNAPSHOT (not of the live list): 1 when it is on and may serve streams; copies its address.
+int addons_consulta_stream(const AddonsConsulta *snapshot, int i, char *base, unsigned tam) {
+  if (!snapshot || i < 0 || i >= snapshot->n || !snapshot->addons[i].ativo || !snapshot->addons[i].fonte) return 0;
+  snprintf(base, tam, "%s", snapshot->addons[i].base);
+  return 1;
+}
+int addons_consulta_teste(const AddonsConsulta *snapshot, int i, int prazoS,
+                          int (*cancelado)(void *), void *ctx, unsigned *ms, int *uteis) {
+  const char *tipo, *id;
+  struct ArmFontes arm;
+  BaldeFonte balde = { .idx = i };
+  Uint32 inicio = SDL_GetTicks();
+  int n;
+  if (ms) *ms = 0;
+  if (uteis) *uteis = 0;
+  if (!snapshot || i < 0 || i >= snapshot->n) return -2;
+  if (!nv_perfil_sessao_atual(snapshot->sessao) || (cancelado && cancelado(ctx))) return -2;
+  if (candidatoStream(&snapshot->addons[i], "movie", "tt0111161")) { tipo = "movie"; id = "tt0111161"; }
+  else if (candidatoStream(&snapshot->addons[i], "series", "tt0903747:1:1")) { tipo = "series"; id = "tt0903747:1:1"; }
+  else return -3;
+  memset(&arm, 0, sizeof arm);
+  pthread_mutex_init(&arm.trava, NULL);
+  Consulta pedido = { .id = id, .tipo = tipo, .baldes = &balde, .nBaldes = 1,
+    .cancelado = cancelado, .ctx = ctx, .timeout = prazoS > 0 ? prazoS : 20,
+    .origens = snapshot->addons, .nOrigens = snapshot->n,
+    .sessao = snapshot->sessao, .congelada = 1, .arm = &arm };
+  pthread_mutex_init(&pedido.trava, NULL);
+  debrid_contexto_entrar(&snapshot->debrid);
+  fioFontes(&pedido);
+  debrid_contexto_sair();
+  pthread_mutex_destroy(&pedido.trava);
+  pthread_mutex_destroy(&arm.trava);
+  if (ms) *ms = SDL_GetTicks() - inicio;
+  n = balde.n;
+  if (uteis) {
+    debrid_contexto_entrar(&snapshot->debrid);
+    for (int k = 0; k < n; k++) if (stream_fonte_disponivel(&balde.achados[k])) (*uteis)++;
+    debrid_contexto_sair();
+  }
+  free(balde.achados);
+  if (consultaCancelada(&pedido)) return -2;
+  return balde.respondeu ? (n > 0 ? n : 0) : -1;
+}
+
 // LIST counts (not the query's), for "there is no one to ask".
 // LIST counts (not the query's), for "there is no one to ask".
 int addons_consultar_sessao(const char *id, const char *tipo, const char *base, int fios,

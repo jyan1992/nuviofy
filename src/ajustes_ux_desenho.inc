@@ -464,6 +464,7 @@ static int ajSegmentada(int op) {
   int n;
   // Casa (2026-12-11): Nuviofy has one style for every choice, the glass window (owner).
   if (ajNuvAtivo()) return 0;
+  if (op == AJ_HOME_LAYOUT) return 0;   // Casa (2026-12-18): its positions are not its values (ajOrdemValor); the editor handles that
   if (op < 0 || ajIptvMenu(op) || ajTipo(op) != AJL_ESC || op == AJ_LEG_LINGUA || op == AJ_LEG_LINGUA2 || op == AJ_AUD_LINGUA || op == AJ_AUD_LINGUA2 || op == AJ_FUNDO ||
       op == AJ_INTERFACE_MODO /* o seletor com alvos proprios permite sair de TV usando so o toque */ ||
       op == AJ_LOGO_APP /* abre o seletor com miniaturas de 64 px, como o icone do app */) return 0;

@@ -23,7 +23,10 @@ const char *legsync_acao_rotulo(int a) {
 }
 
 void legsync_audio_offset_texto(int ms, char *dst, unsigned tam) {
-  snprintf(dst, tam, "%+d ms", ms);
+  // Casa (2026-12-17): words instead of a signed number (owner: "if I put minus, what happens?").
+  if (ms < 0) snprintf(dst, tam, i18n("Áudio adiantado %d ms"), -ms);
+  else if (ms > 0) snprintf(dst, tam, i18n("Áudio atrasado %d ms"), ms);
+  else snprintf(dst, tam, "%s", i18n("Sem correção"));
 }
 
 static void segundos(int ms, char *dst, unsigned tam) {

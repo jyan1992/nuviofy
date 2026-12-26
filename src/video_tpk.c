@@ -209,6 +209,7 @@ static void escolherAudioPreferido(void) {
   int i, o, k;
   // Converting, the list is the file's and the track has already been chosen.
   if (cv.ativo || nAudio < 1) return;
+  memset(c, 0, sizeof c);   // Casa (17/12/2026): fields added to AudioCand start at "not known"
   for (i = 0; i < nAudio; i++) {
     const VideoFaixa *f = &faixaAudio[i];
     c[i].idioma = f->idioma; c[i].codec = f->codec; c[i].rotulo = f->rotulo; c[i].canais = f->canais;
@@ -882,6 +883,7 @@ static int trilhaPelaOrdem(void) {
   int num[MKV_MAX_FAIXAS], rec[MKV_MAX_FAIXAS];
   int i, n = 0, k, pode = convPossivel();
   if (!videoConvertivel()) return 0;
+  memset(c, 0, sizeof c);   // Casa (17/12/2026): fields added to AudioCand start at "not known"
   for (i = 0; i < mkvN && n < MKV_MAX_FAIXAS; i++) {
     if (mkvFx[i].tipo != 2) continue;
     rec[n] = faixaRecusada(&mkvFx[i]); num[n] = mkvFx[i].numero;
@@ -1595,9 +1597,9 @@ void video_bombear(void) {
       if (alvoMs >= 0) recon.alvo = alvoMs / 1000.0;
       if (!antes) { reconAudio = audioAtual; reconLeg = legAtual; }
       if (recon.tentativa != antes) {
-        printf("[video] conexao caiu (0x%x): tentativa %d/%d, espera %us\n",
+        printf("[video] conexao caiu (0x%x): tentativa %d/%d, espera %u ms\n",
                (unsigned)reconErroCod, recon.tentativa, NV_RECON_MAX,
-               nv_recon_espera_ms(recon.tentativa) / 1000u);
+               nv_recon_espera_ms(recon.tentativa));
         fflush(stdout);
       }
       bufferando = 0;

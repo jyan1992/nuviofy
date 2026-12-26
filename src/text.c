@@ -1785,7 +1785,8 @@ void txt_desenhar_borda(TxtLinha b, float x, float y, int borda, float alpha) {
   const float m = 4.f;  // margem para a estampa de +-2 e o canto AA
   float esc = gfx_px_por_unidade();
   int mw = (int)((b.w + 2.f * m) * esc + 0.5f), mh = (int)((b.h + 2.f * m) * esc + 0.5f);
-  if (esc <= 0.0f || mw < 4 || mh < 4 || !gfx_mini_alvo(&bordaMini, mw, mh)) {
+  // Casa (2026-12-18): inside another thumbnail target (home_aquecer) the nested one would end the outer one early.
+  if (esc <= 0.0f || mw < 4 || mh < 4 || gfx_mini_ativo() || !gfx_mini_alvo(&bordaMini, mw, mh)) {
     for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f, y + dir[i][1] * 2.f, alpha);
     return;
   }

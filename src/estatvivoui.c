@@ -29,6 +29,7 @@
 
 
 #include "anim.h"
+#include "resvideo.h"   // Casa (17/12/2026)
 
 // Match the clock's top and screen inset. Fixed sizes keep live samples from
 // moving the panel; reserve an internal footer at every size.
@@ -348,9 +349,9 @@ static void montarTela(int taxaKbps) {
   u = 0;
   if (ep && ep[0]) u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s", ep);
   else if (c && c->meta[0]) u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s", c->meta);
+  // Casa (17/12/2026): the same class rule everywhere (resvideo.h): width OR height, so 1920x800 is 1080p.
   if (h > 0 && u < sizeof tela.sub)
-    u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s%s", u ? " · " : "",
-                          h >= 2000 || w >= 3200 ? "4K" : h >= 1000 ? "1080p" : h >= 700 ? "720p" : "SD");
+    u += (size_t)snprintf(tela.sub + u, sizeof tela.sub - u, "%s%s", u ? " · " : "", resvideo_rotulo(w, h));
   if (s) snprintf(tela.addon, sizeof tela.addon, "%s", s->provedor);
   if (w > 0 && h > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%d × %d", w, h);
   else if (s && s->altura > 0) snprintf(tela.resolucao, sizeof tela.resolucao, "%dp", s->altura);

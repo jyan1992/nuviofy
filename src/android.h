@@ -61,6 +61,9 @@ char *android_listar_players(void);
 // is (static text) and a counter of presented frames. Only the SDL thread
 // calls it.
 void android_etapa(const char *nome);
+// Casa (18/12/2026): the EGL context was lost (SDL_RENDER_DEVICE_RESET): reopen the app in a
+// new process instead of drawing with dead textures (GitHub #13).
+void android_reabrir_processo(void);
 // HTTP THROUGH THE ANDROID STACK (#266/#332, NuvioActivity.httpPedir). Fallback to
 // libcurl for simple requests: GET/POST with headers "Nome: valor" separated
 // by '\n'. Returns the body (malloc, with 0 at the end; *n = bytes) and *status = HTTP;

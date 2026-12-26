@@ -56,6 +56,7 @@ void player_aprender_creditos(void);
 int player_indice(void);
 const char *player_linha_episodio(void);
 int player_pediu_fontes(void);
+void player_pedir_sair(const char *porque);   // Casa (2026-12-18): same exit as Back
 // Switch to the existing VOD path: 1 = OK on the warning, 2 = automatic skip.
 int player_pediu_proxima_fonte(void);
 // The explanation of the wait in the player's island (inicio.h, #202): text already translated
@@ -360,6 +361,8 @@ void player_dir(const char *dir);
 void player_shot_estado(Uint32 agora, float pos, float dur, int tocando, int botao,
                         int barraFoco, int soBarra);
 void player_shot_foco(int botao, int barra);
+// Casa (2026-12-18): the person's pause, so a shot can show the paused frame behind the glass (pausavidro.h).
+void player_shot_pausa_pessoa(int sim);
 void player_shot_toast(Uint32 agora, const char *texto, const char *icone, int ambar, int modo);
 void player_shot_esconder(void);
 const char *player_shot_toast_texto(Uint32 agora);

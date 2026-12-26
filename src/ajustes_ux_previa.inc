@@ -261,15 +261,22 @@ static AjMini ajMiniPadrao(void) {
 }
 static float ajPreviaLayout(float x, float y, float w) {
   AjMini m = ajMiniPadrao(), o[HOME_LAYOUT_N];
-  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Dinâmica", "Cinema", "Nuviofy" };
-  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Dinâmica", "Cinema", "Nuviofy" };   // v2: o nome inteiro esta no titulo
+  static const char *const N[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // Casa (2026-12-18): + Opera; Dinamica shown as Essencial
+  static const char *const N2[HOME_LAYOUT_N] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // v2: o nome inteiro esta no titulo
   int i, sel = valor[AJ_HOME_LAYOUT];
   if (ajEditandoLinha(AJ_HOME_LAYOUT)) sel = uxPendente;
   // Casa: a miniatura do Cinema usa a geometria da Moderna.
-  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : sel;
+  m.lay = sel == HOME_LAYOUT_CINEMA || sel == HOME_LAYOUT_NUVIOFY || sel == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : sel;
   ajMiniHome(m, x, y, w);
-  for (i = 0; i < HOME_LAYOUT_N; i++) { o[i] = m; o[i].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY ? HOME_LAYOUT_MODERNA : i; }
-  return w * 9.0f / 16.0f + 16.0f + ajOpcoesMini(o, ajMiniRotuloV2 ? N2 : N, HOME_LAYOUT_N, sel, x, y + w * 9.0f / 16.0f + 16.0f, w);
+  // Casa (2026-12-18): the minis follow the list's screen order (ajOrdemValor: Nuviofy, Opera, then the others).
+  const char *Nord[HOME_LAYOUT_N];
+  const int nVis = nValores(AJ_HOME_LAYOUT);   // Casa (2026-12-18): the three listed layouts only
+  for (int pos = 0; pos < nVis; pos++) {
+    i = ajOrdemValor(AJ_HOME_LAYOUT, pos);
+    o[pos] = m; o[pos].lay = i == HOME_LAYOUT_CINEMA || i == HOME_LAYOUT_NUVIOFY || i == HOME_LAYOUT_OPERA ? HOME_LAYOUT_MODERNA : i;
+    Nord[pos] = (ajMiniRotuloV2 ? N2 : N)[i];
+  }
+  return w * 9.0f / 16.0f + 16.0f + ajOpcoesMini(o, Nord, nVis, ajOrdemPos(AJ_HOME_LAYOUT, sel), x, y + w * 9.0f / 16.0f + 16.0f, w);
 }
 static float ajPreviaHome(float x, float y, float w) {
   ajMiniHome(ajMiniPadrao(), x, y, w);

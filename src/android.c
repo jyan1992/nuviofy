@@ -347,6 +347,9 @@ static int chamaBool(const char *nome, const char *assin, const char *s, int i, 
   return ok;
 }
 
+// Casa (18/12/2026): GitHub #13, see NuvioActivity.reabrirContextoPerdido.
+void android_reabrir_processo(void) { chamaBool("reabrirContextoPerdido", "()Z", NULL, 0, 0); }
+
 int android_st_teclado(const char *inicial, int max) {
   return chamaBool("abrirTeclado", "(Ljava/lang/String;I)Z", inicial ? inicial : "", max, 1);
 }

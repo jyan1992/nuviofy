@@ -403,6 +403,8 @@ static int uxEvento(SDL_Keycode k) {
         uxPendente = limita(uxOp, uxPendente + d * OPCOES[uxOp].passo);
       else {
         int ant = uxPendente;
+        // Casa (2026-12-18): up/down walk the list in screen order (ajOrdemValor), not by stored value.
+        uxPendente = ajOrdemPos(uxOp, uxPendente);
         do uxPendente += d;
         // Casa (2026-12-14): the library-source rows of an unlinked account are no longer skipped: the focus lands on
         // them (they are drawn dimmed, with the reason) and OK explains it (see uxAplicar). Skipping them silently was
@@ -410,6 +412,7 @@ static int uxEvento(SDL_Keycode k) {
         while (uxOp == AJ_TEX_MB && uxPendente >= 0 && uxPendente < nValores(uxOp) && texAcima(uxPendente));
         if (uxPendente < 0) uxPendente = 0;
         if (uxPendente >= nValores(uxOp)) uxPendente = nValores(uxOp) - 1;
+        uxPendente = ajOrdemValor(uxOp, uxPendente);
         if (uxOp == AJ_TEX_MB && texAcima(uxPendente)) uxPendente = ant;
       }
     }

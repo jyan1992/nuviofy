@@ -102,7 +102,7 @@ class H(BaseHTTPRequestHandler):
                 return
             if p in ("/manifest", "/manifest.json"):
                 return self.corpo(b'{"name":"Repo Teste","scrapers":['
-                                  b'{"id":"bom","name":"Bom","filename":"prov/bom.js","supportedTypes":["movie","tv"]},'
+                                  b'{"id":"bom","name":"Bom","filename":"prov/bom.js","supportedTypes":["movie","tv"],"contentLanguage":["it"]},'
                                   b'{"id":"lento","name":"Lento","filename":"prov/lento.js","supportedTypes":["movie"]}]}')
             if p == "/manifest-vazio":
                 return self.corpo(b'{"name":"Vazio","scrapers":[]}')

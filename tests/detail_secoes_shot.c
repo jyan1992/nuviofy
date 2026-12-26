@@ -524,8 +524,15 @@ int main(int argc, char **argv) {
 
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): on Linux the shaders are GLES2 (gl_compat.h), so the context must be too (as homelayouts_shot.c).
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: secoes novas da pagina de titulo",
                             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
@@ -891,7 +898,8 @@ int main(int argc, char **argv) {
   quadros(60);
   snprintf(nome, sizeof nome, "%s-23-filme-botao-trailer.png", saida);
   gravar(nome);
-  botao = nBotoesTodos() - 1; for (int w = 0; w < 12; w++) { quadros(5); SDL_Delay(150); }
+  // Casa (2026-12-18): nBotoesTodos() is gone with the action group, nBotoes() is now the whole row.
+  botao = nBotoes() - 1; for (int w = 0; w < 12; w++) { quadros(5); SDL_Delay(150); }
   quadros(40);
   snprintf(nome, sizeof nome, "%s-24-filme-botao-trailer-foco.png", saida);
   gravar(nome);

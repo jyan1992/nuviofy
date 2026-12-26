@@ -81,6 +81,9 @@ unsigned col_hash_estrutura(void);
 // Identity-based grouping: two collections can have the same display title.
 void col_chave_pasta(const ColFolder *pasta, char *dst, unsigned n);
 int col_grupo_chave(const char *chave, int *indices, int max);
+// Casa (2026-12-17): kinds of content in a folder, from its sources: bit 1 = movies, bit 2 = series.
+// A source of unknown kind counts as both, so a folder is never hidden from a tab by mistake.
+int col_pasta_tipos(int i);
 int col_grupo_forma_chave(const char *chave);
 int col_grupo(const char *nome, int *indices, int max);
 // THE FOLDER ORDER of a group's row, by the row's choice (fil_ordem, fileiras.h): receives the indices as col_grupo_chave returns them and sorts them IN PLACE. FIL_ORD_LISTA does nothing. The YEAR is that of the folder's TITLE (nv_ano_meta): the folder has no date field, and without a year it goes to the end, in the order it already had. The seed fixes the shuffle: the home assembly uses its own and the test its own, so the random order is stable from one frame to the next and reproducible.

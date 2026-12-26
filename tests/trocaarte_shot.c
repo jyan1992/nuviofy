@@ -129,7 +129,7 @@ static void abrirPagina(void) {
 static void abrirTroca(void) {
   int i, l = -1;
   nivel = 0;
-  maisAcoes = 1;   // layouts agrupados: o grupo aberto
+  // Casa (2026-12-18): the action group (maisAcoes) is gone, every action is always in the row.
   botao = nBotoes() - 1;
   assert(acaoEm(botao) == ACAO_MAIS);
   quadros(10);
@@ -165,8 +165,15 @@ int main(int argc, char **argv) {
 
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): on Linux the shaders are GLES2 (gl_compat.h), so the context must be too (as homelayouts_shot.c).
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   janela = SDL_CreateWindow("Nuvio: trocar arte", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
   assert(janela);

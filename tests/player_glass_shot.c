@@ -14,6 +14,7 @@
 #include "catalogo.h"
 #include "nvtmp.h"
 #include "player.h"
+#include "pausavidro.h"   // Casa (2026-12-18)
 #include "idioma.h"
 #include "pausao.h"
 #include "ajustes.h"
@@ -60,7 +61,17 @@ static void salvar(const char *id) {
   SDL_Surface *s = SDL_CreateRGBSurface(0, LW, LH, 24, 0xff, 0xff00, 0xff0000, 0);
   int y; unsigned char *p, *t;
   glFinish(); glBindFramebuffer(GL_FRAMEBUFFER, fbo); glPixelStorei(GL_PACK_ALIGNMENT, 1);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): GLES 2 reads only RGBA: read it whole and keep the three colours.
+  { unsigned char *q = malloc((size_t)LW * LH * 4), *d = s->pixels;
+    int i;
+    glReadPixels(0, 0, LW, LH, GL_RGBA, GL_UNSIGNED_BYTE, q);
+    for (y = 0; y < LH; y++)
+      for (i = 0; i < LW; i++) memcpy(d + y * s->pitch + i * 3, q + ((size_t)y * LW + i) * 4, 3);
+    free(q); }
+#else
   glReadPixels(0, 0, LW, LH, GL_RGB, GL_UNSIGNED_BYTE, s->pixels);
+#endif
   p = s->pixels; t = malloc((size_t)s->pitch);
   for (y = 0; y < LH / 2; y++) {
     memcpy(t, p + y * s->pitch, (size_t)s->pitch);
@@ -344,7 +355,13 @@ int main(int argc, char **argv) {
   SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
   assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) == 0);
   IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+#ifdef NV_LINUX_DESKTOP
+  // Casa (2026-12-18): GLES 2 context on Linux (Xvfb in the legacy-shot container), as the other *_shot tests.
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
   SDL_Window *w = SDL_CreateWindow("Nuvio: player glass", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN); assert(w);
   SDL_GLContext gl = SDL_GL_CreateContext(w); assert(gl); SDL_GL_SetSwapInterval(0);
   glGenTextures(1, &fboTex); glBindTexture(GL_TEXTURE_2D, fboTex);
@@ -387,6 +404,42 @@ int main(int argc, char **argv) {
     player_shot_estado(relogio, 4360.0f, 9420.0f, 1, 0, 0, 0);
     quadros(60);
     salvar("osd");
+  }
+  // Casa (2026-12-18): the Liquid Glass bar (version D): nothing focused in the row, then Audio focused.
+  if (quer(argc, argv, "osd-liquido")) {
+    abrir(&filme); simular(3840, 1606, "", 1, 1);
+    quadros(10);
+    player_shot_estado(relogio, 4360.0f, 9420.0f, 1, 0, 0, 0);
+    quadros(60);
+    salvar("osd-liquido-play");
+    player_shot_foco(2, 0);   // PLR_AUDIO
+    quadros(40);
+    salvar("osd-liquido-audio");
+  }
+  // Casa (2026-12-18): paused by the person, with a bright test frame fed to pausavidro: the blurred
+  // picture must sit behind the bar and the clock, the right way up (warm top, cool bottom, red left).
+  if (quer(argc, argv, "osd-liquido-pausa")) {
+    static unsigned char px[192 * 80 * 4];
+    int x, y;
+    for (y = 0; y < 80; y++) for (x = 0; x < 192; x++) {
+      unsigned char *p = px + (y * 192 + x) * 4;
+      p[0] = (unsigned char)(x < 64 ? 230 : 40 + y);   // red block on the left
+      p[1] = (unsigned char)(y < 40 ? 180 : 60);       // top half warm, bottom half cool
+      p[2] = (unsigned char)(y < 40 ? 40 : 220);
+      p[3] = 255;
+    }
+    pausavidro_shot_quadro(px, 192, 80);
+    { VideoSimulacao v;
+      memset(&v, 0, sizeof v);
+      v.largura = 3840; v.altura = 1606; v.pronto = 1;
+      abrir(&filme); video_simular(&v); }
+    player_shot_video(1);
+    quadros(10);
+    player_shot_estado(relogio, 4360.0f, 9420.0f, 0, 0, 0, 0);
+    player_shot_pausa_pessoa(1);
+    quadros(20); SDL_Delay(400); quadros(40);
+    salvar("osd-liquido-pausa");
+    player_shot_video(0); simular(0, 0, "", 0, 0);
   }
   // The OSD over real 2.39:1 video (#fpsplayer, S90D): alpha hole 0 with the black
   // bars top and bottom, as the .tpk draws it.

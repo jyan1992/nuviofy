@@ -119,7 +119,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // Casa (2026-12-18): ass-kt 0.4.0 and the kotlin-stdlib 2.2 it brings are compiled by Kotlin 2.2, whose
+        // class metadata the 2.0.21 compiler here refuses to read; the classes themselves are compatible.
+        freeCompilerArgs += "-Xskip-metadata-version-check"
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
@@ -160,6 +165,10 @@ dependencies {
     } else {
         implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
     }
+    // Casa (2026-12-18): libass for ASS/SSA subtitles (AssLegenda.kt). peerless2012/libass-android, MIT; 0.4.0 is the
+    // last release built on Media3 1.8.0. Only ass-kt (libass and its Kotlin binding, no Media3 inside) is needed:
+    // the cues are made in AssLegenda, not by the ass-media renderers, so media3-ui/effect stay out of the app.
+    implementation("io.github.peerless2012:ass-kt:0.4.0")
     implementation("androidx.core:core-ktx:1.13.1")
     testImplementation("junit:junit:4.13.2")
 }

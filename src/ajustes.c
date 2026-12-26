@@ -758,6 +758,12 @@ typedef enum {
   AJ_SELO_ESTILO,   // Casa (2026-12-15): item 52, Details age badge, old TV badges (0, default) or official Italian age (1). LOCAL, append-only.
   AJ_SELO_ICONES,   // Casa (2026-12-15): Details page, content icons (violence, sex, language, drugs, fear) next to the age badge. V_LIGA, on by default. LOCAL, append-only.
   AJ_DOWNMIX,       // Casa (2026-12-16): Reddit (Historical_Ice_6826), surround audio mixed down to stereo by the app (DownmixAudioProcessor.kt). V_LIGA, off by default. Android-only, LOCAL, append-only.
+  AJ_SELO_IDADE,    // Casa (2026-12-17): Reddit (acamas125), the age badge on the Title page, home cards and highlight. V_LIGA, on by default. LOCAL, append-only.
+  AJ_HERO_PARADO,   // Casa (2026-12-17): Reddit (DanWsM), the highlight keeps its title while walking the rows. V_LIGA, off by default. LOCAL, append-only.
+  AJ_CARTAZ_TAM,    // Casa (2026-12-17): size of the posters in the Nuviofy home rows, small/medium (default)/large. LOCAL, append-only.
+  AJ_FONTE_GRUPO_IDIOMA, // Casa (2026-12-18): Sources sheet grouped by language (preferred, multi/none, others), as Debrid Stream. V_LIGA, on by default. LOCAL, append-only.
+  AJ_TITULOS_CARTAZ, // Casa (2026-12-18): names under the standing posters of the Nuviofy home (not Opera): never (default), only the focused card, all. One line. LOCAL, append-only.
+  AJ_RESUMO_FONTES, // Casa (2026-12-18): owner, the source summary of the Title page (found / ready at once) as pills, off by default (V_LIGA 1). LOCAL, append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -773,6 +779,8 @@ static const char *V_SELOS_PACOTE[] = { "Do Nuvio", "Pacote 1", "Pacote 2", "Pac
 // Selo de assistido: a ordem e a do disco (0 = Ligado do V_LIGA antigo vira Icone,
 // 1 = Desligado continua), entao o que ja foi gravado nao precisa migrar.
 static const char *V_EP_TAMANHO[] = { "Pequeno", "Médio", "Grande" };
+static const char *V_CARTAZ_TAM[] = { "Pequenos", "Médios", "Grandes" };   // Casa (2026-12-17): AJ_CARTAZ_TAM
+static const char *V_TITULOS_CARTAZ[] = { "Nunca", "Só no cartaz em foco", "Todos" };   // Casa (2026-12-18): AJ_TITULOS_CARTAZ
 static const char *V_SELO_VISTO[] = { "Ícone", "Desligado", "Escrito" };
 // "Listas e guias por URL": so o TAMANHO importa (nenhuma + LTV_URLS_MAX); o texto
 // de cada valor vem de urlTextoValor.
@@ -902,7 +910,7 @@ static const char *V_FONTE_MODELO[] = { "Personalizado", "Espanhol", "Português
 static const char *V_FONTE_ORDEM_USO[] = { "Não", "Para desempatar", "Ordem estrita" };
 // Mesmos IDs de VtLayout, usados tambem pelo arquivo de cada colecao.
 static const char *V_COLECAO_EXIBICAO[] = {
-  "Automático", "Grade", "Linha do tempo", "Ranking", "Saga", "Décadas", "Mural", "Vitrine", "Fluxo de capas"
+  "Automático", "Grade", "Linha do tempo", "Ranking", "Saga", "Décadas", "Mural", "Vitrine", "Fluxo de capas", "Fileiras"   // Casa (2026-12-18): new view appended last, stored IDs stay valid
 };
 _Static_assert(sizeof V_COLECAO_EXIBICAO / sizeof *V_COLECAO_EXIBICAO == VT_LAY_N,
                "collection settings and persisted view IDs must match");
@@ -985,7 +993,28 @@ static const char *V_POSTER_PROV[] = { "Desligado", "SpatialPosters", "RPDB", "M
 // era a do antigo tema de cor, que desde 03/10 se chama "Da arte"; a traducao
 // dela agora e a do layout. O valor gravado continua HOME_LAYOUT_DINAMICA.
 // Casa: "Cinema" (3), ver HOME_LAYOUT_CINEMA em ajustes.h.
-static const char *V_HOME_LAYOUT[] = { "Moderna", "Padrão", "Dinâmica", "Cinema", "Nuviofy" };
+// Casa (2026-12-18): + "Opera" (5), the Debrid Stream look on top of the Nuviofy home.
+static const char *V_HOME_LAYOUT[] = { "Moderna", "Padrão", "Essencial", "Cinema", "Nuviofy", "Opera" };   // Casa (2026-12-18): Dinamica shown as "Essencial"
+// Casa (2026-12-18): the owner wants the home layouts listed as Nuviofy, Opera, then the others. The stored value stays the
+// index above (homeLayoutLocal in every profile file), so only the ORDER ON SCREEN changes: these two map a position in
+// the list to the stored value and back. Every other choice keeps its natural order.
+// Casa (2026-12-18, evening): the owner keeps only three layouts on screen: Nuviofy, Opera and Dinamica, renamed
+// "Essenziale" (Essential). Moderna, Padrao and Cinema leave the list (their code stays, a stored 0/1/3 reads as
+// Nuviofy: see limita). nValores answers 3 for this option, a count of SCREEN POSITIONS, so every loop over the list
+// goes through ajOrdemValor; a stored value is checked against HOME_LAYOUT_N in limita, not against that count.
+static const int ORDEM_HOME_LAYOUT[] = { HOME_LAYOUT_NUVIOFY, HOME_LAYOUT_OPERA, HOME_LAYOUT_DINAMICA };
+#define AJ_HOME_LAYOUT_VISIVEIS ((int)(sizeof ORDEM_HOME_LAYOUT / sizeof *ORDEM_HOME_LAYOUT))
+static int ajOrdemValor(int op, int pos) {
+  if (op == AJ_HOME_LAYOUT) return pos >= 0 && pos < AJ_HOME_LAYOUT_VISIVEIS ? ORDEM_HOME_LAYOUT[pos] : HOME_LAYOUT_NUVIOFY;
+  return pos;
+}
+static int ajOrdemPos(int op, int v) {
+  if (op == AJ_HOME_LAYOUT) {
+    for (int k = 0; k < AJ_HOME_LAYOUT_VISIVEIS; k++) if (ORDEM_HOME_LAYOUT[k] == v) return k;
+    return 0;   // a hidden layout reads as the first position (Nuviofy)
+  }
+  return v;
+}
 // "Fonte automatica" (issue #130). O INDICE e o gravado (fonteAutoLocal) e o
 // FONTEAUTO_* de fonteauto.h: 0 = a regra de pontuacao, 1 = a primeira da
 // lista do addon, e so ela — o "Auto-play first source" do Nuvio.
@@ -1638,7 +1667,7 @@ static const Opcao OPCOES[AJ_N] = {
   ACAO("Chave do RPDB"),
   ACAO("Modelo de URL dos pôsteres"),
   ACAO("Testar pôsteres"),
-  ESC("Layout da home",             V_HOME_LAYOUT, 5), // local: ver V_HOME_LAYOUT
+  ESC("Layout da home",             V_HOME_LAYOUT, 6), // local: ver V_HOME_LAYOUT (Casa 2026-12-18: + Opera)
   ACAO("Chave do AllDebrid"),
   ACAO("Testar chave do AllDebrid"),
   ACAO("Chave do Real-Debrid"),
@@ -1951,6 +1980,12 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Estilo do selo de idade", V_SELO_ESTILO, 2),         // Casa (2026-12-15): item 52, local: seloEstiloLocal
   ESC("Ícones de conteúdo", V_LIGA, 2),                     // Casa (2026-12-15): local: seloIconesLocal
   ESC("Converter o áudio para estéreo", V_LIGA, 2),         // Casa (2026-12-16): local: downmixLocal
+  ESC("Selo de idade", V_LIGA, 2),                          // Casa (2026-12-17): local: seloIdadeLocal
+  ESC("Destaque parado", V_LIGA, 2),                        // Casa (2026-12-17): local: heroParadoLocal
+  ESC("Tamanho dos cartazes", V_CARTAZ_TAM, 3),             // Casa (2026-12-17): local: cartazTamLocal
+  ESC("Agrupar fontes por idioma", V_LIGA, 2),              // Casa (2026-12-18): local: fonteGrupoIdiomaLocal
+  ESC("Títulos sob os cartazes", V_TITULOS_CARTAZ, 3),      // Casa (2026-12-18): local: titulosCartazLocal
+  ESC("Resumo das fontes", V_LIGA, 2),                      // Casa (2026-12-18): local: resumoFontesLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2309,6 +2344,12 @@ static const char *CHAVE[] = {
   "seloEstiloLocal",     // Casa (2026-12-15): item 52, age badge style of the Details page
   "seloIconesLocal",     // Casa (2026-12-15): content icons next to the age badge of the Details page
   "downmixLocal",        // Casa (2026-12-16): surround to stereo, Android player
+  "seloIdadeLocal",      // Casa (2026-12-17): age badge shown or hidden
+  "heroParadoLocal",     // Casa (2026-12-17): static highlight
+  "cartazTamLocal",      // Casa (2026-12-17): poster size of the Nuviofy home
+  "fonteGrupoIdiomaLocal", // Casa (2026-12-18): Sources sheet grouped by language
+  "titulosCartazLocal",  // Casa (2026-12-18): names under the posters of the Nuviofy home
+  "resumoFontesLocal",   // Casa (2026-12-18): source summary pills on the Title page
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -2505,11 +2546,29 @@ static const int valorPadrao[] = {
 #include "ajustes_ux_padrao.inc"
 };
 static int performanceAutoVersao, vidroOpacVersao;
+// Casa (2026-12-18): the title-line ratings became opt-in (all Off from the factory, the green thumb stands alone).
+// A file saved before still holds the OLD factory set (IMDb, Rotten Tomatoes, Popcornmeter and Trakt On), written
+// whole by gravar() whether or not the person ever touched it. That exact set goes to the new default once; any other
+// set is a choice somebody made, and stays. notaTituloVersao marks the files (and profile copies) already seen.
+static int notaTituloVersao;
+static const int NT_PADRAO_ANTIGO[] = { 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1 };   // AJ_NT_IMDB .. AJ_NT_SCORE, V_LIGA
+static int notaTituloMigrar(int *v, const char *tem) {
+  int i, n = (int)(sizeof NT_PADRAO_ANTIGO / sizeof *NT_PADRAO_ANTIGO);
+  for (i = 0; i < n; i++)
+    if ((tem && !tem[AJ_NT_IMDB + i]) || v[AJ_NT_IMDB + i] != NT_PADRAO_ANTIGO[i]) return 0;
+  for (i = 0; i < n; i++) v[AJ_NT_IMDB + i] = valorPadrao[AJ_NT_IMDB + i];
+  return 1;
+}
 static const int performanceAuto[] = {
   AJ_AMPLIACAO_ALGO, AJ_AMPLIAR_UI, AJ_RESOLUCAO, AJ_GPU_EFEITOS,
   AJ_ANIM, AJ_VIDRO, AJ_VIDRO_FOSCO, AJ_VIDRO_QUALIDADE
 };
 static void performanceAutoMigrar(void) {
+  if (notaTituloVersao < 1) {   // Casa (2026-12-18): see notaTituloMigrar
+    if (notaTituloMigrar(valor, NULL)) printf("[ajustes] notas da linha do titulo: padrao antigo -> so o polegar\n");
+    notaTituloVersao = 1;
+    gravar();
+  }
   if (vidroOpacVersao < 1) {
     valor[AJ_VIDRO_OPAC] = 0;
     vidroOpacVersao = 1;
@@ -3078,6 +3137,7 @@ int ajustes_brilho_player(void)    { int v = valor[AJ_BRILHO_PLAYER]; return v <
 void ajustes_espelhar_enquetes(int ligado) { int n = ligado ? 0 : 1; if (valor[AJ_ENQUETES] != n) { valor[AJ_ENQUETES] = n; AJ_COM_ORIGEM(AJLOG_CENTRAL, gravar()); } }
 int ajustes_fonte_hdr(void)        { int v = valor[AJ_FONTE_HDR]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_fonte_ordem_addon(void)   { return valor[AJ_FONTE_ORDEM_ADDON] == 1; }
+int ajustes_fonte_grupo_idioma(void)  { return lig(AJ_FONTE_GRUPO_IDIOMA); }   // Casa (2026-12-18)
 int ajustes_fonte_texto_addon(void)   { return valor[AJ_FONTE_TEXTO] == 1; }
 // "Logo do titulo" (dono, 03/10, em teste): o layout do Nuvio com a logo do
 // conteudo no lugar do nome escrito em cada linha. Indice 2: o 0 e o 1 ja
@@ -3817,10 +3877,11 @@ float ajustes_hero_escala_info(void) { static const float e[3] = { 1.0f, 1.15f, 
 int ajustes_hero_tamanho(void) { int v = valor[AJ_HERO_TAMANHO]; return v >= 0 && v <= 2 ? v : 0; }
 int ajustes_home_layout(void) {
   int v = valor[AJ_HOME_LAYOUT];
-  return v >= 0 && v < HOME_LAYOUT_N && v != HOME_LAYOUT_CINEMA && v != HOME_LAYOUT_NUVIOFY ? v : HOME_LAYOUT_MODERNA;
+  return v >= 0 && v < HOME_LAYOUT_N && v != HOME_LAYOUT_CINEMA && v != HOME_LAYOUT_NUVIOFY && v != HOME_LAYOUT_OPERA ? v : HOME_LAYOUT_MODERNA;
 }
 int ajustes_home_cinema(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_CINEMA; }
-int ajustes_home_nuviofy(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_NUVIOFY; }
+int ajustes_home_nuviofy(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_NUVIOFY || valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_OPERA; }   // Casa (2026-12-18): Opera is a Nuviofy home
+int ajustes_home_opera(void) { return valor[AJ_HOME_LAYOUT] == HOME_LAYOUT_OPERA; }
 int ajustes_hero_arte_diferente(void) { return lig(AJ_HERO_ARTE_DIF); }
 int ajustes_hero_fonte(void) {
   int v = valor[AJ_HERO_FUNDO];
@@ -4039,7 +4100,13 @@ int ajustes_fundo_nuv(void)           { return lig(AJ_FUNDO_NUV) && ajustes_home
 int ajustes_amoled(void)              { return valor[AJ_FUNDO_NUV] == 2 && ajustes_home_nuviofy(); }   // Casa (2026-12-16)
 int ajustes_live_setas_lista(void)    { return valor[AJ_LIVE_SETAS] == 1; }   // Casa (2026-12-15)
 int ajustes_selo_oficial(void)        { return valor[AJ_SELO_ESTILO] == 1; }   // Casa (2026-12-15): item 52
+int ajustes_resumo_fontes(void)       { return lig(AJ_RESUMO_FONTES); }   // Casa (2026-12-18)
 int ajustes_selo_icones(void)         { return lig(AJ_SELO_ICONES); }   // Casa (2026-12-15): content icons of the Details badge line
+int ajustes_selo_idade(void)          { return lig(AJ_SELO_IDADE); }    // Casa (2026-12-17): R9, age badge can be hidden
+int ajustes_hero_parado(void)         { return lig(AJ_HERO_PARADO) && ajustes_hero_ligado(); }   // Casa (2026-12-17): R1, hero does not follow the rows
+// Casa (2026-12-17): 0 small, 1 medium (default), 2 large; a saved value out of range counts as medium.
+int ajustes_cartaz_tamanho(void)      { int v = valor[AJ_CARTAZ_TAM]; return v >= 0 && v <= 2 ? v : 1; }
+int ajustes_titulos_cartaz(void)      { int v = valor[AJ_TITULOS_CARTAZ]; return v >= 0 && v <= 2 ? v : 0; }   // Casa (2026-12-18)
 int ajustes_ps_continuar(void)        { return lig(AJ_PS_CONTINUAR); }
 int ajustes_dts_ac3(void)             { return valor[AJ_DTS_AC3] == 1; }
 // .tpk: HLS (o TS continuo e so a troca automatica de video_tpk.c) ou desligado.
@@ -4079,8 +4146,9 @@ int ajustes_botao_trailer(void)       { return lig(AJ_DET_TRAILER); }
 int ajustes_meta_externo(void)        { return lig(AJ_DET_META_EXT); }
 int ajustes_meta_so_cinemeta(void)    { return lig(AJ_DET_SO_CINEMETA); }
 
-int   ajustes_expandir_poster(void)   { return lig(AJ_EXPANDIR) || ajustes_home_cinema(); }   // Casa: Cinema sempre abre o cartaz
-float ajustes_expandir_poster_atraso(void) { return (float)valor[AJ_EXPANDIR_ATRASO]; }
+// Casa (2026-12-18): Opera opens the focused poster to 16:9 at once, as Debrid Stream's rows do.
+int   ajustes_expandir_poster(void)   { return lig(AJ_EXPANDIR) || ajustes_home_cinema() || ajustes_home_opera(); }   // Casa: Cinema sempre abre o cartaz
+float ajustes_expandir_poster_atraso(void) { return ajustes_home_opera() ? 0.0f : (float)valor[AJ_EXPANDIR_ATRASO]; }
 int   ajustes_navegacao_horizontal_rapida(void) { return lig(AJ_NAV_RAPIDA); }
 int   ajustes_borda_foco(void) { return lig(AJ_BORDA_FOCO); }
 
@@ -4348,6 +4416,8 @@ static const char *const *literaisDe(int op) {
 
 static int limita(int op, int v) {
   const Opcao *o = &OPCOES[op];
+  // Casa (2026-12-18): only the three listed layouts are valid; whoever had Moderna, Padrao or Cinema moves to Nuviofy.
+  if (op == AJ_HOME_LAYOUT) return ajOrdemPos(op, v) || v == ORDEM_HOME_LAYOUT[0] ? v : HOME_LAYOUT_NUVIOFY;
   if (o->tipo == OP_ESCOLHA) return (v >= 0 && v < nValores(op)) ? v : valor[op];
   if (o->tipo == OP_NUMERO)  return v < o->min ? o->min : (v > o->max ? o->max : v);
   return valor[op];
@@ -5071,7 +5141,7 @@ void ajustes_dir(const char *dir) {
   char caminho[600], linha[96];
   int viuLingua[3] = { 0, 0, 0 };
   int escalaVersao = 0;
-  performanceAutoVersao = vidroOpacVersao = 0;
+  performanceAutoVersao = vidroOpacVersao = notaTituloVersao = 0;
   for (unsigned i = 0; i < sizeof performanceAuto / sizeof *performanceAuto; i++)
     valor[performanceAuto[i]] = valorPadrao[performanceAuto[i]];
   /* viuLingua: [AJ_LEG_LINGUA, AJ_LEG_LINGUA2, AJ_AUD_LINGUA] vistos no
@@ -5186,6 +5256,7 @@ void ajustes_dir(const char *dir) {
     if (!strcmp(chave, "texturasEscolhaLocal")) { memoriaEscolhida = v == 1; continue; }
     if (!strcmp(chave, "escalaTextoVersaoLocal")) { escalaVersao = v; continue; }
     if (!strcmp(chave, "vidroOpacVersaoLocal")) { vidroOpacVersao = v; continue; }
+    if (!strcmp(chave, "notaTituloVersaoLocal")) { notaTituloVersao = v; continue; }   // Casa (2026-12-18)
     if (!strcmp(chave, "performanceAutoVersaoLocal")) { performanceAutoVersao = v; continue; }
     // "resolucao_ui" (ate a 2.0.1) virou "resolucaoUi" com Automatica na
     // frente: ver res_migrar. A chave nova, quando existe, vence.
@@ -5563,6 +5634,7 @@ static int gravar(void) {
   fprintf(f, "\n");
   fprintf(f, "escalaTextoVersaoLocal 1\n");
   fprintf(f, "vidroOpacVersaoLocal %d\n", vidroOpacVersao);
+  fprintf(f, "notaTituloVersaoLocal %d\n", notaTituloVersao);   // Casa (2026-12-18)
   fprintf(f, "performanceAutoVersaoLocal %d\n", performanceAutoVersao);
   if (memoriaEscolhida) fprintf(f, "texturasEscolhaLocal 1\n");
   if (bibliotecaFonteEscolhida) fprintf(f, "bibliotecaFonteEscolhidaLocal 1\n");
@@ -6405,6 +6477,11 @@ static int somenteDesteAparelho(int op) {
     case AJ_CW_VISUAL: case AJ_HERO_CW: case AJ_FUNDO_NUV:   /* Casa (2026-12-14): idem */
     case AJ_SELO_ESTILO:    /* Casa (2026-12-15): item 52, a taste of this TV's owner; the web has no such choice */
     case AJ_SELO_ICONES:    /* Casa (2026-12-15): idem */
+    case AJ_RESUMO_FONTES:  /* Casa (2026-12-18): idem */
+    case AJ_SELO_IDADE: case AJ_HERO_PARADO:   /* Casa (2026-12-17): idem */
+    case AJ_CARTAZ_TAM:     /* Casa (2026-12-17): idem, a choice of this TV */
+    case AJ_FONTE_GRUPO_IDIOMA: /* Casa (2026-12-18): idem, like the source order */
+    case AJ_TITULOS_CARTAZ: /* Casa (2026-12-18): idem, a choice of this TV like the poster size */
     case AJ_ESMAECER: case AJ_BRILHO_PLAYER: /* o painel OLED e desta TV */
     case AJ_PROPORCAO_PADRAO: /* o aspecto e a tela desta TV */
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO:
@@ -6587,7 +6664,8 @@ static int perfilGravarVetor(int perfil, const int *v) {
                        anterior && strstr(anterior, "bibliotecaFonteEscolhidaLocal 1\n");
   free(anterior);
   // Casa (2026-12-12): audioContaLocal = this copy already went through the audio migration.
-  p = (size_t)snprintf(buf, sizeof buf, "bibliotecaFonteEscolhidaLocal %d\naudioContaLocal 1\n", fonteEscolhida);
+  // Casa (2026-12-18): notaTituloVersaoLocal = this copy already went through notaTituloMigrar.
+  p = (size_t)snprintf(buf, sizeof buf, "bibliotecaFonteEscolhidaLocal %d\naudioContaLocal 1\nnotaTituloVersaoLocal 1\n", fonteEscolhida);
   for (i = 0; i < AJ_N; i++) {
     int k;
     if (!dePerfil(i)) continue;
@@ -6609,6 +6687,7 @@ static int perfilLerVetor(int perfil, int *v, char *tem) {
   t = dados_ler(nome);
   if (!t) return 0;
   int audioMigrado = strstr(t, "audioContaLocal 1\n") != NULL;   // before the line cuts below
+  int notasMigradas = strstr(t, "notaTituloVersaoLocal 1\n") != NULL;   // Casa (2026-12-18): see notaTituloMigrar
   int focoAntigo = -1;
   for (l = t; l && *l; ) {
     char chave[64], *fim = strchr(l, '\n');
@@ -6627,6 +6706,7 @@ static int perfilLerVetor(int perfil, int *v, char *tem) {
     l = fim ? fim + 1 : NULL;
   }
   if (!audioMigrado && tem[AJ_AUD_LINGUA] && v[AJ_AUD_LINGUA] == LING_OPC_ORIGINAL) v[AJ_AUD_LINGUA] = 0;
+  if (!notasMigradas) notaTituloMigrar(v, tem);
   if (!tem[AJ_FOCO_TRAILER] && focoAntigo >= 0) {
     v[AJ_FOCO_TRAILER] = focoTrailerMigrar(focoAntigo);
     tem[AJ_FOCO_TRAILER] = 1;
@@ -7162,6 +7242,7 @@ static void conferirPadroes(void) {
   for (i = 0; i < AJ_N; i++) {
     const Opcao *o = &OPCOES[i];
     int n = nValores(i);
+    if (i == AJ_HOME_LAYOUT) { valor[i] = limita(i, valor[i]); continue; }   // Casa (2026-12-18): n counts positions here
     if (o->tipo == OP_ESCOLHA && n > 0 && (valor[i] < 0 || valor[i] >= n)) {
       printf("[ajustes] padrao fora da lista em %d (\"%s\"): %d de %d valores"
              " — vetor `valor[]` desalinhado; usando o primeiro\n",
@@ -7799,10 +7880,18 @@ static int inativa(int op) {
     // O fundo em tela cheia e da Moderna: no Padrao o destaque e um banner e na
     // Dinamica ele e sempre de ponta a ponta e rola junto com as fileiras.
     case AJ_HERO_CHEIO:   return ajustes_home_layout() != HOME_LAYOUT_MODERNA || ajustes_home_nuviofy();   // Casa: Nuviofy forces it
-    case AJ_HERO_ESTILO:  return !ajustes_home_nuviofy();   // Casa (2026-12-14): only the Nuviofy home has these hero styles
+    case AJ_HERO_ESTILO:  return !ajustes_home_nuviofy() || ajustes_home_opera();   // Casa (2026-12-18): Opera always uses the carousel   // Casa (2026-12-14): only the Nuviofy home has these hero styles
     case AJ_CW_VISUAL:    return !ajustes_home_nuviofy() || !ajustes_cw_ligado() || valor[AJ_CW_ESTILO] == 2;   // Casa (2026-12-14): 2 = plain posters
     case AJ_HERO_CW:      return !ajustes_home_nuviofy() || !ajustes_cw_ligado();
     case AJ_FUNDO_NUV:    return !ajustes_home_nuviofy();
+    case AJ_HERO_PARADO:  return !ajustes_hero_ligado();   // Casa (2026-12-17)
+    case AJ_CARTAZ_TAM:   return !ajustes_home_nuviofy();  // Casa (2026-12-17): only the Nuviofy home has these sizes
+    // Casa (2026-12-18): in the Nuviofy home (not Opera) "Titles under the posters" decides the names under the
+    // standing posters, so the old on/off of the same thing would only be a second switch doing nothing there.
+    case AJ_TITULOS_CARTAZ: return !ajustes_home_nuviofy() || ajustes_home_opera();
+    case AJ_ROTULOS:      return ajustes_home_nuviofy() && !ajustes_home_opera();
+    case AJ_FONTE_GRUPO_IDIOMA: return ajustes_fonte_ordem_addon();   // Casa (2026-12-18): "From the addon" keeps the addon order
+    case AJ_SELO_ESTILO:  return !ajustes_selo_idade();    // Casa (2026-12-17): no badge, no style to choose
     case AJ_EP_TAMANHO:   return ajustes_home_layout() != HOME_LAYOUT_MODERNA;
     // #162: o Descobrir do app web (navegar catalogos por tipo e genero) ainda
     // nao existe nesta TV — o "Explorar" daqui e outra tela. A escolha vem e
@@ -8188,6 +8277,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_LOGO_APP: return "O símbolo que o Nuvio mostra na abertura e nas telas de entrada. Novo é o play em degradê; Clássico é a TV retrô de sempre. Vale só nesta TV.";
     case AJ_ABERTURA: return "Como o logo some quando o app abre. Padrão para um instante, aproxima e esmaece; Só esmaece não aproxima; Direto abre a Home sem parar. Vale só nesta TV.";
     case AJ_FONTE_HDR: return "Preferir: fontes com HDR ou Dolby Vision vêm na frente. Indiferente: o formato não conta. Evitar: prefere SDR na mesma resolução. O Dolby Vision só entra se estiver ligado em Imagem e som; perfil 5 sem HDR10 fica atrás do HDR10, porque sai com cores erradas fora de TV Dolby Vision. Só vale para a escolha automática.";
+    case AJ_FONTE_GRUPO_IDIOMA: return "Ligado (padrão): na lista de fontes vêm primeiro as do seu idioma de áudio, depois as multi-idioma ou sem idioma indicado, por fim as dos outros idiomas; dentro de cada grupo a ordem não muda. Desligado: só por resolução. Não vale com a ordem Do addon, e a escolha automática não muda.";   // Casa (2026-12-18)
     case AJ_FONTE_ORDEM_ADDON: return "Por qualidade: as fontes vêm agrupadas por resolução, da maior para a menor, e do maior arquivo para o menor. Do addon: cada addon na ordem em que você o instalou, e as fontes de cada um na ordem em que ele mandou — para quem já ordena no AIOStreams. A escolha automática não muda.";
     case AJ_FONTE_TEXTO: return "Do Nuvio: o nome do título em cima e os logos de qualidade embaixo. Do addon: o nome e a descrição exatamente como o addon manda — para quem já formata o texto no AIOStreams. Logo do título: a logo do título no lugar do nome escrito.";
     case AJ_FONTE_PRAZO: return "As fontes aparecem na lista assim que cada add-on responde. A escolha automática parte quando já há uma fonte boa ou depois deste tempo; com Todos os add-ons espera no máximo 10 segundos. A fonte que você já escolheu neste título parte assim que chega.";
@@ -8428,7 +8518,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_POSTER_TESTAR: return "Baixa o cartaz de um filme conhecido com a configuração atual e mostra se deu certo. O primeiro cartaz de cada título é montado no servidor e pode levar alguns segundos.";
     case AJ_COLECAO_EXIBICAO: return "Vale para coleções sem escolha própria neste perfil. Automático mantém a exibição original. Em Exibição, escolha Padrão para seguir este ajuste novamente.";
     case AJ_MURAL_TITULOS: return "Ligado (padrão): cada ladrilho do Mural mostra o nome do título. Desligado: o nome fica só no painel da direita. Vale só nesta TV.";
-    case AJ_HOME_LAYOUT: return "Moderna: destaque atrás das fileiras. Padrão: destaque num banner no topo. Dinâmica: estilo Apple TV, com destaques grandes e Top 10. Cinema: como a Moderna, com títulos de fileira maiores. Nuviofy: menu no topo, destaque com sinopse e cartões largos.";
+    case AJ_HOME_LAYOUT: return "Nuviofy: menu no topo, destaque com sinopse e cartões largos. Opera: como a Nuviofy, num cartão grande com borda branca, inspirada no Debrid Stream. Essencial: a Home de base, estilo Apple TV, com destaques grandes e Top 10.";
     case AJ_VIDRO: return "Painéis, botões e menus viram ilhas translúcidas que deixam a arte aparecer. Desligado, as mesmas ilhas ficam opacas. Só muda o visual; nada muda de lugar.";
     case AJ_PROVEDORES_ESCOPO: return "Compartilhada usa as mesmas contas de provedores neste aparelho. Separada guarda uma cópia para este perfil. Trocar de opção mantém as duas configurações.";
     case AJ_ADDONS_PRINCIPAL: return "Os outros perfis desta conta usam os addons do perfil principal. Desligado, cada perfil usa os seus — a não ser que a conta já diga para usar os do principal.";
@@ -8559,10 +8649,15 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_NOVIDADES20: return "O tour do que mudou na 2.0, capítulo por capítulo, com o que vale neste aparelho. Abre do começo.";
     // Casa (2026-12-14): the panel now says by itself whose code is whose (the small ones sit under "support the
     // original project too"), so the text speaks only of the large one.
-    case AJ_APOIAR: return "Se quiser apoiar o desenvolvimento do Nuviofy, faça uma doação: aponte a câmera do celular para o QR grande. O app vai ser sempre gratuito e nunca vai pedir um pagamento obrigatório: é só uma ajuda a mais, se você puder.";   // Casa (2026-12-14): Gianluca's wording, Nuviofy first, then the original author's two.
+    case AJ_APOIAR: return "Se quiser apoiar o desenvolvimento do Nuviofy, faça uma doação: aponte a câmera do celular para o QR grande. O app vai ser sempre gratuito e nunca vai pedir um pagamento obrigatório: é só uma ajuda a mais, se você puder.";   // Casa (2026-12-14): the owner's wording, Nuviofy first, then the original author's two.
     case AJ_LOG_REDE: return "Mostra o registro desta TV numa página da sua rede: abra o endereço abaixo no celular ou no computador, na mesma rede. Sem senhas nem chaves; endereços vão cortados no host. Desligue quando terminar.";
     // Casa (2026-12-15): "Report a problem" (logrede_segnala_aprire).
     case AJ_SELO_ESTILO: return "Bolinhas da TV antiga (padrão): na página do título, um círculo verde para todos, amarelo para ver com os pais ou vermelho para adultos, com os avisos de conteúdo ao lado. Idade oficial: o círculo mostra a idade da classificação italiana (T, 6+, 14+, 18+). Vale só nesta TV.";   // Casa (2026-12-15): item 52
+    case AJ_SELO_IDADE: return "Ligado (padrão): o selo de idade aparece na página do título, nos cartazes e no destaque da Home. Desligado: some em todos esses lugares; os ícones de conteúdo têm o seu próprio botão. Vale só nesta TV.";   // Casa (2026-12-17)
+    case AJ_HERO_PARADO: return "Desligado (padrão): o destaque mostra o título em foco nas fileiras. Ligado: o destaque fica no título em que está enquanto você anda pelas fileiras e só volta a mudar quando o foco sobe até ele. Vale só nesta TV.";   // Casa (2026-12-17)
+    case AJ_TITULOS_CARTAZ: return "Nunca (padrão): os cartazes das fileiras da Home Nuviofy ficam sem nome embaixo e as fileiras ficam mais juntas. Só no cartaz em foco: o nome do título aparece em uma linha embaixo do cartaz selecionado. Todos: o nome aparece embaixo de cada cartaz.";   // Casa (2026-12-18)
+    case AJ_CARTAZ_TAM: return "Médios (padrão): os cartazes das fileiras da Home Nuviofy no tamanho de sempre. Pequenos mostra mais títulos por fileira, Grandes mostra cartazes maiores, mais fáceis de ver de longe. Vale só nesta TV.";   // Casa (2026-12-17)
+    case AJ_RESUMO_FONTES: return "Desligado (padrão): a página do título não diz quantas fontes encontrou. Ligado: duas pílulas na linha dos selos dizem quantas fontes foram encontradas e quantas estão prontas na hora. Vale só nesta TV.";   // Casa (2026-12-18)
     case AJ_SELO_ICONES: return "Ligado (padrão): na página do título, ao lado do selo de idade, os ícones de violência, sexo, linguagem, drogas e medo. Desligado: só o selo de idade, que aparece sempre. Vale só nesta TV.";   // Casa (2026-12-15)
     case AJ_SEGNALA: return "Mostra um código QR para baixar no celular um registro curto desta TV, só com erros e avisos, sem senhas nem chaves. Anexe o arquivo à sua mensagem.";
     case AJ_ENVIAR_LOG: return "Manda os últimos 200 KB do registro desta sessão (sem senhas nem chaves) para quem faz o app. Use quando algo estiver errado agora.";
@@ -8765,7 +8860,7 @@ static const char *beneficioProprio(int op) {
     case AJ_SAIDA_PLAYER: return "O filme pode ficar na ilha do relógio para você voltar depois.";
     case AJ_LEG_FORCADA: return "Placas e falas em outra língua aparecem; o resto, não.";
     case AJ_BUSCA_CINEMETA: return "A busca também consulta o Cinemeta se o catálogo do Nuvio falhar.";
-    case AJ_HOME_LAYOUT: return "Como a Home se organiza: Moderna, Padrão, Dinâmica, Cinema ou Nuviofy.";
+    case AJ_HOME_LAYOUT: return "Como a Home se organiza: Nuviofy, Opera ou Essencial.";
     case AJ_MENU_TOPO: return "Onde fica o menu: na esquerda ou no alto da tela.";
     case AJ_ABAS_ESTILO: return "Como as abas de uma coleção de streaming aparecem: chips, menu suspenso, barra central ou páginas.";
     case AJ_HERO_FUNDO: return "De onde vem a arte grande do destaque e da página do título.";
@@ -9538,7 +9633,7 @@ static int passoAdiante(int op, int dir) {
   { int n = nValores(op), v = op == AJ_SALVOS_DEST ? ajustes_fonte_biblioteca() : valor[op], k;
     // Ao girar, pula o que esta TV nao suporta (o 512 numa TV de 160 so enganaria).
     for (k = 0; k < n; k++) {
-      v = (v + (dir > 0 ? 1 : n - 1)) % n;
+      v = ajOrdemValor(op, (ajOrdemPos(op, v) + (dir > 0 ? 1 : n - 1)) % n);   // Casa (2026-12-18): in screen order (ajOrdemValor)
       if (op == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(v, trakt_ativo(), simkl_ativo(), floppy_ativo())) continue;
       if (op != AJ_TEX_MB || !texAcima(v)) return v;
     }
@@ -11007,6 +11102,7 @@ static int nValores(int op) {
   // ja gravado le como fora da faixa e fica o padrao, Automatico (limita).
   if (op == AJ_TRAILER_FONTE) return 3;
 #endif
+  if (op == AJ_HOME_LAYOUT) return AJ_HOME_LAYOUT_VISIVEIS;   // Casa (2026-12-18): screen positions, see ORDEM_HOME_LAYOUT
   return OPCOES[op].n;
 }
 
@@ -11494,6 +11590,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_PAUSA_COMENTARIOS: case AJ_PAUSA_NOTAS: case AJ_PAUSA_ELENCO: case AJ_PAUSA_ESPERA:
     case AJ_AUD_LINGUA: case AJ_AUD_LINGUA2: case AJ_PAUSA_OVERLAY: case AJ_PLR_CLASSIF: case AJ_TELA_ABERTURA: case AJ_ABERTURA_ADDON: case AJ_ABERTURA_FUNDO: case AJ_ABERTURA_ESTILO: case AJ_ABERTURA_ANIM: case AJ_FONTE_MANUAL:
     case AJ_PLR_FORMATO: case AJ_PLR_FORMATO_POS: case AJ_PLR_CODEC: case AJ_PLR_ESTILO:
+    case AJ_FONTE_GRUPO_IDIOMA:   // Casa (2026-12-18)
     case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_TEXTO: case AJ_FONTE_ORDEM_ADDON: case AJ_SELOS_CORES: case AJ_FONTE_TOCAR_CONFERINDO: case AJ_FONTE_AQUECER: case AJ_FONTE_CONFERIR_VARIAS: case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR:
     case AJ_FONTE_GRUPO: case AJ_FONTE_GRUPO_SESSOES:
     case AJ_LINK_REUSAR: case AJ_LINK_PRAZO:
@@ -11507,6 +11604,9 @@ static AjPreview familiaPreviaOpcao(int op) {
       return AJPV_REPRO;
     case AJ_HOME_LAYOUT:
     case AJ_HERO_ESTILO: case AJ_HERO_CW: case AJ_FUNDO_NUV:   // Casa (2026-12-14)
+    case AJ_HERO_PARADO:   // Casa (2026-12-17)
+    case AJ_CARTAZ_TAM:    // Casa (2026-12-17)
+    case AJ_TITULOS_CARTAZ: // Casa (2026-12-18)
     case AJ_PALCO_FUNDO:
     case AJ_HERO_SINOPSE_TAM: case AJ_HERO_TAMANHO: case AJ_HERO_PASTA_DETALHES:
     case AJ_LANDSCAPE: case AJ_HERO_CHEIO: case AJ_FUNDO_DIN: case AJ_FUNDO_DIN_COR: case AJ_HERO_FUNDO:
@@ -11532,6 +11632,8 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_DET_DATA_CHEIA: case AJ_DET_VEU: case AJ_DET_TRAILER_AUTO:
     case AJ_SELO_ESTILO:   // Casa (2026-12-15): item 52
     case AJ_SELO_ICONES:   // Casa (2026-12-15): idem
+    case AJ_RESUMO_FONTES: // Casa (2026-12-18)
+    case AJ_SELO_IDADE:    // Casa (2026-12-17)
     case AJ_DET_TRAILER_SOM:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_FONTE: case AJ_TRAILER_ZOOM_TPK:
     case AJ_TRAILER_AUDIO:

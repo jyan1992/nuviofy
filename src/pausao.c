@@ -15,6 +15,7 @@
 #include "pausacom.h"
 #include "extras.h"
 #include "notasui.h"
+#include "polegar.h"   // Casa (2026-12-18): the green thumb
 #include "imdbnota.h"
 #include "agendaui.h"
 #include "comentordem.h"
@@ -266,6 +267,9 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   TxtLinha lEp = { 0 };
   int temEp = 0, temCast, nCom, i;
   NotasPlano notas;
+  int polegar = 0;   // Casa (2026-12-18): the green thumb's frozen average (polegar.h)
+  int polEspera = 0;   // Casa (2026-12-18): 1 while a title's thumb may still land (polegar_espera): keep its slot
+  float wPol = 0.0f;
   // Casa (2026-12-14): with the controls on screen (see PausaoCena) the text column ends before the buttons in
   // the middle, the cast passes below them, and the comment moves to the free side on the right.
   int comControles = cena && cena->barraY > 0.0f;
@@ -334,6 +338,11 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         if (ep && ep->temporada == epTemp && ep->episodio == epEp) {
           cru[EX_IMDB] = ep->notaImdb;      // x10, like the title's IMDb
           cru[EX_TMDB] = ep->nota * 10;     // a escala do site (79 = 7,9 -> 790)
+          // Casa (2026-12-18): the episode's thumb, under the same key as its card on the title page (detail.c epPol).
+          { char kp[40]; const int dp[2] = { ep->notaImdb, ep->nota };
+            snprintf(kp, sizeof kp, "%.24s:%d:%d", c->imdb, epTemp, epEp);
+            polegar = polegar_fixo(kp);
+            if (!polegar) polegar = polegar_valor(kp, polegar_media_decimos(dp, 2), 1, SDL_GetTicks()); }
           break;
         }
       }
@@ -343,16 +352,27 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         for (f = 0; f < EX_NFONTES; f++) cru[f] = r.cru[f];
       if (!cru[EX_IMDB] && ajustes_mdblist_fonte(EX_IMDB) && c->imdb[0])
         cru[EX_IMDB] = imdbnota_obter(c->imdb, c->nota, !strcmp(c->tipo, "series"));
+      // Casa (2026-12-18): the title's thumb, the same frozen value as the title page and the home hero.
+      { ExResumo rp; int pronto = idItem[0] && extras_resumo_obter(idItem, &rp) && rp.pronto;
+        polegar = polegar_fixo(c->imdb);
+        if (!polegar) polegar = polegar_valor(c->imdb, polegar_media(cru), pronto, SDL_GetTicks());
+        polEspera = !polegar && polegar_espera(c->imdb, pronto, SDL_GetTicks()); }
     }
+    // Casa (2026-12-18): the green thumb opens the row (owner: only the thumb by default, everywhere); the sources
+    // turned on in Settings share what is left of the width.
+    // A fixed slot (the width of "100%") whenever the row may have a thumb, so neither the row nor the sheet above it
+    // moves when the average lands (owner's rule: nothing jumps).
+    wPol = ajustes_pausa_notas() && (polegar > 0 || polEspera) ? notasui_polegar(0.0f, 0.0f, 100, 0.0f) : 0.0f;
+    if (wPol > 0.0f) disp -= wPol + PAUSAO_NOTAS_VAO;
     notasui_modo_icone(1);
     // The layout fits with a 24 gap; with 40 it may not: it squeezes the space until it fits (one rating drops), instead of
     // joining the ones that remain.
     do {
       notasui_planejar(&notas, cru, disp, 0.0f, querer);
       disp -= 16.0f;
-    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg);
+    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > larg - (wPol > 0.0f ? wPol + PAUSAO_NOTAS_VAO : 0.0f));
     notasui_modo_icone(0);
-    if (notas.n > 0) alt += 14.0f + PAUSAO_NOTAS_H; }
+    if (notas.n > 0 || wPol > 0.0f) alt += 14.0f + PAUSAO_NOTAS_H; }
   sin = epSinopse[0] ? epSinopse : c->sinopse;
   if (sin[0]) {
     hSin = sinopse_bloco_corta(TXT_DET_META2, sin, 0, 0, 0, -1.0f, 0.0f,
@@ -386,10 +406,13 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   y += lh;
   if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
   if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, larg, a); y += hMeta; }
-  if (notas.n > 0) {
+  if (notas.n > 0 || wPol > 0.0f) {
+    float xn = PAUSAO_X;
     y += 14.0f;
+    if (wPol > 0.0f) { notasui_polegar(xn, y + PAUSAO_NOTAS_H * 0.5f, polegar, a);   // Casa (2026-12-18), 0 draws nothing
+                       xn += wPol + PAUSAO_NOTAS_VAO; }
     notasui_modo_icone(1);
-    notasui_desenhar_linha_vao(&notas, PAUSAO_X, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
+    if (notas.n > 0) notasui_desenhar_linha_vao(&notas, xn, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
     notasui_modo_icone(0);
     y += PAUSAO_NOTAS_H;
   }

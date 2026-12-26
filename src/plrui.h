@@ -38,6 +38,14 @@ void plrui_botao_repouso(GfxRect r, float a);
 void plrui_botao_repouso_video(GfxRect r, float a);
 // OSD disc: shared glass at 52%; glass off uses an opacity-dependent tint.
 void plrui_disco_osd(GfxRect r, float a);
+// Casa (2026-12-18): LIQUID GLASS of the Netflix-style player bar (version D, approved by the owner).
+// plrui_vidro_liquido_ok: the Netflix style with "Glass interface" on and without minimum effects; otherwise
+// the callers keep the previous material (the "reduce transparency" fallback).
+int plrui_vidro_liquido_ok(void);
+// The capsule: white 7% body, 135-degree luminous rim, inner glows and the drop shadow 0 18 48 at 32%.
+void plrui_vidro_liquido(GfxRect r, float raioPx, float a);
+// The focused button inside it: lit glass (radial light from the top-left, white glow, rim), white ink.
+void plrui_vidro_liquido_foco(GfxRect r, float raioPx, float a);
 
 // Island button (.btn of the mockup: 60 high, 21/600, icon 22): returns the width. `foco`
 // 0..1 (spring). Draws at (x, y).

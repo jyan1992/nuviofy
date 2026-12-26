@@ -8,7 +8,7 @@
 //
 // The rule: a network/stream error AFTER playback has started reloads the
 // SAME URL, at the SAME position, with the same tracks, up to NV_RECON_MAX times,
-// waiting 3 s, 10 s and 25 s before each one. Only after that `falhou`. The
+// with the waits of nv_recon_espera_ms. Only after that `falhou`. The
 // first prepare is left out: there, the automatic source switch decides.
 //
 // The three targets (video.c, video_tpk.c, video_tizen.c) use this same machine;
@@ -22,7 +22,9 @@
 
 #include <string.h>
 
-#define NV_RECON_MAX 3
+// Casa (17/12/2026): 7 attempts instead of 3 (see nv_recon_espera_ms).
+#define NV_RECON_MAX 7
+#define NV_RECON_MAX_TXT "7"   // the same number, for the fixed log strings of video.c/video_tizen.c
 #define NV_RECON_PRAZO_MS 30000u
 // How far playback has to move, beyond the point where it dropped, for the drop
 // to count as overcome. Without this margin a reload that opens and drops again
@@ -42,8 +44,18 @@ typedef struct {
 static inline void nv_recon_zerar(NvReconexao *r) { memset(r, 0, sizeof *r); }
 
 // Wait before attempt n (1..NV_RECON_MAX).
+// Casa (17/12/2026): 0, 0, 500, 1500, 4000, 8000, 15000 ms (29 s of waiting in all) instead of
+// 3 s, 10 s, 25 s. Most drops on the Mi Box are a Wi-Fi blink or a CDN connection that closed, and
+// they come back on the very next request: 3 s of frozen picture for the first one was the visible
+// part. The later waits stay long so that a Wi-Fi gap of 10-20 s still recovers instead of ending
+// in `falhou` (the first version, 0..4000 ms, gave up after about 8 s).
+// The 404/410 of an expired debrid link (B13, video_android.c) skips this count entirely.
+// Behaviour learned from Debrid Stream (studied with the author's permission), code our own.
 static inline unsigned nv_recon_espera_ms(int n) {
-  return n <= 1 ? 3000u : n == 2 ? 10000u : 25000u;
+  static const unsigned espera[NV_RECON_MAX] = {0u, 0u, 500u, 1500u, 4000u, 8000u, 15000u};
+  if (n < 1) n = 1;
+  if (n > NV_RECON_MAX) n = NV_RECON_MAX;
+  return espera[n - 1];
 }
 
 // There was an error. `ehRede` says whether the error is of the network/stream class. Returns 1 =
@@ -81,7 +93,7 @@ static inline int nv_recon_expirou(const NvReconexao *r, unsigned agora) {
 }
 
 // Current position of playback. When it has moved NV_RECON_FIRME_SEG past the point of the
-// drop, the drop is overcome: the next one starts again from the 3 s wait.
+// drop, the drop is overcome: the next one starts again from the first attempt.
 static inline void nv_recon_progresso(NvReconexao *r, double pos) {
   if (!r->tentativa || r->pendente || r->esgotou) return;
   if (pos >= r->alvo + NV_RECON_FIRME_SEG) r->tentativa = 0;

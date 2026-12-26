@@ -1,5 +1,6 @@
 // Ver central.h.
 #define NV_ESCALA_TELA
+#include "resvideo.h"   // Casa (17/12/2026)
 #include "central.h"
 #include "centrallista.h"
 #include "chsegura.h"
@@ -446,8 +447,10 @@ static int tocando(char *tit, size_t nt, char *meta, size_t nm) {
   if (c && c->titulo[0]) snprintf(tit, nt, "%s", c->titulo);
   ep = player_linha_episodio();
   if (ep && ep[0]) u += (size_t)snprintf(meta + u, nm - u, "%s", ep);
+  // Casa (17/12/2026): the nominal height from width OR height (resvideo.h): a 1920x800 film said "800p", now "1080p".
   if (video_altura() > 0 && u < nm)
-    u += (size_t)snprintf(meta + u, nm - u, "%s%dp", u ? " · " : "", video_altura());
+    u += (size_t)snprintf(meta + u, nm - u, "%s%dp", u ? " · " : "",
+                          resvideo_altura(video_largura(), video_altura()));
   hdr = video_hdr();
   if (hdr && hdr[0] && strcmp(hdr, "none") && strcmp(hdr, "SDR") && u < nm)
     u += (size_t)snprintf(meta + u, nm - u, "%s%s", u ? " · " : "",

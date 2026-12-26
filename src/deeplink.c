@@ -1,4 +1,8 @@
 #include "deeplink.h"
+#ifdef NV_ANDROID
+#include <SDL2/SDL.h>
+#include <sys/system_properties.h>
+#endif
 #include <pthread.h>
 #include <string.h>
 
@@ -157,6 +161,22 @@ static DeepLink pendente;
 
 void deeplink_postar(const char *url) {
   DeepLink d;
+#ifdef NV_ANDROID
+  // Casa (18/12/2026): test hook for GitHub #13 (adb am start -d nuviofy://debug/glreset):
+  // fakes the "EGL context lost" event so the reopen path can be checked on a real box. At
+  // worst it restarts the app, which is all it does.
+  // Casa (2026-12-18): review, the scheme is BROWSABLE, so a web page could restart the app mid-film. The hook only
+  // answers on a box where `adb shell setprop debug.nuviofy.testes 1` was run; elsewhere the link is ignored.
+  if (url && !strcmp(url, "nuviofy://debug/glreset")) {
+    char pv[PROP_VALUE_MAX] = "";
+    if (__system_property_get("debug.nuviofy.testes", pv) <= 0 || pv[0] != '1') return;
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&ev);
+    return;
+  }
+#endif
   if (!deeplink_parse(url, &d)) return;
   pthread_mutex_lock(&trava); pendente = d; pthread_mutex_unlock(&trava);
 }

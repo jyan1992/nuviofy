@@ -33,6 +33,9 @@ void notasui_modo_icone(int ligado);
 float notasui_desenhar_linha_vao(const NotasPlano *p, float x, float yc, float vao, float a);
 // Width of the line with that gap.
 float notasui_plano_largura(const NotasPlano *p, float vao);
+// Casa (2026-12-18): the green thumb and its percentage (polegar.h), for the pause panel and the long-press info.
+// `yc` is the line's centre; `a` 0 only measures. 0 = nothing (returns 0).
+float notasui_polegar(float x, float yc, int pct, float a);
 
 // --- secao "Notas" -------------------------------------------------------------
 typedef struct {

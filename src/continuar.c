@@ -59,9 +59,13 @@ static void pedirEpisodios(int idx, const char *imdb) {
 // the one from the detail opened earlier does.
 const CatItem *continuar_efetivo(const CatItem *ci, CatItem *copia) {
   ProxSugestao prox;
-  int idx = cat_indice_titulo(ci->imdb, cat_indice_por_imdb(ci->imdb));
-  if (idx >= 0 && !strcmp(ci->tipo, "series") && ci->temporada > 0 &&
-      ci->episodio > 0 && ci->progresso >= ajustes_cw_concluido()) {
+  int idx;
+  // Casa (2026-12-18): the two catalogue scans only for a finished episode of a series. They ran for every
+  // card on every frame (films and cards in progress too), a linear walk of the whole catalogue each time.
+  if (strcmp(ci->tipo, "series") || ci->temporada <= 0 || ci->episodio <= 0 ||
+      ci->progresso < ajustes_cw_concluido()) return ci;
+  idx = cat_indice_titulo(ci->imdb, cat_indice_por_imdb(ci->imdb));
+  if (idx >= 0) {
     if (cat_n_episodios(idx) <= 0) pedirEpisodios(idx, ci->imdb);
     else if (prox_seguinte(ci, cat_episodio(idx, 0), cat_n_episodios(idx),
                            ajustes_cw_concluido(),
@@ -78,6 +82,38 @@ const CatItem *continuar_efetivo(const CatItem *ci, CatItem *copia) {
     }
   }
   return ci;
+}
+
+// Casa (2026-12-18): the next episode is still being worked out. A finished episode whose series has no episode
+// list yet is announced as itself ("Resume S1E5") until the list arrives and continuar_efetivo turns it into
+// "Watch S1E6": on the Mi Box that swap was visible under the focused card. While the list is loading, or for
+// the first CW_PENDENTE_S seconds after the card is first seen without one, callers keep the label empty.
+// After that the finished episode is shown as it is, so a list that never comes cannot leave a blank forever.
+#define CW_PENDENTE_S 5
+#define CW_PENDENTE_MAX_S 15
+int continuar_pendente(const CatItem *ci) {
+  static struct { char imdb[64]; time_t desde; } vis[CW_PEDIDOS];
+  static int prox;
+  int idx, i;
+  time_t agora;
+  if (!ci || strcmp(ci->tipo, "series") || ci->temporada <= 0 || ci->episodio <= 0 ||
+      ci->progresso < ajustes_cw_concluido() || !ci->imdb[0]) return 0;
+  idx = cat_indice_titulo(ci->imdb, cat_indice_por_imdb(ci->imdb));
+  if (idx < 0 || cat_n_episodios(idx) > 0) return 0;
+  // The clock starts at the first ask (not when loading ends), and an expired wait stays expired even when
+  // pedirEpisodios asks again every 30 s for a series whose list never comes (else the line would blink).
+  agora = time(NULL);
+  for (i = 0; i < CW_PEDIDOS; i++)
+    if (!strcmp(vis[i].imdb, ci->imdb)) {
+      time_t d = agora - vis[i].desde;
+      if (d < 0) { vis[i].desde = agora; d = 0; }   // the clock jumped back (NTP after boot)
+      // A list still on its way gets a little longer (slow network), never past CW_PENDENTE_MAX_S.
+      return d < CW_PENDENTE_S || (d < CW_PENDENTE_MAX_S && desc_episodios_carregando(idx));
+    }
+  snprintf(vis[prox].imdb, sizeof vis[prox].imdb, "%s", ci->imdb);
+  vis[prox].desde = agora;
+  prox = (prox + 1) % CW_PEDIDOS;
+  return 1;
 }
 
 // Casa (2026-12-14): an episode that came out after the last one watched. montarContinuar brings those
@@ -97,6 +133,33 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   CatItem copia;
   if (!ci) return;
   ci = continuar_efetivo(ci, &copia);
+
+  // Casa (2026-12-18): Opera, as Debrid Stream's row: the card is the title's own poster (or, opened, the episode's
+  // still with the home's logo on it), so nothing is written on it. Only the progress, as a glass strip along the
+  // foot, and a "New episode" / "New season" badge at the top. The rest (resume line, plot) goes under the
+  // focused card (home.c, operaCw). Fixed sizes: the strip and the badge do not grow with the opening card.
+  if (ajustes_home_opera()) {
+    int novo = continuar_novidade(ci);
+    if (novo) {
+      const char *selo = i18n(novo == 2 ? "Nova temporada" : "Novo episódio");
+      if (badge_largura(selo) <= r.w - 24.0f)
+        badge_desenhar(r.x + 12.0f, r.y + 12.0f, selo, BADGE_REALCE_CHEIO, 1.0f);
+    }
+    if (ci->progresso > 0) {
+      float prog = revela_progresso(ci->imdb, ci->temporada, ci->episodio,
+                                    (float)ci->progresso, SDL_GetTicks());
+      // Dark glass capsule 14 px tall, 8 px in from the card's edges, with the white fill 4 px inside it.
+      GfxRect vidro = { r.x + 8.0f, r.y + r.h - 8.0f - 14.0f, r.w - 16.0f, 14.0f };
+      float in = 4.0f, cheio = (vidro.w - in * 2) * anim_clamp(prog / 100.f, 0, 1);
+      if (vidro.w > 40.0f) {
+        gfx_cor(vidro, .5f, .05f, .055f, .065f, .62f);
+        gfx_cor((GfxRect){vidro.x + in, vidro.y + in, vidro.w - in * 2, vidro.h - in * 2}, .5f, 1, 1, 1, .18f);
+        if (cheio < vidro.h - in * 2) cheio = vidro.h - in * 2;
+        gfx_cor((GfxRect){vidro.x + in, vidro.y + in, cheio, vidro.h - in * 2}, .5f, .97f, .97f, .98f, .96f);
+      }
+    }
+    return;
+  }
 
   {
   float esc = r.w / NV_DESTAQUE_W;

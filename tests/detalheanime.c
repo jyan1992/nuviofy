@@ -77,6 +77,15 @@ const char *dados_dir(void)             { return fakeDados; }
 char *dados_caminho(char *dst, unsigned size, const char *name) {
   snprintf(dst, size, "%s/%s", fakeDados, name); return dst;
 }
+// Casa (2026-12-18): descoberta.c saves the episode list with dados_gravar_leve since f56034f8e; nothing is written here.
+int dados_gravar_leve(const char *n, const char *c) { (void)n; (void)c; return 1; }
+char *dados_ler(const char *n) { (void)n; return NULL; }
+// Casa (2026-12-18): descoberta.c reads Floppy's Continue Watching and the TVDB episode videos; no Floppy here.
+int floppy_ativo(void) { return 0; }
+int floppy_continuar(CatItem *saida, int max) { (void)saida; (void)max; return 0; }
+int floppy_e_a_seguir(const char *id) { (void)id; return 0; }
+int floppy_continuar_falhou(void) { return 0; }
+int metaep_tvdb_video(const char *video, const char *fim) { (void)video; (void)fim; return 0; }
 int ajustes_nota_episodio(int source) { (void)source; return 1; }
 int ajustes_fonte_biblioteca(void) { return 0; }
 const char *sessao_usuario(void)        { return ""; }

@@ -11,9 +11,10 @@
 
 #define ARQUIVO "fontesmortas.txt"
 static char arquivo[80] = ARQUIVO;
-#define MAX_MORTAS 128
+// Casa (2026-12-18): 256, now that out-of-cache answers share the table with dead links.
+#define MAX_MORTAS 256
 #define VALIDADE_S (6 * 3600)
-typedef struct { uint64_t chave; time_t quando; } Morta;
+typedef struct { uint64_t chave; time_t quando; int tipo; } Morta;
 static Morta mortas[MAX_MORTAS];
 static int n, carregado;
 static unsigned versao;
@@ -81,11 +82,15 @@ static int valida(time_t quando, time_t agora) {
   return quando > 0 && (agora < quando || agora - quando < VALIDADE_S);
 }
 static void gravar(void) {
-  char buf[MAX_MORTAS * 40 + 32];
+  char buf[MAX_MORTAS * 44 + 32];
   size_t k = 0;
-  for (int i = 0; i < n; i++)
-    k += (size_t)snprintf(buf + k, sizeof buf - k, "%016llx %lld\n",
+  // Casa (2026-12-18): a third column only for the new kind, so an older build still reads the file.
+  for (int i = 0; i < n; i++) {
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "%016llx %lld",
                           (unsigned long long)mortas[i].chave, (long long)mortas[i].quando);
+    if (mortas[i].tipo) k += (size_t)snprintf(buf + k, sizeof buf - k, " %d", mortas[i].tipo);
+    k += (size_t)snprintf(buf + k, sizeof buf - k, "\n");
+  }
   buf[k] = 0;
   dados_gravar(arquivo, buf);
 }
@@ -103,10 +108,12 @@ static void carregarSemTrava(void) {
   for (linha = b; linha && *linha && n < MAX_MORTAS; linha = p) {
     unsigned long long chave;
     long long quando;
+    int tipo = FM_FALHOU;
     p = strchr(linha, '\n');
     if (p) *p++ = 0;
-    if (sscanf(linha, "%16llx %lld", &chave, &quando) == 2 && chave &&
-        valida((time_t)quando, agora)) mortas[n++] = (Morta){(uint64_t)chave, (time_t)quando};
+    if (sscanf(linha, "%16llx %lld %d", &chave, &quando, &tipo) >= 2 && chave &&
+        valida((time_t)quando, agora))
+      mortas[n++] = (Morta){(uint64_t)chave, (time_t)quando, tipo == FM_FORA_CACHE ? FM_FORA_CACHE : FM_FALHOU};
   }
   carregado = 1;
   if (b) gravar();
@@ -159,7 +166,19 @@ long fontesmortas_idade(const Stream *s) {
   pthread_mutex_unlock(&trava);
   return idade;
 }
-void fontesmortas_marcar(const Stream *s) {
+void fontesmortas_marcar(const Stream *s) { fontesmortas_marcar_tipo(s, FM_FALHOU); }
+int fontesmortas_tipo(const Stream *s) {
+  uint64_t chave = identidade(s);
+  int tipo = -1;
+  time_t agora = time(NULL);
+  if (!chave) return -1;
+  pthread_mutex_lock(&trava);
+  garantirSemTrava();
+  for (int i = 0; i < n; i++) if (mortas[i].chave == chave && valida(mortas[i].quando, agora)) { tipo = mortas[i].tipo; break; }
+  pthread_mutex_unlock(&trava);
+  return tipo;
+}
+void fontesmortas_marcar_tipo(const Stream *s, int tipo) {
   uint64_t chave = identidade(s);
   time_t agora = time(NULL);
   if (!chave) return;
@@ -172,7 +191,7 @@ void fontesmortas_marcar(const Stream *s) {
     i = 0;
     for (int j = 1; j < n; j++) if (mortas[j].quando < mortas[i].quando) i = j;
   } else if (i == n) n++;
-  mortas[i] = (Morta){chave, agora};
+  mortas[i] = (Morta){chave, agora, tipo == FM_FORA_CACHE ? FM_FORA_CACHE : FM_FALHOU};
   versao++;
   gravar();
   pthread_mutex_unlock(&trava);

@@ -103,6 +103,8 @@ int  extras_comentarios_ep_carregando(void);
 
 // 1 while the extras search is in the air. Whoever draws uses it to show a skeleton instead of an empty section.
 int  extras_carregando(void);
+// Casa (2026-12-18): 1 once the Trakt and MDBList rating trips of the open title are over (or the thread ended).
+int  extras_notas_prontas(void);
 const char *extras_comentario_ep_usuario(int i);
 const char *extras_comentario_ep_texto(int i);
 int  extras_comentario_ep_curtidas(int i);

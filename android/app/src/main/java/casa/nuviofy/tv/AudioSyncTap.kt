@@ -37,6 +37,10 @@ class AudioSyncTap(
     @Volatile var ligado = false
     private val saida = ShortArray(CAPACIDADE)
     private var pcm = false
+    // Casa (2026-12-19): what the sink was last configured with: 0 decoded PCM, 1 encoded stream (AC-3, E-AC-3,
+    // DTS... passthrough), -1 not known yet (no configure since the player or the last reload started).
+    // Read by NvPlayer.velocidade: only with 0 can the speed change without the stop/prepare.
+    @Volatile var codificado = -1
     private var codificacao = 0
     private var canais = 0
     private var taxa = 0

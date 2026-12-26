@@ -33,7 +33,7 @@
   1,                /* destaque com outra arte: DESLIGADO (mesma foto do card, 19/09) */
   1,                /* trailer no destaque: DESLIGADO (V_LIGA: 1 = Desligado) */
 
-  FIL_LIMITE_PADRAO,/* limite de fileiras: 7, o pedido do dono (espelho de fileiras.c) */
+  FIL_LIMITE_PADRAO,/* row limit: 7 on TVs, 16 on Android (mirror of fileiras.h) */
   0,                /* ordenar fileiras: acao */
   // AQUI HAVIA `1, /* resetar foco ao iniciar */`, UMA OPCAO QUE NAO EXISTE
   // no enum (entrou em 876742e so neste vetor). Esta lista e POSICIONAL: cada
@@ -164,13 +164,17 @@
   0, 0,             /* endereco, testar: acoes */
   0,                /* posteres personalizados: DESLIGADO (indice 0) */
   0, 0, 0, 0, 0, 0,/* endereco, token, parametros, chave, modelo, testar: acoes */
-  HOME_LAYOUT_NUVIOFY, /* Home layout: Nuviofy */
+  // Casa (2026-12-19): Opera is the home of a fresh install (owner: "di default nelle nuove installazioni"). A saved
+  // file keeps its homeLayoutLocal, so whoever already picked or got Nuviofy stays on it.
+  HOME_LAYOUT_OPERA, /* Home layout: Opera */
   0, 0, 0, 0, 0, 0, 0, 0, /* chaves e testes de debrid: acoes */
   1,                /* usar sempre o Cinemeta: DESLIGADO (V_LIGA: 1 = Desligado) -> catalogo primeiro */
-  // Notas na linha do titulo: de fabrica so o que a linha ja mostrava antes de
-  // existir a escolha (IMDb, Rotten Tomatoes, Trakt). V_LIGA: 0 = Ligado.
-  0, 0, 0, 1, 1,   /* imdb, tomates, popcornmeter (On), metacritic, metacritic usuarios */
-  0, 1, 1, 1, 1, 1,/* trakt, tmdb, letterboxd, mal, ebert, nota do mdblist */
+  // Notas na linha do titulo. V_LIGA: 0 = Ligado.
+  // Casa (2026-12-18): all Off from the factory: the green thumb (the average of the ratings, polegar.h) is the only
+  // rating shown by default on the home hero, the title page and the episode cards (owner). Each source is opt-in;
+  // older files keep the choices people made (notaTituloMigrar in ajustes.c).
+  1, 1, 1, 1, 1,   /* imdb, tomates, popcornmeter, metacritic, metacritic usuarios */
+  1, 1, 1, 1, 1, 1,/* trakt, tmdb, letterboxd, mal, ebert, nota do mdblist */
   1,                /* perfil pesquisavel: DESLIGADO (V_LIGA: 1 = Desligado). Padrao de todo mundo. */
   0,                /* meu perfil publico: acao */
   0,                /* glass contour: On (aesthetic, never automatic) */
@@ -371,7 +375,7 @@
   0, /* Casa (2026-12-12): audio test, an action with no stored value */
   0, /* Casa (2026-12-13): TMDB key, an action; the value is in tmdb-chave.txt */
   0, /* Casa (2026-12-14): Xtream from the phone, an action with no stored value */
-  1, /* Casa (2026-12-14): search layout, unified (Gianluca asked for it as the factory choice) */
+  1, /* Casa (2026-12-14): search layout, unified (the owner asked for it as the factory choice) */
   1, /* Casa (2026-12-14): MDBList watch tracking, off (V_LIGA: 1 = off) */
   0, /* Casa (2026-12-14): refresh rate follows the video only when seamless */
   1, /* Casa (2026-12-14): remember last profile, off (V_LIGA: 1 = off) */
@@ -387,3 +391,9 @@
   0, /* Casa (2026-12-15): item 52, Details age badge, old TV badges (V_SELO_ESTILO 0) */
   0, /* Casa (2026-12-15): Details content icons, on (V_LIGA 0) */
   1, /* Casa (2026-12-16): surround to stereo, off (V_LIGA 1 = off) */
+  0, /* Casa (2026-12-17): age badge, on (V_LIGA 0) */
+  1, /* Casa (2026-12-17): static highlight, off (V_LIGA 1 = off) */
+  1, /* Casa (2026-12-17): poster size of the Nuviofy home, medium */
+  0, /* Casa (2026-12-18): Sources grouped by language, on (V_LIGA 0) */
+  0, /* Casa (2026-12-18): names under the Nuviofy home posters, never */
+  1, /* Casa (2026-12-18): source summary pills on the Title page, off (V_LIGA 1 = off) */

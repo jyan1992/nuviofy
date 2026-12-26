@@ -7,39 +7,54 @@ int main(void) {
   NvReconexao r;
   unsigned t = 1000;
 
-  // Esperas 3 s, 10 s, 25 s.
-  assert(nv_recon_espera_ms(1) == 3000 && nv_recon_espera_ms(2) == 10000 &&
-         nv_recon_espera_ms(3) == 25000);
+  // Casa (17/12/2026): esperas 0, 0, 500, 1500, 4000, 8000, 15000 ms, 7 tentativas.
+  assert(NV_RECON_MAX == 7);
+  assert(nv_recon_espera_ms(1) == 0 && nv_recon_espera_ms(2) == 0 &&
+         nv_recon_espera_ms(3) == 500 && nv_recon_espera_ms(4) == 1500 &&
+         nv_recon_espera_ms(5) == 4000 && nv_recon_espera_ms(6) == 8000 &&
+         nv_recon_espera_ms(7) == 15000);
+  {
+    unsigned soma = 0; int n;
+    for (n = 1; n <= NV_RECON_MAX; n++) soma += nv_recon_espera_ms(n);
+    assert(soma == 29000);   // 29 s de espera no total
+  }
 
   // Erro que nao e de rede, sem queda em curso: desiste na hora.
   nv_recon_zerar(&r);
   assert(!nv_recon_erro(&r, 0, t, 600.0));
   assert(!nv_recon_ativa(&r));
 
-  // Queda de rede aos 600 s: tentativa 1 agendada para +3 s, alvo = 600.
+  // Queda de rede aos 600 s: tentativa 1 agendada para agora, alvo = 600.
   assert(nv_recon_erro(&r, 1, t, 600.0));
   assert(r.tentativa == 1 && r.pendente && r.alvo == 600.0 && nv_recon_ativa(&r));
   // Erro repetido da sessao morta enquanto espera: nao gasta tentativa.
-  assert(nv_recon_erro(&r, 1, t + 10, 0.0) && r.tentativa == 1);
-  assert(!nv_recon_vencida(&r, t + 2999));
-  assert(nv_recon_vencida(&r, t + 3000));
-  assert(!nv_recon_vencida(&r, t + 3001));   // uma vez so
+  assert(nv_recon_erro(&r, 1, t, 0.0) && r.tentativa == 1);
+  assert(!nv_recon_vencida(&r, t - 1));
+  assert(nv_recon_vencida(&r, t));
+  assert(!nv_recon_vencida(&r, t + 1));   // uma vez so
 
-  // O recarregar nao abriu (qualquer erro conta): tentativa 2, +10 s, alvo mantido.
-  t += 5000;
+  // O recarregar nao abriu (qualquer erro conta): tentativa 2, de novo na hora, alvo mantido.
+  t += 2000;
   assert(nv_recon_erro(&r, 0, t, 0.0));
   assert(r.tentativa == 2 && r.alvo == 600.0);
-  assert(!nv_recon_vencida(&r, t + 9999) && nv_recon_vencida(&r, t + 10000));
+  assert(nv_recon_vencida(&r, t));
   // Posicoes antes do seek de retomada nao contam como "voltou".
   nv_recon_progresso(&r, 3.0);
   assert(r.tentativa == 2);
 
-  // Terceira: +25 s.
-  t += 12000;
-  assert(nv_recon_erro(&r, 1, t, 0.0) && r.tentativa == 3);
-  assert(!nv_recon_vencida(&r, t + 24999) && nv_recon_vencida(&r, t + 25000));
-  // Quarta falha: esgotou, falhou.
-  t += 30000;
+  // Tentativas 3..7: +500, +1500, +4000, +8000, +15000 ms.
+  {
+    int n;
+    for (n = 3; n <= NV_RECON_MAX; n++) {
+      unsigned e = nv_recon_espera_ms(n);
+      t += 1000;
+      assert(nv_recon_erro(&r, 1, t, 0.0) && r.tentativa == n);
+      assert(!nv_recon_vencida(&r, t + e - 1) && nv_recon_vencida(&r, t + e));
+      t += e;
+    }
+  }
+  // Oitava falha: esgotou, falhou.
+  t += 1000;
   assert(!nv_recon_erro(&r, 1, t, 0.0));
   assert(r.esgotou && !nv_recon_ativa(&r));
   assert(!nv_recon_erro(&r, 1, t + 1, 0.0));
@@ -47,7 +62,7 @@ int main(void) {
   // Queda superada: andou 10 s alem do ponto da queda, a proxima comeca do zero.
   nv_recon_zerar(&r);
   assert(nv_recon_erro(&r, 1, t, 100.0));
-  assert(nv_recon_vencida(&r, t + 3000));
+  assert(nv_recon_vencida(&r, t));
   nv_recon_progresso(&r, 100.0);
   assert(r.tentativa == 1);
   nv_recon_progresso(&r, 109.9);
@@ -55,13 +70,16 @@ int main(void) {
   nv_recon_progresso(&r, 110.0);
   assert(r.tentativa == 0 && !nv_recon_ativa(&r));
   assert(nv_recon_erro(&r, 1, t + 50000, 400.0));
-  assert(r.tentativa == 1 && r.alvo == 400.0 && r.quando == t + 50000 + 3000);
+  assert(r.tentativa == 1 && r.alvo == 400.0 && r.quando == t + 50000);
 
   // Relogio que da a volta (SDL_GetTicks em 32 bits).
   nv_recon_zerar(&r);
   assert(nv_recon_erro(&r, 1, 0xFFFFFFF0u, 5.0));
+  assert(nv_recon_vencida(&r, 0xFFFFFFF0u));
+  assert(nv_recon_erro(&r, 0, 0xFFFFFFF8u, 0.0) && nv_recon_vencida(&r, 0xFFFFFFF8u));
+  assert(nv_recon_erro(&r, 0, 0xFFFFFFFCu, 0.0));     // tentativa 3: +500 ms, passa do zero
   assert(!nv_recon_vencida(&r, 0xFFFFFFFFu));
-  assert(nv_recon_vencida(&r, 0xFFFFFFF0u + 3000u));
+  assert(nv_recon_vencida(&r, 0xFFFFFFFCu + 500u));
 
   // Classe do erro.
   assert(!nv_recon_rede_ums(200) && !nv_recon_rede_ums(203) && !nv_recon_rede_ums(210));

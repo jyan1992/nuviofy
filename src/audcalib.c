@@ -122,7 +122,8 @@ void audcalib_desenhar(Uint32 agora) {
               tx, p.y + 36.0f, tw, 36, 1.0f, 2);
     txt_bloco(TXT_G22M, i18n("Ouve a batida depois do toque? Aperte ← para adiantar o áudio. Ouve antes? Aperte → para atrasar."),
               190, 188, 184, tx, p.y + 116.0f, tw, 31, 1.0f, 3);
-    snprintf(val, sizeof val, C.valor ? "%+d ms" : "%d ms", C.valor);
+    // Casa (2026-12-17): no sign on the number, the words under it say which way (owner did not get the minus).
+    snprintf(val, sizeof val, "%d ms", C.valor < 0 ? -C.valor : C.valor);
     { TxtLinha v = txt_linha(TXT_G52B, val, (int)(ar * 255.0f), (int)(ag * 255.0f), (int)(ab * 255.0f), 255);
       TxtLinha s = txt_linha(TXT_G20M, i18n(C.valor > 0 ? "Áudio atrasado" : C.valor < 0 ? "Áudio adiantado" : "Sem correção"),
                              190, 188, 184, 255);
@@ -130,6 +131,11 @@ void audcalib_desenhar(Uint32 agora) {
       txt_desenhar(s, cx - s.w * 0.5f, yc + 46.0f); }
     seta(cx - 190.0f, yc, "pl_chevron-left");
     seta(cx + 190.0f - 56.0f, yc, "pl_chevron-right");
+    // Casa (2026-12-17): what each arrow does, under it.
+    { TxtLinha l = txt_linha(TXT_G18R, i18n("Adiantar"), 190, 188, 184, 255),
+               r = txt_linha(TXT_G18R, i18n("Atrasar"), 190, 188, 184, 255);
+      txt_desenhar(l, cx - 190.0f + 28.0f - l.w * 0.5f, yc + 36.0f);
+      txt_desenhar(r, cx + 190.0f - 28.0f - r.w * 0.5f, yc + 36.0f); }
   }
   gfx_cor((GfxRect){ p.x + 48.0f, p.y + p.h - 72.0f, p.w - 96.0f, 1.0f }, 0.0f, 1, 1, 1, 0.08f);
   { const char *k[3] = { "\xe2\x86\x90 \xe2\x86\x92", "OK", "Voltar" }, *r[3] = { "Ajustar", "Salvar", "Cancelar" };

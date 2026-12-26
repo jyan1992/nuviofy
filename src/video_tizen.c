@@ -759,6 +759,7 @@ static void escolherAudioPreferido(void) {
   AudioCand c[NV_FAIXA_MAX];
   int i, o, k;
   if (nAudio < 2) return;
+  memset(c, 0, sizeof c);   // Casa (17/12/2026): fields added to AudioCand start at "not known"
   for (i = 0; i < nAudio; i++) {
     c[i].idioma = faixaAudio[i].idioma; c[i].codec = faixaAudio[i].codec; c[i].rotulo = faixaAudio[i].rotulo;
     c[i].canais = faixaAudio[i].canais;
@@ -1047,13 +1048,13 @@ void video_bombear(void) {
         memcpy(reconFxA, faixaAudio, sizeof reconFxA); reconNA = nAudio;
         memcpy(reconFxL, faixaLeg, sizeof reconFxL);   reconNL = nLeg;
       }
-      snprintf(m, sizeof m, "conexao caiu (%.40s): tentativa %d/%d, espera %us",
+      snprintf(m, sizeof m, "conexao caiu (%.40s): tentativa %d/%d, espera %u ms",
                erroTexto, recon.tentativa, NV_RECON_MAX,
-               nv_recon_espera_ms(recon.tentativa) / 1000u);
+               nv_recon_espera_ms(recon.tentativa));
       marco(m);
       tocando = 0;
     } else {
-      if (recon.esgotou) marco("reconexao: desistiu depois de 3 tentativas");
+      if (recon.esgotou) marco("reconexao: desistiu depois de " NV_RECON_MAX_TXT " tentativas");
       houveErro = 1;
       marco("avplay: onerror");
     }

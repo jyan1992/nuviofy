@@ -918,7 +918,7 @@ static int ajPontEdVale(void) { return uxEditor == 1 && uxOp >= 0 && !uxRestaura
 static void ajPontEdRodape(int a, int b) { (void)a; (void)b; if (ajPontEdVale() && uxTemPadrao(uxOp)) uxRodape = 1; }
 static void ajPontEdValor(int i, int b) {
   (void)b;
-  if (!ajPontEdVale() || i < 0 || i >= nValores(uxOp) || (!uxRodape && uxPendente == i)) return;
+  if (!ajPontEdVale() || i < 0 || ajOrdemPos(uxOp, i) >= nValores(uxOp) || (!uxRodape && uxPendente == i)) return;   // Casa (2026-12-18): i is a value; its position is what is bounded
   if (uxOp == AJ_TEX_MB && texAcima(i)) return;
   // Casa (2026-12-14): touching a library source whose account is not linked explains why it cannot be chosen.
   if (uxOp == AJ_SALVOS_DEST && !ajustes_fonte_oferecida_f(i, trakt_ativo(), simkl_ativo(), floppy_ativo())) {
@@ -1143,7 +1143,7 @@ static void aj2EditorEscolha(GfxRect m) {
   lx = m.x + 52; lw = pw > 0 ? m.w - 104 - pw - 56 : m.w - 104;
   vis = (int)((aj2EditorBase(m) - y) / passo);
   if (vis < (uxOp==AJ_GUIA_CATEGORIAS?1:3)) vis = uxOp==AJ_GUIA_CATEGORIAS?1:3;
-  primeiro = uxPendente - vis / 2;
+  primeiro = ajOrdemPos(uxOp, uxPendente) - vis / 2;   // Casa (2026-12-18): rows in screen order (ajOrdemValor)
   if (primeiro + vis > n) primeiro = n - vis;
   if (primeiro < 0) primeiro = 0;
 #ifdef NV_TOUCH_UI
@@ -1156,7 +1156,8 @@ static void aj2EditorEscolha(GfxRect m) {
     gfx_recorte(lx, y0, lw, base - y0);
   }
 #endif
-  for (i = primeiro; i < n && i < primeiro + vis; i++) {
+  for (int pos = primeiro; pos < n && pos < primeiro + vis; pos++) {
+    i = ajOrdemValor(uxOp, pos);
 #ifdef NV_TOUCH_UI
     if (ajTelaCheia() && (y + passo - 4 < y0 || y >= aj2EditorBase(m))) { y += passo; continue; }
 #endif
@@ -1635,7 +1636,7 @@ static void ajSubLista(const AjSubLinha *L, int n, int foco, const AjDica *d, in
 #ifdef NV_TOUCH_UI
   if (ajTelaCheia()) {
     { static int anterior = -1, tipoAnterior = -1;
-      int tipo = focar == addonsui_ponteiro ? (addonsui_ao_vivo() ? 3 : 1) : 2;
+      int tipo = focar == addonsui_ponteiro ? (addonsui_ao_vivo() ? 3 : addonsui_teste() ? 4 : 1) : 2;
       if (tipo != tipoAnterior || foco != anterior) ajToqueLivre[AJT_SUB] = 0;
       anterior = foco; tipoAnterior = tipo;
     }
@@ -1714,8 +1715,40 @@ static const char *ajSyncAddonsApoio(void) {
   if (sync_manual_addons_rodando()) return "Sincronizando…";
   return "Busca agora os addons da sua conta, sem esperar a volta automática.";
 }
+// Casa (2026-12-18): the "Test add-on sources" page (addonsui.c). Row 0 runs the test again; the other rows are the add-ons
+// that serve streams, with the result as the support line and the usual On/Off pill; OK on one turns it off or on.
+static void ajDesenharAddonsTeste(const AjAddonsVista *v) {
+  static AjSubLinha L[132];
+  static char apoio[132][96];
+  int i, ok, total, rodando, linhas = addonsui_teste_linhas(), foco = v->foco, ai;
+  char sub[96], val[64], k[160];
+  montarTela();
+  if (linhas > 132) linhas = 132;
+  addonsui_teste_resumo(&ok, &total, &rodando);
+  ajFundoPagina();
+  if (total) snprintf(val, sizeof val, i18n("%d de %d"), ok, total); else val[0] = 0;
+  snprintf(sub, sizeof sub, "%s", i18n(rodando ? "testando…" : "com fontes"));
+  ajSubCabecalho("aj_puzzle", "Addons", "Testar fontes dos addons", val, total ? sub : "");
+  if (foco > linhas - 1) foco = linhas - 1;
+  if (foco < 0) foco = 0;
+  L[0] = (AjSubLinha){ rodando ? "Testando…" : "Testar de novo",
+                       "Pede fontes de um filme conhecido a cada addon ligado.", "aj_rotate-cw", -1, 0, 1 };
+  for (i = 1; i < linhas; i++) {
+    ai = addonsui_teste_addon(i);
+    snprintf(apoio[i], sizeof apoio[i], "%s", ai >= 0 ? addonsui_teste_texto(ai) : "");   // texto devolve um buffer so
+    L[i] = (AjSubLinha){ ai >= 0 ? addons_nome(ai) : "", apoio[i], NULL, ai >= 0 && addons_ativo(ai), 0, 0 };
+  }
+  ai = foco > 0 ? addonsui_teste_addon(foco) : -1;
+  { AjDica d[3] = { { "OK", foco == 0 ? (rodando ? "Testando…" : "Testar de novo") : ai >= 0 && addons_ativo(ai) ? "Desligar" : "Ligar" },
+                    { "↑ ↓", "Navegar" }, { "Voltar", "Addons" } };
+    ajSubLista(L, linhas, foco, d, 3, v->aviso, addonsui_ponteiro); }
+  snprintf(k, sizeof k, "%s · %s", i18n("Fontes e addons"), i18n("Addons"));
+  ajSubInspetor(AJ_ADDONS, k, ai >= 0 ? addons_nome(ai) : "Testar fontes dos addons",
+                i18n("Pede fontes de um filme conhecido a cada addon ligado e mostra quantas voltaram e em quanto tempo. OK em um addon sem fontes o desliga."));
+}
 static void ajDesenharAddons(const AjAddonsVista *v) {
   static AjSubLinha L[132];
+  if (addonsui_teste()) { ajDesenharAddonsTeste(v); return; }
   int n = addons_n(), i, lig = 0, live = addonsui_ao_vivo(), foco = v->foco, um = v->nivel == 1, total;
   char sub[96], val[64], k[160];
   montarTela();
@@ -1728,7 +1761,7 @@ static void ajDesenharAddons(const AjAddonsVista *v) {
   ajSubCabecalho("aj_puzzle", um ? "Addons" : "Fontes e addons", live ? "TV ao vivo" : um && v->addon >= 0 ? addons_nome(v->addon) : "Addons",
                  n ? val : "", sub);
   // Casa (2026-12-12): row 0 adds an addon and OK on one opens its page (addonsui.c).
-  total = um ? 3 : live ? n : n + 3;
+  total = um ? 3 : live ? n : n + 4;
   if (foco > total - 1) foco = total - 1;
   if (foco < 0) foco = 0;
   if (um) {
@@ -1746,14 +1779,16 @@ static void ajDesenharAddons(const AjAddonsVista *v) {
       L[0] = (AjSubLinha){ "Adicionar addon", "Pelo link de instalação: digite aqui ou envie pelo celular.", "aj_plus", -1, 0, 1 };
       L[n + 1] = (AjSubLinha){ "Sincronizar addons", ajSyncAddonsApoio(), "aj_rotate-cw", -1, 0, 1 };
       L[n + 2] = (AjSubLinha){ "TV ao vivo", "Os addons selecionados ignoram os filtros de fontes.", "aj_tv-minimal-play", -1, 0, 1 };
+      L[n + 3] = (AjSubLinha){ "Testar fontes dos addons", "Pede fontes a cada addon ligado e mostra quais não respondem, para desligá-los.", "aj_activity", -1, 0, 1 };
     }
   }
   { const char *okk = um ? (foco == 0 ? "Mudar" : foco == 1 ? "Alterar" : "Remover") : live ? "Mudar" : foco == 0 ? "Adicionar"
-                    : foco == n + 1 ? "Sincronizar addons" : foco == n + 2 ? "Abrir" : "Gerenciar";
+                    : foco == n + 1 ? "Sincronizar addons" : foco >= n + 2 ? "Abrir" : "Gerenciar";
     AjDica d[3] = { { "OK", okk }, { "↑ ↓", "Navegar" }, { "Voltar", um || live ? "Addons" : "Fontes e addons" } };
     ajSubLista(L, total, foco, d, 3, v->aviso, addonsui_ponteiro); }
   snprintf(k, sizeof k, "%s · %s", i18n("Fontes e addons"), i18n("Addons"));
   if (live) ajSubInspetor(AJ_ADDONS, k, n ? addons_nome(foco) : "TV ao vivo", i18n("Os addons selecionados ignoram os filtros de fontes."));
+  else if (!um && foco == n + 3) ajSubInspetor(AJ_ADDONS, k, "Testar fontes dos addons", i18n("Pede fontes de um filme conhecido a cada addon ligado e mostra quantas voltaram e em quanto tempo. OK em um addon sem fontes o desliga."));
   else if (!um && foco == n + 2) ajSubInspetor(AJ_ADDONS, k, "TV ao vivo", i18n("Os addons selecionados ignoram os filtros de fontes."));
   else if (!um && foco == n + 1) ajSubInspetor(AJ_ADDONS, k, "Sincronizar addons", i18n(ajSyncAddonsApoio()));
   else if (!um && foco == 0) ajSubInspetor(AJ_ADDONS, k, "Adicionar addon", i18n("O app confere o endereço antes de salvar. O addon entra na sua conta Nuvio e aparece nos seus outros aparelhos."));

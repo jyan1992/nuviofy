@@ -22,6 +22,19 @@ export NUVIO_DADOS
 trap 'rm -rf "$NUVIO_DADOS"' EXIT
 echo "dados do teste em $NUVIO_DADOS"
 
+# Casa (2026-12-18): portable, Homebrew on macOS and pkg-config + GLES2 on Linux (as ajustes_failover.sh);
+# without a display on Linux the capture runs under xvfb-run.
+run=()
+if [[ "$(uname -s)" == Darwin ]]; then
+  plat=(-I/opt/homebrew/include -I/opt/homebrew/include/SDL2 -Wno-macro-redefined)   # clang-only flag, kept on macOS
+  libs=(-L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz -framework OpenGL)
+else
+  read -r -a sdk_flags <<< "$(pkg-config --cflags sdl2 SDL2_image SDL2_ttf)"
+  read -r -a sdk_libs <<< "$(pkg-config --libs sdl2 SDL2_image SDL2_ttf)"
+  plat=(-DNV_LINUX_DESKTOP "${sdk_flags[@]}")
+  libs=("${sdk_libs[@]}" -lz -lGLESv2 -pthread -lm -ldl)
+  if [ -z "${DISPLAY:-}" ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
+fi
 sources=()
 for source in src/*.c src/dts/*.c; do
   case "$source" in src/main.c|src/detail.c) continue;; esac
@@ -29,7 +42,6 @@ for source in src/*.c src/dts/*.c; do
 done
 
 cc "${sources[@]}" tests/detail_secoes_shot.c -Isrc -o ${TMPDIR:-/tmp}/nuvio-detsec-shot \
-  -O1 -g -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
-  -L/opt/homebrew/lib -lSDL2 -lSDL2_image -lSDL2_ttf -lz -framework OpenGL \
-  -Wall -Wextra -Wno-deprecated-declarations -Wno-macro-redefined
-${TMPDIR:-/tmp}/nuvio-detsec-shot "$@"
+  -O1 -g "${plat[@]}" "${libs[@]}" \
+  -Wall -Wextra -Wno-deprecated-declarations
+${run[@]+"${run[@]}"} ${TMPDIR:-/tmp}/nuvio-detsec-shot "$@"

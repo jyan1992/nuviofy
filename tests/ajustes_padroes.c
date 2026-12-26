@@ -380,7 +380,7 @@ int main(void) {
   assert(valor[AJ_ESTAT_LADO] == 0 && ajustes_estat_lado() == 0);
   valor[AJ_ESTAT_LADO] = 1; assert(ajustes_estat_lado() == 1); valor[AJ_ESTAT_LADO] = 0;
   // 13/10: the "Apple TV" layout is called Dinamica; the stored value does not change.
-  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_N == 5 && OPCOES[AJ_HOME_LAYOUT].n == 5);
+  assert(HOME_LAYOUT_DINAMICA == 2 && HOME_LAYOUT_CINEMA == 3 && HOME_LAYOUT_NUVIOFY == 4 && HOME_LAYOUT_OPERA == 5 && HOME_LAYOUT_N == 6 && OPCOES[AJ_HOME_LAYOUT].n == 6);
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_NUVIOFY], "Nuviofy"));
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_CINEMA], "Cinema"));
   assert(!strcmp(V_HOME_LAYOUT[HOME_LAYOUT_DINAMICA], "Dinâmica"));

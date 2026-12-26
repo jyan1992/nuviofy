@@ -805,12 +805,16 @@ static long arquivoIdade(const char *nome) {
 // writing the opened XML (~10x the gzip) dropped the FPS. Opening the gzip again is
 // cheap and is now streamed (xmltv.c): the opened XML never exists whole.
 static int gravarBin(const char *nome, const char *nomeTs, const char *gz, long n) {
-  char cam[640], tbuf[24]; FILE *f;
+  char cam[640], tmp[660], tbuf[24]; FILE *f;
   int ok = 0;
   if (!dados_caminho(cam, sizeof cam, nome)) return 0;
+  // Casa (2026-12-18): written in place, a crash or a full disk mid-write left a cut guide next to a fresh
+  // timestamp, read back as valid (missing programmes until it expired). Write aside, then rename.
+  snprintf(tmp, sizeof tmp, "%s.parcial", cam);
   dados_fs_travar();
-  f = fopen(cam, "wb");
+  f = fopen(tmp, "wb");
   if (f) { ok = fwrite(gz, 1, (size_t)n, f) == (size_t)n; ok = (fclose(f) == 0) && ok; }
+  if (f) { if (ok) ok = rename(tmp, cam) == 0; if (!ok) remove(tmp); }
   dados_fs_liberar();
   if (!ok) return 0;
   snprintf(tbuf, sizeof tbuf, "%ld", (long)time(NULL));

@@ -9,15 +9,27 @@
 // are new: OK, the editors, the modals and the list moves are the v2 code.
 // Included by ajustes_ux_ilha.inc, before ajDesenharTela.
 
-#define NUV_X0        80.0f
-#define NUV_IDX_W     380.0f
-#define NUV_LST_X     500.0f
-#define NUV_LST_W     640.0f
-#define NUV_PRV_X     1180.0f
-#define NUV_TOPO      220.0f
-#define NUV_LN_H      76.0f
+// Casa (2026-12-18): Liquid Glass layout approved on 18/12 (owner: "guarda che brutte che sono le proporzioni
+// delle Impostazioni"). Three glass panels from y 150 to 70 px above the bottom, 40 px apart, 80 px margins:
+// groups 80..480, list 520..1200, preview 1240..1840. The X/W below are the INSIDE of each panel (24 px of
+// padding, 32 on the preview), so the rows keep their old arithmetic.
+#define NUV_PAN_Y     150.0f
+#define NUV_PAN_B     (NV_VTELA_H - 70.0f)
+#define NUV_PAD       24.0f
+#define NUV_X0        (80.0f + NUV_PAD)
+#define NUV_IDX_W     (400.0f - 2.0f * NUV_PAD)   // Casa (2026-12-18): 400, so German group names still fit
+#define NUV_LST_X     (520.0f + NUV_PAD)
+#define NUV_LST_W     (680.0f - 2.0f * NUV_PAD)
+#define NUV_PRV_X     (1240.0f + 32.0f)
+#define NUV_PRV_W     (600.0f - 64.0f)
+#define NUV_CAB_Y     (NUV_PAN_Y + NUV_PAD)          // the list header: group title and the reset pill
+#define NUV_CAB_ALT   64.0f
+#define NUV_TOPO      (NUV_CAB_Y + NUV_CAB_ALT + 32.0f)   // first row is at NUV_TOPO - 10
+#define NUV_IDX_LN    84.0f   // group row and its step
+#define NUV_IDX_PASSO 94.0f
+#define NUV_LN_H      80.0f   // row 76 tall + 4 of gap
 #define NUV_LN_SUB_H  100.0f
-#define NUV_TM_H      79.0f   // topic row: nine of them and the reset row fit without scrolling
+#define NUV_TM_H      80.0f   // topic row: nine of them fit without scrolling
 #define NUV_CAB_H     74.0f
 
 static float nuvRolar, nuvRolarAlvo;
@@ -228,28 +240,58 @@ static void nuvIcone(const char *nome, float x, float y, float lado, int escuro,
   if (nome && nome[0]) gfx_icone((GfxRect){ x, y, lado, lado }, nome, c, c, c, a);
 }
 
+// Casa (2026-12-18): the focus of a row/pill on this screen. Glass on: the Liquid Glass lens, white ink
+// (`halo` 0 inside a clipped list, where the halo would end on a hard edge). Glass off: the old white plate.
+static int nuvVidro(void) { return ajustes_vidro(); }
+// Casa (2026-12-19): the approved preview (Settings, three columns) marks focus with the white plate and dark ink
+// with glass too, so the lens is gone here: one focus for both.
+static void nuvFoco(GfxRect r, float raio, int halo, float a) {
+  (void)halo;
+  gfx_cor(r, raio, 0.96f, 0.96f, 0.97f, a);
+  gfx_vidro_foco_visto(r, raio, a);   // Casa (2026-12-19): the OK press pulse starts here
+}
+// Ink over the focus: dark over the white plate.
+static int nuvEscuro(int foco) { return foco; }
+// One of the three panels: the glass material, or the dark translucent plate with glass off.
+static void nuvPainel(float x, float w) {
+  GfxRect r = { x, NUV_PAN_Y, w, NUV_PAN_B - NUV_PAN_Y };
+  // Casa (2026-12-19): with glass the navigation card hugs its rows, as the approved preview's GlassCard does,
+  // instead of running empty to the bottom of the screen.
+  if (nuvVidro() && x < 100.0f) {
+    float fim = NUV_PAN_Y + NUV_PAD + 6.0f + 50.0f + 26.0f + nSecoes * NUV_IDX_PASSO + NUV_IDX_LN + NUV_PAD;
+    if (fim < r.y + r.h) r.h = fim - r.y;
+  }
+  float raio = 40.0f / r.h;
+  if (nuvVidro()) gfx_vidro_material(r, raio, GFX_VIDRO_DENS, 1.0f);
+  else gfx_cor(r, raio, 0.06f, 0.06f, 0.07f, 0.55f);
+}
+
+static void nuvRotulo(const char *t, int c, float x, float yc, float max, float a);
+
 static void nuvDesenharIndice(int s) {
   TxtLinha t = txt_linha(TXT_TITULO2, i18n("Ajustes"), 246, 246, 248, 255);
-  float y = NUV_TOPO - 10.0f;
-  txt_desenhar(t, NUV_X0, 104.0f);
-  { GfxRect r = { NUV_X0, y, NUV_IDX_W, 68.0f };
-    int foco = focoIndice && nuvBusca, c = foco ? 20 : 243;
-    if (foco) gfx_cor(r, 0.5f, 0.96f, 0.96f, 0.97f, 1);
-    nuvIcone("aj_search", r.x + 26.0f, r.y + 20.0f, 28.0f, foco, foco ? 1.0f : 0.7f);
+  // Casa (2026-12-18): the title sits inside the glass panel now; a long one ("Einstellungen") takes the smaller title size.
+  if (t.w > NUV_IDX_W - 24.0f) t = txt_linha(TXT_TITULO3, i18n("Ajustes"), 246, 246, 248, 255);
+  float y = NUV_PAN_Y + NUV_PAD + 6.0f + 50.0f + 26.0f, ih = NUV_IDX_LN, io = (ih - 28.0f) * 0.5f;
+  txt_desenhar(t, NUV_X0 + 12.0f, NUV_PAN_Y + NUV_PAD + 6.0f);
+  { GfxRect r = { NUV_X0, y, NUV_IDX_W, ih };
+    // Casa (2026-12-19): while the top bar is open it holds the focus: one lit thing on screen at a time.
+    int foco = focoIndice && nuvBusca && !menu_aberto(), esc = nuvEscuro(foco), c = esc ? 20 : (foco ? 255 : 243);
+    if (foco) nuvFoco(r, 0.5f, 1, 1);
+    nuvIcone("aj_search", r.x + 26.0f, r.y + io, 28.0f, esc, foco ? 1.0f : 0.7f);
     TxtLinha l = txt_linha_corta(TXT_V3_LN, i18n("Buscar"), c, c, c + (c < 250 ? 4 : 0), 255, r.w - 100.0f);
     txt_desenhar_alpha(l, r.x + 74.0f, r.y + (r.h - l.h) * 0.5f, foco ? 1.0f : 0.7f);
-    y += 76.0f; }
+    y += NUV_IDX_PASSO; }
   for (int j = 0; j < nSecoes; j++) {
-    int sel = j == s, foco = sel && focoIndice && !nuvBusca;
-    GfxRect r = { NUV_X0, y, NUV_IDX_W, 68.0f };
-    int c = foco ? 20 : 243;
-    if (foco) gfx_cor(r, 0.5f, 0.96f, 0.96f, 0.97f, 1);
-    else if (sel) gfx_cor(r, 0.5f, 1, 1, 1, 0.12f);
-    nuvIcone(TELA[secIni[j]].icone, r.x + 26.0f, r.y + 20.0f, 28.0f, foco, sel ? 1.0f : 0.7f);
-    TxtLinha l = txt_linha_corta(TXT_V3_LN, i18n(TELA[secIni[j]].titulo),
-                                 c, c, c + (c < 250 ? 4 : 0), 255, r.w - 100.0f);
-    txt_desenhar_alpha(l, r.x + 74.0f, r.y + (r.h - l.h) * 0.5f, sel ? 1.0f : 0.7f);
-    y += 76.0f;
+    int sel = j == s, foco = sel && focoIndice && !nuvBusca && !menu_aberto(), esc = nuvEscuro(foco);
+    GfxRect r = { NUV_X0, y, NUV_IDX_W, ih };
+    int c = esc ? 20 : (foco || (sel && nuvVidro()) ? 255 : 243);
+    if (foco) nuvFoco(r, 0.5f, 1, 1);
+    else if (sel) { if (nuvVidro()) gfx_vidro_botao_sel(r, 0.5f, 1.0f, 1); else gfx_cor(r, 0.5f, 1, 1, 1, 0.12f); }
+    nuvIcone(TELA[secIni[j]].icone, r.x + 26.0f, r.y + io, 28.0f, esc, sel ? 1.0f : 0.7f);
+    // Casa (2026-12-18): a long group name goes on two lines instead of ending in "..." (nuvRotulo).
+    nuvRotulo(i18n(TELA[secIni[j]].titulo), c, r.x + 74.0f, r.y + r.h * 0.5f, r.w - 92.0f, sel ? 1.0f : 0.7f);
+    y += NUV_IDX_PASSO;
   }
 }
 
@@ -261,7 +303,7 @@ static float nuvValorLargura(int op, const char *agora) {
   for (i = 0; i < n; i++) {
     char b[160];
     if (n > 12 && i > 2 && i < n - 1) continue;   // a long scale: the ends are enough
-    uxValorTexto(op, i, b, sizeof b);
+    uxValorTexto(op, ajOrdemValor(op, i), b, sizeof b);   // Casa (2026-12-18): positions, see ajOrdemValor
     w = fmaxf(w, (float)txt_largura(TXT_V3_VAL, b));
   }
   return w;
@@ -279,23 +321,23 @@ static void nuvRotulo(const char *t, int c, float x, float yc, float max, float 
 // `A` fades the rows cut by the top and bottom edges of the list.
 static void nuvDesenharLinha(int i, float y, float h, int foco, float A) {
   const Item *it = &TELA[i];
-  GfxRect r = { NUV_LST_X, y, NUV_LST_W, h - 8.0f };
+  GfxRect r = { NUV_LST_X, y, NUV_LST_W, h - 4.0f };   // Casa (2026-12-18): 76 px rows, 4 px apart
   float xDir = r.x + r.w - 26.0f, tx = r.x + 26.0f, al = A;
-  int escuro = foco;
-  int c = escuro ? 20 : 243, c2 = escuro ? 78 : 170;
+  int escuro = nuvEscuro(foco);
+  int c = escuro ? 20 : (foco ? 255 : 243), c2 = escuro ? 78 : (foco ? 225 : 170);
   float yc = r.y + r.h * 0.5f, cauda = 0.0f;
   int emDuas = 0;   // the value was drawn under the label
   if (it->tipo == IT_MAIS) {
     char b[96];
     snprintf(b, sizeof b, "%s (%d)", i18n("Avançadas"), maisContar(secDoItem[i], NULL, 0));
-    if (foco) gfx_cor(r, 18.0f / r.h, 0.96f, 0.96f, 0.97f, A);
+    if (foco) nuvFoco(r, 24.0f / r.h, 0, A);
     nuvIcone("aj_chevron-right", tx - 4.0f, yc - 14.0f, 28.0f, escuro, 0.8f * A);
     TxtLinha l = txt_linha(TXT_V3_LN, b, c, c, c, 255);
     txt_desenhar_alpha(l, tx + 32.0f, yc - l.h * 0.5f, (foco ? 1.0f : 0.8f) * A);
     return;
   }
   if (it->tipo == IT_GRP) {
-    if (foco) gfx_cor(r, 18.0f / r.h, 0.96f, 0.96f, 0.97f, A);
+    if (foco) nuvFoco(r, 24.0f / r.h, 0, A);
     TxtLinha l = txt_linha_corta(TXT_V3_LN, i18n(it->titulo), c, c, c, 255, r.w - 100.0f);
     txt_desenhar_alpha(l, tx, yc - l.h * 0.5f, A);
     nuvIcone("aj_chevron-right", xDir - 24.0f, yc - 12.0f, 24.0f, escuro, 0.7f * A);
@@ -303,7 +345,7 @@ static void nuvDesenharLinha(int i, float y, float h, int foco, float A) {
   }
   { int op = it->op, tipo = ajTipo(op), apagada = inativa(op);
     if (apagada) al *= 0.42f;
-    if (foco) gfx_cor(r, 18.0f / r.h, 0.96f, 0.96f, 0.97f, A);
+    if (foco) nuvFoco(r, 24.0f / r.h, 0, A);
     int dep = apagada && uxRequisito(op) >= 0;
     if (dep) {
       char b[256];
@@ -370,26 +412,27 @@ static void nuvDesenharLinha(int i, float y, float h, int foco, float A) {
 
 // One topic row: icon, name and what is inside, always the same height.
 static void nuvDesenharTema(int t, float y, int foco, float a) {
-  GfxRect r = { NUV_LST_X, y, NUV_LST_W, NUV_TM_H - 8.0f };
-  int c = foco ? 20 : 243, c2 = foco ? 78 : 170;
+  GfxRect r = { NUV_LST_X, y, NUV_LST_W, NUV_TM_H - 4.0f };
+  int esc = nuvEscuro(foco), c = esc ? 20 : (foco ? 255 : 243), c2 = esc ? 78 : (foco ? 225 : 170);
   float tx = r.x + 78.0f, max = r.w - 78.0f - 64.0f, yc = r.y + r.h * 0.5f;
-  if (foco) gfx_cor(r, 18.0f / r.h, 0.96f, 0.96f, 0.97f, a);
-  nuvIcone(TEMAS[t].icone, r.x + 26.0f, yc - 15.0f, 30.0f, foco, (foco ? 1.0f : 0.75f) * a);
+  if (foco) nuvFoco(r, 24.0f / r.h, 0, a);
+  nuvIcone(TEMAS[t].icone, r.x + 26.0f, yc - 15.0f, 30.0f, esc, (foco ? 1.0f : 0.75f) * a);
   TxtLinha l = txt_linha_corta(TXT_V3_LN, i18n(TEMAS[t].titulo), c, c, c, 255, max);
   TxtLinha d = txt_linha_corta(TXT_V3_SUB, i18n(TEMAS[t].sub), c2, c2, c2 + 6, 255, max);
   txt_desenhar_alpha(l, tx, yc - 15.0f - l.h * 0.5f, a);
   txt_desenhar_alpha(d, tx, yc + 16.0f - d.h * 0.5f, a);
-  nuvIcone("aj_chevron-right", r.x + r.w - 48.0f, yc - 11.0f, 22.0f, foco, (foco ? 0.8f : 0.5f) * a);
+  nuvIcone("aj_chevron-right", r.x + r.w - 48.0f, yc - 11.0f, 22.0f, esc, (foco ? 0.8f : 0.5f) * a);
 }
 
 static void nuvDesenharRepor(int s, float y, float a);
 // The topics of the group; the reset row closes the list.
 static void nuvDesenharTemas(int s) {
-  float topo = NUV_TOPO - 20.0f, base = NV_VTELA_H - 40.0f, y;
+  float topo = NUV_TOPO - 20.0f, base = NUV_PAN_B - NUV_PAD, y;
   int n = nuvTemasQuantos(s), k;
   if (n && nuvTemaFoco[s] >= n) nuvTemaFoco[s] = n - 1;   // a topic can empty itself (last IPTV account removed)
-  float total = n * NUV_TM_H + (nuvReporTem(s) ? NUV_LN_SUB_H + 12.0f : 0.0f);
-  float yf = nuvRepor ? n * NUV_TM_H : nuvTemaFoco[s] * NUV_TM_H, hf = nuvRepor ? NUV_LN_SUB_H + 12.0f : NUV_TM_H;
+  // Casa (2026-12-18): the reset is now the pill in the list header (nuvDesenharRepor), not a row after the last topic.
+  float total = n * NUV_TM_H;
+  float yf = nuvRepor ? 0.0f : nuvTemaFoco[s] * NUV_TM_H, hf = NUV_TM_H;
   if (!focoIndice) {
     if (yf < nuvRolarAlvo) nuvRolarAlvo = yf;
     if (yf + hf - nuvRolarAlvo > base - topo - 10.0f) nuvRolarAlvo = yf + hf - (base - topo) + 10.0f;
@@ -403,12 +446,12 @@ static void nuvDesenharTemas(int s) {
                     anim_clamp((y + NUV_TM_H - topo - NUV_TM_H * 0.35f) / (NUV_TM_H * 0.65f), 0.0f, 1.0f));
     if (a > 0.0f) nuvDesenharTema(nuvTemaN(s, k), y, !focoIndice && !nuvRepor && nuvTemaFoco[s] == k, a);
   }
-  if (nuvReporTem(s)) nuvDesenharRepor(s, y, anim_clamp((base - y - NUV_LN_SUB_H * 0.35f) / (NUV_LN_SUB_H * 0.65f), 0.0f, 1.0f));
   gfx_sem_recorte();
+  if (nuvReporTem(s)) nuvDesenharRepor(s, 0.0f, 1.0f);
 }
 
 static void nuvDesenharLista(int s) {
-  float topo = NUV_TOPO - 20.0f, base = NV_VTELA_H - 40.0f, y, yFoco = -1.0f, hFoco = 0.0f, total = 0.0f;
+  float topo = NUV_TOPO - 20.0f, base = NUV_PAN_B - NUV_PAD, y, yFoco = -1.0f, hFoco = 0.0f, total = 0.0f;
   // Measure: where the focused row sits, for the scroll.
   for (int i = secIni[s] + 1; i < secFim(s); i++) {
     int foco = !focoIndice && !nuvRepor && i == focoItem;
@@ -426,7 +469,7 @@ static void nuvDesenharLista(int s) {
   gfx_recorte(NUV_LST_X - 10.0f, topo, NUV_LST_W + 20.0f, base - topo);
   y = topo + 10.0f - nuvRolar;
   for (int i = secIni[s] + 1; i < secFim(s); i++) {
-    int foco = !focoIndice && !nuvRepor && i == focoItem;
+    int foco = !focoIndice && !nuvRepor && i == focoItem && !menu_aberto();   // Casa (2026-12-19): the open top bar has the focus
     float h = nuvAltura(i);
     if (h <= 0.0f) continue;
     if (y + h > topo - 10.0f && y < base + 10.0f) {
@@ -441,27 +484,32 @@ static void nuvDesenharLista(int s) {
   gfx_sem_recorte();
 }
 
+// Casa (2026-12-18): "Restore this group" as the glass pill on the right of the list header (approved layout).
+// Up from the first topic reaches it, Down goes back. The count and the "press OK again" line moved to the
+// preview panel (nuvReporTexto), so the pill keeps one size. Armed, it turns red (Netflix accent) as before.
+static void nuvReporTexto(int s, char *b, size_t nb) {
+  int n = nuvReporContar(s, 0);
+  if (nuvReporArmado) snprintf(b, nb, "%s", i18n("Pressione OK de novo para confirmar."));
+  // Casa (2026-12-16): singular for one, the TV read "1 impostazioni diverse"
+  else if (n == 1) snprintf(b, nb, "%s", i18n("1 ajuste diferente do padrão"));
+  else if (n) snprintf(b, nb, i18n("%d ajustes diferentes do padrão"), n);
+  else snprintf(b, nb, "%s", i18n("Tudo já está no padrão."));
+}
 static void nuvDesenharRepor(int s, float y, float a) {
-  float h = NUV_LN_SUB_H;
-  GfxRect r = { NUV_LST_X, y + 12.0f, NUV_LST_W, h - 8.0f };
-  int c = nuvRepor && !nuvReporArmado ? 20 : 243;
-  float tx = r.x + 26.0f, yc = r.y + 34.0f;
-  if (nuvRepor && nuvReporArmado) gfx_cor(r, 18.0f / r.h, 0.898f, 0.035f, 0.078f, a);   // armed: Netflix red
-  else if (nuvRepor) gfx_cor(r, 18.0f / r.h, 0.96f, 0.96f, 0.97f, a);
-  nuvIcone("aj_rotate-ccw-clock", tx - 2.0f, yc - 13.0f, 26.0f, c < 128, (nuvRepor ? 1.0f : 0.7f) * a);
-  TxtLinha l = txt_linha_corta(TXT_V3_LN, i18n("Restaurar este grupo"), c, c, c, 255, r.w - 100.0f);
-  txt_desenhar_alpha(l, tx + 36.0f, yc - l.h * 0.5f, (nuvRepor ? 1.0f : 0.8f) * a);
-  {   // Casa (2026-12-12): always two lines, so the row does not grow when the focus gets here
-    char b[200];
-    int n = nuvReporContar(s, 0), c2 = c < 128 ? 78 : 235;
-    if (nuvReporArmado) snprintf(b, sizeof b, "%s", i18n("Pressione OK de novo para confirmar."));
-    // Casa (2026-12-16): singular for one, the TV read "1 impostazioni diverse"
-    else if (n == 1) snprintf(b, sizeof b, "%s", i18n("1 ajuste diferente do padrão"));
-    else if (n) snprintf(b, sizeof b, i18n("%d ajustes diferentes do padrão"), n);
-    else snprintf(b, sizeof b, "%s", i18n("Tudo já está no padrão."));
-    TxtLinha sl = txt_linha_corta(TXT_V3_SUB, b, c2, c2, c2 + 6, 255, r.w - 52.0f);
-    txt_desenhar_alpha(sl, tx, yc + 20.0f, (nuvRepor ? 1.0f : 0.7f) * a);
+  const float h = 52.0f, ic = 24.0f;
+  int foco = nuvRepor && !nuvReporArmado && !menu_aberto(), esc = nuvEscuro(foco), c = esc ? 20 : 255;
+  TxtLinha l = txt_linha_corta(TXT_V2_26, i18n("Restaurar este grupo"), c, c, c, 255, NUV_LST_W * 0.5f);
+  float w = l.w + ic + 12.0f + 44.0f;
+  GfxRect r = { NUV_LST_X + NUV_LST_W - w, NUV_CAB_Y + (NUV_CAB_ALT - h) * 0.5f, w, h };
+  (void)y; (void)s;
+  if (nuvRepor && nuvReporArmado) gfx_cor(r, 0.5f, 0.898f, 0.035f, 0.078f, a);   // armed: Netflix red
+  else {
+    if (nuvVidro()) gfx_vidro_painel(r, 0.5f, 0.55f, a);
+    else gfx_cor(r, 0.5f, 1, 1, 1, 0.10f * a);
+    if (foco) nuvFoco(r, 0.5f, 0, a);   // no halo: it would cross the panel edge
   }
+  nuvIcone("aj_rotate-ccw-clock", r.x + 22.0f, r.y + (h - ic) * 0.5f, ic, esc, (nuvRepor ? 1.0f : 0.8f) * a);
+  txt_desenhar_alpha(l, r.x + 22.0f + ic + 12.0f, r.y + (h - l.h) * 0.5f, (nuvRepor ? 1.0f : 0.85f) * a);
 }
 
 // A topic in focus: its name, the scene of its first option and the names of what is inside.
@@ -472,14 +520,15 @@ static void nuvPreviaTema(int t, float x, float y, float w) {
   // Casa (2026-12-13): the topic of the colours shows the colours, not its first option (TV or phone).
   for (i = secIni[TEMAS[t].sec]; i < secFim(TEMAS[t].sec); i++)
     if (nuvTemaItem[i] == t && TELA[i].op == AJ_TEMA) { p = i; break; }
-  txt_bloco(TXT_LOG_T34, i18n(TEMAS[t].titulo), 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
-  y += 2.0f * 44.0f + 22.0f;
+  // Casa (2026-12-18): approved glass layout: the "Preview" label and the scene first, then the name and the text.
   ajCapsRGB(TXT_AJ_SECAO, "Prévia", 2.4f, x, y, 0.62f, 220, 220, 226);
-  y += 44.0f;
-  gfx_recorte(x, y, w, NV_VTELA_H - y - 40.0f);
+  y += 40.0f;
+  gfx_recorte(x, y, w, NUV_PAN_B - 32.0f - y);
   y += fmaxf(ajCenaTroca(AJ_TROCA_INSPETOR, secDoItem[p], TELA[p].op, x, y, w, 0), w * 9.0f / 16.0f);
   gfx_sem_recorte();
-  y += 26.0f;
+  y += 32.0f;
+  txt_bloco(TXT_LOG_T34, i18n(TEMAS[t].titulo), 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
+  y += 2.0f * 44.0f + 12.0f;
   nomes[0] = 0;
   for (i = secIni[TEMAS[t].sec]; i < secFim(TEMAS[t].sec) && k < 7; i++) {
     const char *r;
@@ -488,11 +537,11 @@ static void nuvPreviaTema(int t, float x, float y, float w) {
     if (u + strlen(r) + 8 >= sizeof nomes) break;
     u += (size_t)snprintf(nomes + u, sizeof nomes - u, "%s%s", k++ ? " \xC2\xB7 " : "", r);
   }
-  txt_bloco_corta(TXT_V2_26, nomes, 210, 212, 220, x, y, w, 36.0f, 1.0f, (int)((NV_VTELA_H - 40.0f - y) / 36.0f));
+  txt_bloco_corta(TXT_V2_26, nomes, 210, 212, 220, x, y, w, 36.0f, 1.0f, (int)((NUV_PAN_B - 32.0f - y) / 36.0f));
 }
 
 static void nuvDesenharPrevia(int s) {
-  float x = NUV_PRV_X, w = NV_VTELA_W - 80.0f - NUV_PRV_X, y = NUV_TOPO - 20.0f;
+  float x = NUV_PRV_X, w = NUV_PRV_W, y = NUV_PAN_Y + 32.0f;
   int op = focoIndice || nuvRepor || focoOp < 0 ? -1 : focoOp;
   if (nuvTema < 0) {
     op = -1;
@@ -503,28 +552,38 @@ static void nuvDesenharPrevia(int s) {
     txt_bloco(TXT_V2_28, i18n("Pelo nome ou pelo que quer mudar"), 210, 212, 220, x, y + 44.0f, w, 40.0f, 1.0f, 3);
     return;
   }
-  // Casa (2026-12-11): the full name of the focused option heads the panel (owner: "Configurazione
-  // del..." was cut in the list and nowhere written whole).
-  if (op >= 0) {
-    // Casa (2026-12-12): always the room of two lines, so the preview and the text below stay still
-    // while the focus moves; a longer name steps down to a smaller size instead of pushing them.
-    const char *rt = i18n(rotuloOpcao(op));
-    if (txt_bloco(TXT_LOG_T34, rt, 0, 0, 0, 0, 0, w, 44.0f, 0.0f, 6) <= 2.0f * 44.0f + 1.0f)
-      txt_bloco(TXT_LOG_T34, rt, 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
-    else txt_bloco_corta(TXT_V2_26, rt, 245, 245, 248, x, y, w, 31.0f, 1.0f, 3);
-  } else   // Casa (2026-12-13): a group has its name there too, so the preview never changes place
-    txt_bloco(TXT_LOG_T34, i18n(nuvRepor ? "Restaurar este grupo" : TELA[secIni[s]].titulo), 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
-  y += 2.0f * 44.0f + 22.0f;
+  // Casa (2026-12-18): approved glass layout: the "Preview" label and the scene on top, the name under it.
   ajCapsRGB(TXT_AJ_SECAO, "Prévia", 2.4f, x, y, 0.62f, 220, 220, 226);
-  y += 44.0f;
+  y += 40.0f;
   { int salvo = op >= 0 ? valor[op] : 0, ed = op >= 0 && ajEditandoLinha(op);
     if (ed && op != AJ_FUNDO) valor[op] = uxPendente;
-    gfx_recorte(x, y, w, NV_VTELA_H - y - 40.0f);
+    gfx_recorte(x, y, w, NUV_PAN_B - 32.0f - y);
     // At least a 16:9 step, so the text below stays still from one scene to the next.
     y += fmaxf(ajCenaTroca(AJ_TROCA_INSPETOR, s, op, x, y, w, 0), w * 9.0f / 16.0f);
     gfx_sem_recorte();
     if (op >= 0) valor[op] = salvo; }
-  y += 26.0f;
+  y += 32.0f;
+  // Casa (2026-12-11): the full name of the focused option heads the text (owner: "Configurazione
+  // del..." was cut in the list and nowhere written whole).
+  if (op >= 0) {
+    // Casa (2026-12-12): always the room of two lines, so the text below stays still while the focus
+    // moves; a longer name steps down to a smaller size instead of pushing it.
+    const char *rt = i18n(rotuloOpcao(op));
+    if (txt_bloco(TXT_LOG_T34, rt, 0, 0, 0, 0, 0, w, 44.0f, 0.0f, 6) <= 2.0f * 44.0f + 1.0f)
+      txt_bloco(TXT_LOG_T34, rt, 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
+    else txt_bloco_corta(TXT_V2_26, rt, 245, 245, 248, x, y, w, 31.0f, 1.0f, 3);
+  } else   // Casa (2026-12-13): a group has its name there too, so nothing changes place
+    txt_bloco(TXT_LOG_T34, i18n(nuvRepor ? "Restaurar este grupo" : TELA[secIni[s]].titulo), 245, 245, 248, x, y, w, 44.0f, 1.0f, 2);
+  y += 2.0f * 44.0f + 12.0f;
+  // Casa (2026-12-18): the reset's state (how many differ, "press OK again") lives here now, above its help.
+  if (nuvRepor) {
+    char b[200];
+    nuvReporTexto(s, b, sizeof b);
+    { int ar = nuvReporArmado;
+      TxtLinha l = txt_linha_corta(TXT_V3_LN, b, 255, ar ? 120 : 255, ar ? 120 : 255, 255, w);
+      txt_desenhar(l, x, y);
+      y += l.h + 16.0f; }
+  }
   { const char *d = op >= 0 ? ajudaOpcao(op) : nuvRepor ?
       "Volta ao padrão todas as opções deste grupo, inclusive as avançadas. Pede um segundo OK." : SECAO_AJUDA[s];
     // Casa (07/12/2026): 4 lines cut the longer help texts; the space below the preview is free.
@@ -532,7 +591,7 @@ static void nuvDesenharPrevia(int s) {
     // Casa (2026-12-12): 6 lines still stopped "What Nuvio favours" mid-sentence. All the room
     // down to the screen edge is used, and a longer text steps down to the smaller size.
     if (d && d[0]) {
-      float livre = NV_VTELA_H - 40.0f - y;
+      float livre = NUV_PAN_B - 32.0f - y;
       const char *t = i18n(d);
       if (txt_bloco(TXT_V2_28, t, 0, 0, 0, 0, 0, w, 40.0f, 0.0f, 30) <= livre)
         txt_bloco(TXT_V2_28, t, 210, 212, 220, x, y, w, 40.0f, 1.0f, 30);
@@ -571,16 +630,19 @@ static void nuvDesenharVidro(float a) {
   gfx_vidro_camada = 0;
   gfx_anel(r, 32.0f / h, 1.0f, 1.0f, 1.0f, 1.0f, 0.16f * a);
   txt_bloco(TXT_LOG_T34, tit, 248, 248, 250, x + 48.0f, y + 40.0f, w - 96.0f, 44.0f, a, 2);
-  primeiro = uxPendente - vis / 2;
+  // Casa (2026-12-18): rows in screen order (ajOrdemPos/ajOrdemValor: Home layout lists Nuviofy and Opera first),
+  // the same walk as the up/down keys.
+  primeiro = ajOrdemPos(op, uxPendente) - vis / 2;
   if (primeiro + vis > n) primeiro = n - vis;
   if (primeiro < 0) primeiro = 0;
   float ly = y + hT;
-  for (i = primeiro; i < n && i < primeiro + vis; i++, ly += NUV_VD_LN) {
+  for (int pos = primeiro; pos < n && pos < primeiro + vis; pos++, ly += NUV_VD_LN) {
     char t[160];
+    i = ajOrdemValor(op, pos);
     int foco = !uxRodape && i == uxPendente, salvo = i == uxOriginal, fv;
     GfxRect ln = { x + 24.0f, ly, w - 48.0f, NUV_VD_LN - 6.0f };
-    int c = foco ? 20 : 240;
-    if (foco) gfx_cor(ln, 0.5f, 0.96f, 0.96f, 0.97f, a);
+    int c = nuvEscuro(foco) ? 20 : (foco ? 255 : 240);
+    if (foco) nuvFoco(ln, 0.5f, 0, a);   // Casa (2026-12-18): the glass lens with glass on
     uxValorTexto(op, i, t, sizeof t);
     fv = marcaDoValor(op, OPCOES[op].valores && i < OPCOES[op].n ? OPCOES[op].valores[i] : NULL);
     if (fv >= 0 && !foco) marca_formato((FormatoMarca)fv, ln.x + 28.0f, ln.y + (ln.h - 40.0f) * 0.5f, 40, 1, 1, 1, 0.85f * a);
@@ -612,6 +674,14 @@ static void ajNuvReiniciar(void) {
 static void ajNuvDesenhar(void) {
   int s = nuvSecao();
   if (s != nuvUltSec) { nuvRolar = nuvRolarAlvo = 0.0f; nuvUltSec = s; nuvRepor = nuvReporArmado = 0; }
+  // Casa (2026-12-18): the three panels of the approved glass layout, under everything and outside the slide.
+  nuvPainel(80.0f, 400.0f);
+  // Casa (2026-12-19): in the approved Liquid Glass preview only the navigation column is a glass card; the list and
+  // the preview sit straight on the backdrop. Three big glass slabs on the TV read as grey frames, not as glass.
+  if (!nuvVidro()) {
+    nuvPainel(520.0f, 680.0f);
+    nuvPainel(1240.0f, 600.0f);
+  }
   nuvDesenharIndice(s);
   // Casa (2026-12-13): the column is headed by where one is: the group, or the open topic.
   { static Uint32 antes;
@@ -625,10 +695,17 @@ static void ajNuvDesenhar(void) {
     gfx_transformar(0, 0, 1.0f, nuvEntraDe * (1.0f - nuvEntra), 0);
   }
   { const char *tit = nuvTema >= 0 ? TEMAS[nuvTema].titulo : TELA[secIni[s]].titulo;
-    float tx = NUV_LST_X + 4.0f;
-    if (nuvTema >= 0) { nuvIcone("pl_chevron-left", NUV_LST_X, 128.0f, 28.0f, 0, 0.7f); tx += 40.0f; }
-    TxtLinha l = txt_linha_corta(TXT_LOG_T34, i18n(tit), 245, 245, 248, 255, NUV_LST_W - 50.0f);
-    txt_desenhar_alpha(l, tx, 142.0f - l.h * 0.5f, 1.0f); }
+    const float cy = NUV_CAB_Y + NUV_CAB_ALT * 0.5f;
+    float tx = NUV_LST_X + 16.0f, max = NUV_LST_W - 30.0f;
+    // Casa (2026-12-18): in the topic list the reset pill shares the header row: the title leaves it room.
+    if (nuvTema < 0 && nuvReporTem(s))
+      max -= fminf((float)txt_largura(TXT_V2_26, i18n("Restaurar este grupo")), NUV_LST_W * 0.5f) + 24.0f + 12.0f + 44.0f + 20.0f;
+    if (nuvTema >= 0) { nuvIcone("pl_chevron-left", NUV_LST_X + 8.0f, cy - 14.0f, 28.0f, 0, 0.7f); tx += 40.0f; max -= 40.0f; }
+    // Casa (2026-12-19): a group name that does not fit beside the reset pill ("Home e..." on the Mi Box) steps down
+    // to the 26 px face instead of being cut; only a name too long even there keeps the ellipsis.
+    TxtEstilo fT = txt_largura(TXT_LOG_T34, i18n(tit)) > (int)max ? TXT_V2_26 : TXT_LOG_T34;
+    TxtLinha l = txt_linha_corta(fT, i18n(tit), 245, 245, 248, 255, max);
+    txt_desenhar_alpha(l, tx, cy - l.h * 0.5f, 1.0f); }
   if (nuvTema >= 0) nuvDesenharLista(s); else nuvDesenharTemas(s);
   if (nuvEntra < 1.0f) { gfx_sem_transformar(); gfx_opacidade_grupo = 1.0f; }
   nuvDesenharPrevia(s);
@@ -642,7 +719,10 @@ static int ajNuvEvento(SDL_Keycode k, int rep) {
   s = nuvSecao();
   if (nuvRepor) {
     if (k == SDLK_LEFT || uxVoltar(k)) { nuvRepor = nuvReporArmado = 0; focoIndice = 1; return 1; }
-    if (k == SDLK_UP) { nuvRepor = nuvReporArmado = 0; return 1; }
+    // Casa (2026-12-18): the pill sits above the list now: Down returns to the topics.
+    if (k == SDLK_DOWN) { nuvRepor = nuvReporArmado = 0; return 1; }
+    // Casa (2026-12-19): the reset pill is the top of the topic column: Up goes on to the top bar when it is in use.
+    if (k == SDLK_UP) { if (ajustes_menu_topo() && !player_mini_ativo()) { nuvRepor = nuvReporArmado = 0; sair = 1; } return 1; }
     if (uxOk(k)) {
       // Casa (07/12/2026): a held OK must not arm and confirm in one press.
       if (rep) return 1;
@@ -654,12 +734,13 @@ static int ajNuvEvento(SDL_Keycode k, int rep) {
   }
   if (!focoIndice && nuvTema < 0) {   // the topic list
     int n = nuvTemasQuantos(s);
-    if (k == SDLK_UP) { if (nuvTemaFoco[s] > 0) nuvTemaFoco[s]--; return 1; }
-    if (k == SDLK_DOWN) {
-      if (nuvTemaFoco[s] < n - 1) nuvTemaFoco[s]++;
+    // Casa (2026-12-18): Up from the first topic reaches the reset pill of the header.
+    if (k == SDLK_UP) {
+      if (nuvTemaFoco[s] > 0) nuvTemaFoco[s]--;
       else if (nuvReporTem(s)) { nuvRepor = 1; nuvReporArmado = 0; }
       return 1;
     }
+    if (k == SDLK_DOWN) { if (nuvTemaFoco[s] < n - 1) nuvTemaFoco[s]++; return 1; }
     if (k == SDLK_RIGHT || uxOk(k)) { if (!rep) nuvAbrirTema(nuvTemaN(s, nuvTemaFoco[s])); return 1; }
     if (k == SDLK_LEFT || uxVoltar(k)) { focoIndice = 1; return 1; }
     if (k != SDLK_PAGEUP && k != SDLK_PAGEDOWN) return 0;
@@ -683,7 +764,8 @@ static int ajNuvEvento(SDL_Keycode k, int rep) {
     if (k == SDLK_DOWN) { nuvBusca = 0; return 1; }
     if (k == SDLK_RIGHT || uxOk(k)) { uxVeioBusca = 0; uxPediuBusca = 1; return 1; }
     if (k == SDLK_LEFT) { sair = 1; return 1; }
-    if (k == SDLK_UP) return 1;
+    // Casa (2026-12-19): with the top bar, Up from the search field (the top of the list) reaches the bar, like every other screen.
+    if (k == SDLK_UP) { if (ajustes_menu_topo() && !player_mini_ativo()) sair = 1; return 1; }   // a minimised channel keeps the bar shut (app.c sidebar_permitida): Up must not close Settings then
     return 0;
   }
   if (k == SDLK_UP) { if (s > 0) { focarSecao(s - 1); focoIndice = 1; } else nuvBusca = 1; return 1; }

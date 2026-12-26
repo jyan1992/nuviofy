@@ -101,6 +101,11 @@ static const char *ajVisualIcone(int op) {
     case AJ_DET_BLUR_NAO_VISTOS: return "aj_file-text";
     case AJ_SELO_ESTILO: return "aj_shield";   // Casa (2026-12-15): item 52
     case AJ_SELO_ICONES: return "aj_shield";   // Casa (2026-12-15)
+    case AJ_RESUMO_FONTES: return "aj_layers";   // Casa (2026-12-18)
+    case AJ_SELO_IDADE: return "aj_shield";    // Casa (2026-12-17)
+    case AJ_HERO_PARADO: return "aj_layout-dashboard";   // Casa (2026-12-17)
+    case AJ_CARTAZ_TAM: return "aj_images";               // Casa (2026-12-17)
+    case AJ_TITULOS_CARTAZ: return "aj_rows-3";           // Casa (2026-12-18): as posterLabels
     case AJ_NT_IMDB: return "aj_star";
     case AJ_NT_TOMATES: return "aj_star";
     case AJ_NT_AUDIENCIA: return "aj_star";
@@ -159,6 +164,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_FONTE_PRAZO: return "aj_list-video";
     case AJ_FONTE_PRIORIDADE: case AJ_FONTE_HDR: return "aj_list-video";
     case AJ_FONTE_TEXTO: case AJ_FONTE_ORDEM_ADDON: return "aj_list-video";
+    case AJ_FONTE_GRUPO_IDIOMA: return "aj_list-video";   // Casa (2026-12-18)
     case AJ_FONTE_ESCOPO: case AJ_FONTE_OUTROS: return "aj_list-video";
     case AJ_FONTE_ADDONS_PERM: return "aj_puzzle";
     case AJ_FONTE_PLUGINS_PERM: return "aj_plug";

@@ -1,9 +1,21 @@
 // Ciclo real do job manual: baixar -> resolver -> primeiro quadro -> limpar.
 #define SDL_MAIN_HANDLED
+// Casa (2026-12-18): perfis.c is no longer linked (see below), so the profile session comes from the shared fixture stub.
+#include "stub_perfisessao.h"
 #include "../src/app.c"
 #include "stub_m3u.h"
 #include "fontesmortas.h"
 #include <assert.h>
+// Casa (2026-12-18): app.c now hands the resume point to the player and checks Xtream limits; neither
+// player.c nor xtream.c is linked in this manual-job fixture.
+void player_definir_retomada_fonte(double segundos) { (void)segundos; }
+int xtream_url_limitada(const char *url) { (void)url; return 0; }
+// Casa (2026-12-18): perfis.c, sessao.c and debrid.c now define the account/profile and no-plan helpers this
+// fixture fakes ("conta" must stay: fontevolta refuses an anonymous account), so the script no longer links
+// them; the debrid context is all that was still needed from debrid.c (stubbed as in fontefalha_worker.c).
+void debrid_contexto_capturar(DebridContexto *c) { memset(c, 0, sizeof *c); }
+void debrid_contexto_entrar(const DebridContexto *c) { (void)c; }
+void debrid_contexto_sair(void) {}
 
 static Stream fonte;
 static char *disco;
@@ -45,6 +57,8 @@ int perfis_ativo(void) { return 1; }
 Uint32 stream_idade_ms(void) { return 0; }
 int stream_lista_do_alvo(const char *s) { (void)s; return 1; }
 void stream_definir_alvo(const char *s) { (void)s; }
+void stream_titulos_acrescentar(const char *id, const char *t) { (void)id; (void)t; }   // Casa (2026-12-18)
+void stream_definir_lista_idade_exata(const Stream *l, int n, Uint32 i) { (void)l; (void)n; (void)i; }   // Casa (2026-12-18)
 void addons_buscar(const char *s, const char *t) { (void)s; (void)t; }
 void marco(const char *s) { (void)s; }
 int stream_url_serve(const char *u, const char *c) { (void)u; (void)c; return 0; }

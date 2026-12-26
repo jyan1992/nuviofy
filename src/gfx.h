@@ -306,6 +306,8 @@ typedef struct {
 void gfx_textura_definir(GLuint tex, const float janela[4], float aspecto,
                          float forca, float veu, int veuBranco);
 int  gfx_textura_ativa(void);
+// Casa (2026-12-18): crop (u, v, du, dv in UV; dv < 0 = upside down) of any texture inside the rounded rect `r`.
+void gfx_textura_uv(GfxRect r, float raio, GLuint tex, float u, float v, float du, float dv, float a);
 // The Imersiva hue on top of a glass core (16% of the highlight's light, with the strength of the ambient light). gfx_vidro_painel/folha already call it.
 void gfx_vidro_matiz(GfxRect r, float raio, float a);
 // Casa: the glyph as a glass cipher (ranking numeral); `aro` in layout units.
@@ -462,6 +464,12 @@ void gfx_tex_esquecer(GLuint tex);
 //
 // The fine clocks (gfx_ms_rect, tex_ms_busca) stay behind NV_PERF_FINO because they cost TWO clock reads per draw, about 250 calls per frame just to measure. Turn it on with -DNV_PERF_FINO when the question comes back.
 extern int    gfx_n_rect;   // chamadas de gfx_rect
+// Casa (2026-12-17): this frame opened a straight video hole (gfx_furo) at gfx_furo_ret; main.c skips the
+// swap of a frame that is only that hole (plus the letterbox black of player_fundo_fora_do_furo, whose
+// draw counts are in gfx_barras_rect/gfx_barras_outros so they can be left out).
+extern int    gfx_furo_reto;
+extern GfxRect gfx_furo_ret;
+extern int    gfx_barras_rect, gfx_barras_outros;
 extern int    gfx_n_prog;   // trocas de programa GL (glUseProgram)
 extern int    gfx_n_bind;   // trocas de textura (glBindTexture)
 extern double gfx_ms_rect;  // ms de CPU dentro de gfx_rect
@@ -542,6 +550,10 @@ void gfx_chrome_dens(float out[3]);
 // THE STANDARD MATERIAL of every popup/dialog/panel/island in glass: the gfx_vidro of grey 0.06 at density `dens` (GFX_VIDRO_DENS, GFX_VIDRO_DENS_MODAL) times "Opacidade do vidro". It shares the frame's backdrop; never a gfx_cor.
 #define GFX_VIDRO_DENS       0.80f
 #define GFX_VIDRO_DENS_MODAL 0.86f
+// Casa (2026-12-18): strength of the iridescent rim on every glass surface (0 = plain white rim).
+// Casa (2026-12-19): 0. The owner rejected it ("sembra che ci sia un contorno finto arcobaleno intorno ai tasti");
+// the approved Liquid Glass UI look has a white rim light only.
+#define GFX_VIDRO_IRIS       0.0f
 void gfx_vidro_material(GfxRect r, float raio, float dens, float a);
 // 1 while drawing a glass LAYER above the screen (sidebar): earlier glasses it
 // covers no longer force it flat (set/cleared by the caller around the draw).
@@ -611,6 +623,8 @@ void          gfx_mascara_opaca(GfxRect r, float raioPx);
 // Outline of `esp` PIXELS inside r: the outer edge of the ring is the edge of r, so ring and centre in the same rect give a single edge. `raio` is that of r, normalized by the height, as in gfx_cor.
 void gfx_anel(GfxRect r, float raio, float esp,
               float cr, float cg, float cb, float ca);
+// Casa (2026-12-18): the Liquid Glass rim of the player bar: a white ring whose alpha follows a 135-degree gradient (0.95 at the top-left, 0.06 in the middle, 0.70 at the bottom-right), times `ca`.
+void gfx_anel_luz(GfxRect r, float raio, float esp, float ca);
 // Arc of the circle inscribed in r: `esp` px inside, from `ini` (fraction of a turn, 0 = top) for `frac` turns clockwise. One quad (GFX_ANEL).
 void gfx_arco(GfxRect r, float esp, float ini, float frac,
               float cr, float cg, float cb, float ca);
@@ -638,6 +652,8 @@ void gfx_vidro_superficie(GfxRect r, float raio, float a);
 // REST hairline of a glass card/panel. Obeys "Contorno do vidro"; the FOCUS ring (gfx_vidro_foco) never goes through here.
 void gfx_vidro_aro(GfxRect r, float raio, float esp, float cr, float cg, float cb, float ca);
 void gfx_vidro_painel(GfxRect r, float raio, float fundo, float a);
+// Casa (2026-12-19): Liquid Glass UI's TINTED glass (the focused control): colour (cr,cg,cb) with the engine's light stack.
+void gfx_vidro_tinto(GfxRect r, float raio, float cr, float cg, float cb, float a);
 // FOCUS of a pill/line ALREADY drawn with gfx_vidro_painel: the core brightens (white at 9%) and the 2 px white outline lights up with the `foco` spring.
 void gfx_vidro_foco(GfxRect r, float raio, float foco, float a);
 // FOCUS of a poster/art card: outline in the highlight colour (white by default) 3 px OUTSIDE, with a 2 px gap. Clean, no coloured glow or shadow.
@@ -648,9 +664,28 @@ int gfx_foco_placa(GfxRect r, float raio, float foco, float a);
 // Alpha of the accent tint in that plate (lower for light accents, for text contrast).
 float gfx_foco_placa_alfa(float cr, float cg, float cb);
 // FOCUS of an action button and menu item: the pill turns solid WHITE (the spring interpolates the opacity), and the text turns dark at focus >= 0.5. The caller chooses the ink with gfx_vidro_tinta.
-// With glass and a coloured highlight it is tinted glass: highlight at GFX_VIDRO_ACENTO_ALFA (vivid colour), light rim and top gloss like the resting glass pills.
+// Casa (2026-12-19): with glass too it is the solid white/accent pill with dark ink (approved preview).
 #define GFX_VIDRO_ACENTO_ALFA 0.92f
 void gfx_vidro_pilula_cheia(GfxRect r, float raio, float foco, float a);
+// Casa (2026-12-19): Liquid Glass focus = solid white/accent pill over the glass base, ink from gfx_vidro_tinta;
+// the free-standing one swells on OK (gfx_vidro_premir). SELECTED stays the quiet white step + faint ring.
+void gfx_vidro_botao_foco(GfxRect r, float raio, float foco, float a);
+// Casa (2026-12-19): Liquid Glass UI drop shadow (tight + ambient) under a free-standing glass button; draw it before the glass.
+void gfx_vidro_sombra(GfxRect r, float raio, float a);
+// Casa (2026-12-19): the content (label, glyph) of the focused free-standing button scales with it, as in Liquid Glass
+// UI (1.04 focused, 1.08 held). Call with the same rect given to gfx_vidro_botao_foco, after it, around the content;
+// pass the result to gfx_vidro_conteudo_fim. Does nothing for any other rect.
+int  gfx_vidro_conteudo_ini(GfxRect r);
+void gfx_vidro_conteudo_fim(int ini);
+void gfx_vidro_botao_sel(GfxRect r, float raio, float sel, float a);
+// The same pill without the press swell: for pieces clipped inside a bar or a list.
+void gfx_vidro_botao_lente(GfxRect r, float raio, float foco, float a);
+// Casa (2026-12-19): OK down (1) and up (0), for the Liquid Glass press swell of the focused glass button.
+void gfx_vidro_premir(int baixo);
+// Casa (2026-12-19): draws the OK press pulse around the last focused glass pill; main.c calls it after app_desenhar.
+void gfx_vidro_press_desenhar(void);
+// Casa (2026-12-19): a focus pill drawn outside vidroBotaoFoco (menus, Settings) tells the press pulse where it is.
+void gfx_vidro_foco_visto(GfxRect r, float raio, float foco);
 // Text ink on the glass surface: dark over the white pill of focus, light (235) in the rest.
 int  gfx_vidro_tinta(float foco);
 // Like gfx_vidro_painel, but with the wash and rim in the HIGHLIGHT COLOUR: the main action at rest (Play) and the state marks keep the theme visible.
